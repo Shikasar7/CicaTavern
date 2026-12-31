@@ -38,9 +38,9 @@ test('auto sync switched on after page startup checks the first selected chat an
   const toggle = async flag => {
     await page.click('#open-settings')
     await page.clickWhen("[...document.querySelectorAll('[data-panel=more] button')].find(b => b.textContent.trim().startsWith('多端同步'))")
-    const auto = "document.querySelector('dialog.sync .sync-auto input')"
+    const auto = "document.querySelector('dialog.sync[open] .sync-auto input')"
     await page.until(auto + '?.checked === ' + !flag)
-    await page.click('dialog.sync .sync-auto input')
+    await page.click('dialog.sync[open] .sync-auto input')
     await page.until(auto + '?.checked === ' + flag + ' && !' + auto + '.disabled')
     await page.until("fetch('/api/sync').then(r => r.json()).then(v => v.peers[0].auto === " + flag + ')')
     await page.click('dialog.sync button[value=cancel]')
@@ -61,6 +61,55 @@ test('auto sync switched on after page startup checks the first selected chat an
   await pick(1)
   assert.equal(calls(), off)
   assert.equal((await b.read('chats/h1.json')).nodes.n1.text, 'fresh-from-A')
+})
+
+test('a refresh just before or during a change of 自动同步 cannot roll the switch back', { skip: !browserPath() }, async t => {
+  const { b, idOfA } = await pairedPair(t)
+  await b.app.store.saveSettings({ privacyNotice: 1 })
+  const page = await openPage(b.base + '/?mute')
+  t.after(() => page.close())
+  await page.click('#open-settings')
+  await page.clickWhen("[...document.querySelectorAll('[data-panel=more] button')].find(b => b.textContent.trim().startsWith('多端同步'))")
+  const control = 'dialog.sync[open] .sync-auto input'
+  const box = `document.querySelector('${control}')`
+  await page.until(`${box}?.checked`)
+  const refresh = "window.dispatchEvent(new CustomEvent('cicatavern-sync', {detail:{what:'report'}}))"
+  const hold = write => page.evaluate(`(() => {
+    window.oldList = document.querySelector('dialog.sync .sync-peer')
+    window.releaseSync = null
+    const real = window.fetch.bind(window)
+    window.fetch = async (url, options) => {
+      if (${write ? `String(url) !== '/api/sync/peers/${idOfA}' || options?.method !== 'PUT'` : "String(url) !== '/api/sync'"}) return real(url, options)
+      window.fetch = real
+      const old = ${write ? 'null' : 'await real(url, options)'}
+      await new Promise(go => { window.releaseSync = go })
+      return old ?? real(url, options)
+    }
+  })()`)
+  const redrawn = () => page.until("document.querySelector('dialog.sync .sync-peer') !== window.oldList")
+  const saved = async expected => {
+    await page.until(`${box} && !${box}.disabled`)
+    assert.equal(await page.evaluate(box + '.checked'), expected)
+    assert.equal((await b.ok('/api/sync')).peers[0].auto, expected)
+  }
+  // A report's response is already on its way when the player turns sync off.
+  await hold(false)
+  await page.evaluate(refresh)
+  await page.until('Boolean(window.releaseSync)')
+  await page.click(control)
+  await saved(false)
+  await page.evaluate('window.releaseSync()')
+  await redrawn()
+  await saved(false)
+  // Turning it back on takes longer than a concurrent refresh.
+  await hold(true)
+  await page.click(control)
+  await page.until('Boolean(window.releaseSync)')
+  await page.evaluate(refresh)
+  await redrawn()
+  assert.deepEqual(await page.evaluate(`[${box}.checked, ${box}.disabled]`), [true, true])
+  await page.evaluate('window.releaseSync()')
+  await saved(true)
 })
 
 test('an offline peer is checked once per cooldown; manual sync and a new auto preference still work', async t => {

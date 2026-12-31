@@ -4,16 +4,23 @@ An extension is a small program that changes the app itself: how messages look, 
 
 ## Do this first
 
-1. Get the extension file (it ends in `.cicaext`) and drop it on the app window. On a phone, tap “Import” in the left pane and pick it.
-2. Read what comes up: what it does, and which version its author tested it on.
+1. Open the Workshop, click “Extensions” among the types under “Browse”, pick one and click “Install…”.
+2. Read what comes up: what it does, what it uses, and which version its author tested it on.
 3. Click “Install and switch on”. The app saves your chats, cards and settings as they are now, then installs it. It works at once.
 4. If you don't like it, switch it off in **Settings → More → Extensions** and reload the page.
 
+You can also install an extension file (it ends in `.cicaext`) that an author gives you. Drop it on the app window. On a phone, tap “Import” in the left pane and pick it.
+
 ## What to look at before installing
 
-An extension can do anything you can do in this app: read all your chats, change any setting, and use up or take your API keys. Nobody has reviewed it for you. The Workshop has no extensions; they come straight from their authors.
+An extension can do anything you can do in this app: read all your chats, change any setting, and use up or take your API keys. The app cannot hold it back, so look at where it comes from:
 
-So only one thing matters: **do you trust the person who wrote it?** If you are not sure, don't install it. Ask whether there is a plugin that does something similar.
+- **From the Workshop**: someone has read the code of every version before it is listed. “What it uses” on its page says what it touches and which addresses it connects to, and the review checked that against the code. This is not a guarantee, and it does not hold the extension to that list.
+- **A file someone gave you**: nobody has reviewed it for you. Only one thing matters: do you trust the person who wrote it? If you are not sure, don't install it.
+
+“Uses your API keys”, “Goes online” and “Exports or restores all of the app's data” are listed first. If you can't think why it needs one of them, hold off and ask whether there is a plugin that does something similar.
+
+Extensions in third-party sources cannot be installed from the Workshop: nobody has read their code for you.
 
 ## The switch is for this device only
 
@@ -31,6 +38,16 @@ Before installing, and before every update, the app saves how everything is. Go 
 
 If you just don't want it any more, switch it off or delete it. There is no need to go back. If you do want to go back, click “Go back…” before you delete it: the saved copy goes away with the extension.
 
+## It says an extension “was named malicious and switched off”
+
+The Workshop found out later that something is wrong with it. The app has already switched it off on every device, and it cannot be switched on again. What you should do:
+
+1. Click “Reload the page” to clear what it left on the page.
+2. **Replace your API keys.** It may have read them. Revoke the old ones on your providers' websites, make new ones, and enter them in “Model providers”.
+3. If your chats, cards or settings look tampered with, click “Go back…” to return to before it was installed.
+
+This works for extensions installed from a file too: if it is the same file as the one named, it is switched off as well.
+
 ## The page does not open, or nothing responds
 
 A badly written extension can freeze the page or leave it blank. Your chats are safe. Do this:
@@ -42,15 +59,17 @@ If the page was emptied or covered, “Reopen without extensions” appears afte
 
 ## After the app is updated
 
-Extensions depend on the app's interface, so a new major version of the app may break one. One that its author has not tested on the new major version is switched off first, and you are told once. You can switch it on anyway, or wait for a new version: drop the new file on the window to update.
+Extensions depend on the app's interface, so a new major version of the app may break one. One that its author has not tested on the new major version is switched off first, and you are told once. You can switch it on anyway, or wait for a new version.
+
+Update one from the Workshop under “Installed” there. If the new version uses more than the old one, you see what was added and are asked first. For one installed from a file, drop the new file on the window. Updating leaves your switches as they are.
 
 ## Common cases
 
 - **It says the extension could not start**: the extension itself failed; the app is fine. Send the error log to its author. The log names the extension. [Details, in Chinese](../reference/errors.md#err-extension-failed)
 - **“Could not save how things are now”**: most likely the disk is full. Free some space and try again. “Install anyway” works too, but then you cannot go back later. [Details, in Chinese](../reference/errors.md#err-extension-install)
 - **A provider stops working after going back**: its address had changed, so its key has to be entered again.
-- **No “Extensions” on iPhone**: the iPhone app cannot install extensions for now. Plugins work as usual.
-- **You want to write one**: see [Making extensions, in Chinese](../reference/extensions.md#extensions-make) in the creator kit.
+- **No “Extensions” on iPhone**: the iPhone app cannot install extensions for now, and its Workshop does not list them. Plugins work as usual.
+- **You want to write one, or publish it in the Workshop**: see [Making extensions, in Chinese](../reference/extensions.md#extensions-make) in the creator kit.
 
 <!-- nav -->
 

@@ -1,3 +1,4 @@
+// @ts-check
 // Gemini's speech models (generateContent answering with audio) through a
 // provider holding Google's key, the one the Gemini template sets up for chat.
 // 配图与朗读 picks the provider, the model and, if wanted, which voices to offer;

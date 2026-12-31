@@ -1,3 +1,4 @@
+// @ts-check
 // 本机生图 as a 画图方式, in the phone app (features.phoneDrawing): another app on the
 // same phone draws with its own model, on the phone's NPU, and answers over HTTP at
 // the phone's own address. This app holds no engine and no model. media.mjs calls this as one of the
@@ -46,7 +47,7 @@ const ENGLISH = {
   'Nightmare 里还没有画图模型：先在它里面下载一个。': 'Nightmare has no image model yet: download one in it first.',
   'Metheus 里还没有画图模型：先在它里面下载一个。': 'Metheus has no image model yet: download one in it first.',
   'Metheus 现在选的模型不能画图：到它的界面上换一个画图模型。': "The model picked in Metheus doesn't draw pictures: pick an image model in it.",
-  'Metheus 没有交出图：可能被它自己的内容过滤拦下了，也可能画的时候出了错，打开它的界面能看到原因。': 'Metheus handed over no picture: its own content filter may have stopped it, or something went wrong while drawing. Open it to see why.',
+  'Metheus 没有交出图：可能被它自己的内容过滤拦下了（成年人可以在它的设置里打开「显示成人内容」），也可能画的时候出了错，打开它的界面能看到原因。': 'Metheus handed over no picture: its own content filter may have stopped it (adults can turn on Adult content in its settings), or something went wrong while drawing. Open it to see why.',
   '{0} 没有画出图：{1}': "{0} didn't produce a picture: {1}",
   '{0} 画到一半断开了：多半是内存不够，被系统关掉了。重新打开它，关掉别的大应用，或者换个小一点的模型再试。': '{0} disconnected partway: most likely the system closed it for lack of memory. Open it again, close other large apps, or try a smaller model.',
   '{0} 一直在画别的图，等了几分钟还没轮到：等它画完再试。': '{0} has been drawing something else for minutes: try again once it finishes.',
@@ -132,7 +133,7 @@ const APPS = {
       if (/no model on this phone/i.test(said)) return msg`Metheus 里还没有画图模型：先在它里面下载一个。`
       if (/does not draw pictures/i.test(said)) return msg`Metheus 现在选的模型不能画图：到它的界面上换一个画图模型。`
       if (/not open|did not answer/i.test(said)) return msg`没连上 Metheus：打开它，在它的设置里打开「本地图片 API」，留在后台别划掉，再画。`
-      if (/^no picture/i.test(said)) return msg`Metheus 没有交出图：可能被它自己的内容过滤拦下了，也可能画的时候出了错，打开它的界面能看到原因。`
+      if (/^no picture/i.test(said)) return msg`Metheus 没有交出图：可能被它自己的内容过滤拦下了（成年人可以在它的设置里打开「显示成人内容」），也可能画的时候出了错，打开它的界面能看到原因。`
       return ''
     },
     trouble: {
@@ -204,10 +205,13 @@ function needOf(id, { state, detail }, port) {
 
 /**
  * The phone's drawing apps as an image backend for media.mjs.
- * @param nightmarePort - the port Nightmare listens on, which it lets nobody change (tests do).
- * @param hosts - where an app may listen (tests: a PC may have no ::1 to connect to).
+ * @param {object} options
+ * @param {{ dirs: { root: string } }} options.store
+ * @param {Partial<typeof TIMES>} [options.times]
+ * @param {number} [options.nightmarePort] - the port Nightmare listens on, which it lets nobody change (tests do).
+ * @param {string[]} [options.hosts] - where an app may listen (tests: a PC may have no ::1 to connect to).
  */
-export function createPhoneDrawing({ store, times = {}, nightmarePort = NIGHTMARE_PORT, hosts = HOSTS } = {}) {
+export function createPhoneDrawing({ store, times = {}, nightmarePort = NIGHTMARE_PORT, hosts = HOSTS } = /** @type {any} */ ({})) {
   const file = path.join(store.dirs.root, 'phone-drawing.json')
   const wait = { ...TIMES, ...times }
   const portOf = (id, settings) => (id === 'nightmare' ? nightmarePort : APPS[id].port(settings))
@@ -257,6 +261,7 @@ export function createPhoneDrawing({ store, times = {}, nightmarePort = NIGHTMAR
     return run
   }
 
+  /** @type {(ms: number, signal?: AbortSignal | null) => Promise<void>} */
   const pause = (ms, signal) => new Promise((resolve, reject) => {
     const done = () => {
       clearTimeout(timer)
@@ -364,7 +369,8 @@ export function createPhoneDrawing({ store, times = {}, nightmarePort = NIGHTMAR
     }
   }
 
-  async function draw({ prompt, negative = '', size, model = '', signal } = {}) {
+  /** @param {{ prompt: string, negative?: string, size: string, model?: string, signal?: AbortSignal | null }} options */
+  async function draw({ prompt, negative = '', size, model = '', signal } = /** @type {any} */ ({})) {
     return alone(async () => {
       if (signal?.aborted) throw aborted()
       const now = await settings()

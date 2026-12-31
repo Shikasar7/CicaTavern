@@ -1,3 +1,4 @@
+// @ts-check
 // 结局 (docs/2026-12-15_模拟经营重设计 第 6.3、6.4 节): how a game at the venue ends. A card that writes `endings` has a
 // game of so many days (`length`, 56 by default: four seasons); on the last of them the rules say which ending it came
 // to, and some (mostly bad ones) may come before. One of the venue and, if the player and someone have told each other

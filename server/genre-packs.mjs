@@ -1,3 +1,4 @@
+// @ts-check
 import path from 'node:path'
 import { GENRE_FORMAT, GENRE_NAME_MAX, cleanGenrePack } from '../web/shared/genre-packs.js'
 import { msg } from './i18n.mjs'
@@ -44,7 +45,7 @@ export function createGenrePacks(store) {
 
   return {
     list,
-    save: async ({ name, about, pack } = {}) => add({ format: GENRE_FORMAT, version: 1, name, about, pack }),
+    save: async (/** @type {{ name?: unknown, about?: unknown, pack?: unknown }} */ { name, about, pack } = {}) => add({ format: GENRE_FORMAT, version: 1, name, about, pack }),
     rename: async (id, name) => {
       const next = typeof name === 'string' ? name.trim().slice(0, GENRE_NAME_MAX) : ''
       if (!next) throw httpError(400, msg`名字不能空着`)

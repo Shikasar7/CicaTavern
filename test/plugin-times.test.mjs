@@ -114,7 +114,7 @@ test('最近运行 in the plugin\'s fold, and what is copied (in a browser, a ph
   await page.clickWhen("[...document.querySelectorAll('[data-panel=\"more\"] button')].find(b => b.textContent.trim().startsWith('插件'))")
   await page.clickWhen("document.querySelector('.plugins-dialog[open] li.plugin .plugin-fold-toggle')")
   await page.clickWhen("document.querySelector('.plugins-dialog li.plugin.open .plugin-run > summary')")
-  await page.until("document.querySelector('.plugin-run-body')?.textContent.includes('还没有改写过请求')")
+  await page.until("document.querySelector('.plugin-run-body')?.textContent.includes('还没有运行过')")
   await turn('走吧')
   await page.clickWhen("[...document.querySelectorAll('.plugin-run button')].find(b => b.textContent === '刷新')")
   await page.until("document.querySelector('.plugin-run dl')?.textContent.includes('发出请求前')")

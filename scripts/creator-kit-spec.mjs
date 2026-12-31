@@ -4,6 +4,7 @@
 //   spec/checks.md                                   the codes the checks give (server/workshop/checks.mjs CHECK_CODES)
 //   api/tavern-helper.md                             Tavern Helper as the app has it (web/shared/th-api.js)
 //   api/cicatavern.md                                the CicaTavern object (the @api lines in web/compat.js)
+//   api/cicatavern.d.ts                              the same object as TypeScript declarations (types/plugin-api.d.ts)
 //   api/ejs.md                                       what an EJS template can call (server/template.mjs's sandbox)
 //   knowledge/README.md                              the knowledge pages' table of contents (scripts/creator-kit-kb.mjs)
 //   skills/claude-code/cicatavern-workshop/SKILL.md, skills/codex/AGENTS.snippet.md
@@ -19,8 +20,9 @@ import { FRAME_EVENTS } from '../web/shared/frame-events.js'
 import { SCHEMA_BASE } from '../web/shared/kit-links.js'
 import { initTemplates, MEMORY_LIMIT, MESSAGE_CHARS, renderTemplate, TIME_LIMIT_MS } from '../server/template.mjs'
 import { indexPage as knowledgeIndex, readPages } from './creator-kit-kb.mjs'
+import { apiTypes } from './creator-kit-types.mjs'
 import { PRICE_SPAN, TUNE } from '../web/shared/sim/tune.js'
-import { EVENT_FIRES, FRAME_OP_NEEDS, IFRAME_EVENTS, MISSING, NEW_IN_4, NOT_FIRED, MVU_EVENTS, SANDBOX_NEEDS, SLASH_INPUT, SLASH_NEEDS, SLASH_SENDS, TAVERN_EVENTS, TH_FUNCTIONS } from '../web/shared/th-api.js'
+import { EVENT_FIRES, FRAME_OP_NEEDS, IFRAME_EVENTS, MISSING, NEW_IN_4, NEW_IN_401, NOT_FIRED, MVU_EVENTS, SANDBOX_NEEDS, SLASH_INPUT, SLASH_NEEDS, SLASH_SENDS, STANDS_FOR, TAVERN_EVENTS, TH_FUNCTIONS } from '../web/shared/th-api.js'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const MB = 1024 * 1024
@@ -41,6 +43,9 @@ export const ABILITY_WORDS = Object.freeze({
   transport: '改写发给模型的请求和收到的回复（玩家在每台酒馆，就是运行它的电脑或手机上，第一次用时同意）',
   request: '用 SillyTavern 的事件在发送前读到并改写请求（CHAT_COMPLETION_PROMPT_READY、GENERATE_AFTER_DATA、CHAT_COMPLETION_SETTINGS_READY；玩家第一次用时同意）。插件用 transport',
   system: '读应用为这段故事记下的东西：上下文用量、剧情存档、记忆簿、视觉小说的状态，收它们变了的通知（只读）',
+  recall: '读这段对话和记忆簿，决定每轮想起哪些（CicaTavern.memory.provideRecall，在服务器的沙盒里跑）；不问玩家',
+  background: '页面关着时也自己运行：每几轮，或空闲时（CicaTavern.background.register，在服务器的沙盒里跑）；不问玩家',
+  compact: '代替应用写剧情存档：会读到要压缩的剧情（CicaTavern.compaction.provide、run）；不问玩家',
   remote: '从网上加载代码运行（官方的工坊不收）',
   panel: '在右栏放一块面板',
   settings: '在设置里放自己的一页',
@@ -227,19 +232,19 @@ function simTunePage(version) {
 function tavernHelperPage(version) {
   const missingPage = new Set(MISSING.page)
   const missingServer = new Set(MISSING.server)
-  // Where a function came in 4.0.0, when it is not in every app the page is for.
-  const newer = name => {
-    const [page, server] = [NEW_IN_4.page.includes(name), NEW_IN_4.server.includes(name)]
-    if (!page && !server) return ''
-    if (page && (server || missingServer.has(name))) return '4.0.0 起'
-    return `${page ? '页面' : '服务器'} 4.0.0 起`
-  }
+  // Where a function came in 4.0.0 or 4.0.1, when it is not in every app the page is for.
+  const newer = name => [[NEW_IN_4, '4.0.0'], [NEW_IN_401, '4.0.1']].flatMap(([added, since]) => {
+    const [page, server] = [added.page.includes(name), added.server.includes(name)]
+    if (!page && !server) return []
+    if (page && (server || missingServer.has(name))) return [`${since} 起`]
+    return [`${page ? '页面' : '服务器'} ${since} 起`]
+  }).join('，')
   const rows = Object.entries(TH_FUNCTIONS).flatMap(([module, names]) => names.map(name => [`\`${name}\``, module, missingPage.has(name) ? '不支持' : '支持', missingServer.has(name) ? '不支持' : '支持', newer(name)]))
   return [
     generated('web/shared/th-api.js', version),
     '# 酒馆助手兼容（Tavern Helper 4.x）',
     '',
-    `适用：CicaTavern ${WORKSHOP_SINCE} 起，「备注」写着「4.0.0 起」的除外：更早的版本里没有这些函数，脚本调用到那一步会失败。CicaTavern 有酒馆助手 4.8 的一部分函数。卡的脚本有两个地方运行：`,
+    `适用：CicaTavern ${WORKSHOP_SINCE} 起，「备注」写着「4.0.0 起」「4.0.1 起」的除外：更早的版本里没有这些函数，脚本调用到那一步会失败。CicaTavern 有酒馆助手 ${STANDS_FOR.helper} 的大部分函数，\`getTavernHelperVersion()\` 报的也是这个版本（4.0.0 报 4.8.0）。卡的脚本有两个地方运行：`,
     '',
     '- **页面**：卡片界面、卡脚本、插件的框架里（大部分脚本）；',
     '- **服务器**：跟着变量走的脚本（MVU 的变量规则等），在应用的沙盒里运行，没有页面。',
@@ -526,6 +531,8 @@ function cicaTavernPage(version, api) {
     '',
     '悬浮页另有自己的接口，下面的只有一部分，见[独立悬浮页接口](#overlay)。',
     '',
+    '在编辑器里写代码时，用 [cicatavern.d.ts](cicatavern.d.ts) 可以有补全和提示，每个参数和返回值的字段也写在里面；用法见[教程](../tutorial/05-插件.md#types)。',
+    '',
     '## 普通框架接口',
     '',
     ...apiSections(api),
@@ -573,7 +580,7 @@ function cicaTavernPage(version, api) {
     '',
     '只有已启用、声明 system、messages 和 model 并获得调用授权的插件，在内置长期记忆关闭时可使用。先调用 CicaTavern.memory.lineage()，用 memoryModelLabel 告诉玩家所选整理模型及调用可能消耗 Token，确认后调用 generateRaw({memoryModel:true, memoryModelRef, max_chat_history:0, ordered_prompts:[{role:"system",content:"整理说明"},{role:"user",content:"已选择的资料"}]})。模型由玩家在记忆簿底部「整理用」选择；memoryModelRef 只能原样传回，不可自行指定模型。未选择、已移除、所选模型变化或未获授权时不会自动切换或重试。旧版须检测字段，不能直接调用，否则旧版可能按普通调用计费。没有 memoryModel 选项的普通调用不受影响。',
     '',
-    '普通卡片和插件调用 generate 或 generateRaw 默认最多输出 8192 Token，不能自行提高。记忆插件应先检查 lineage 结果的 memoryOptionsV1 === true；相同版本号的早期预览版也可能不支持，缺失时不要发起请求。只有上述具备授权的插件能在 generateRaw 中使用 memoryMaxTokens（1–65536 的整数，默认 8192）和 memoryThinking（off 尽量关闭、on 尽量开启、inherit 沿用，默认 off）。跟随对话模型时传这两个参数，不传 memoryModel 和 memoryModelRef；用整理模型时再同时传 memoryModel:true 和 memoryModelRef。限明确填写 system / user 文本，末条为 user，不附带额外历史。实际输出受供应商配置和已知模型上限影响，思考开关取决于协议支持。缺少权限、内置开启、空回复、思考耗尽或截断会报错，不自动换模型、不重试。',
+    '普通卡片和插件调用 generate 或 generateRaw 默认最多输出 32000 Token（4.0.x 是 8192），思考也算在里面，不能自行提高；玩家在供应商里填的「最大输出 token」更大时按玩家的，更小时也按玩家的。记忆插件应先检查 lineage 结果的 memoryOptionsV1 === true；相同版本号的早期预览版也可能不支持，缺失时不要发起请求。只有上述具备授权的插件能在 generateRaw 中使用 memoryMaxTokens（1–65536 的整数；不写时和普通调用一样默认 32000，4.0.x 是 8192）和 memoryThinking（off 尽量关闭、on 尽量开启、inherit 沿用，默认 off）。跟随对话模型时传这两个参数，不传 memoryModel 和 memoryModelRef；用整理模型时再同时传 memoryModel:true 和 memoryModelRef。限明确填写 system / user 文本，末条为 user，不附带额外历史。实际输出受供应商配置和已知模型上限影响，思考开关取决于协议支持。缺少权限、内置开启、空回复、思考耗尽或截断会报错，不自动换模型、不重试。只有一种例外：模型不收这么大的上限时，会用小一点的上限重发（模型说了能写多少就用那个数，没说的先 32000 再 8192）；被拒的那次没有生成内容。4.0.x 不会重发，直接报错。',
     '',
     '### 分支记忆和发送反馈（开发版 3.2.2 起，工坊能力 pluginMemoryV1）',
     '',
@@ -581,17 +588,91 @@ function cicaTavernPage(version, api) {
     '',
     '需要 transport 且经玩家授权，只有 API 对话才调用 beforeRequest。声明 system 后 ctx.memoryLineage 给出请求父分支的 path、floors、first、nativeTurns、native、carried（已有内置召回）、userIndex（本轮玩家输入下标，-1 表示无法确定）。原生开关打开、已有内置召回、分支对不上时不要添加。预期一次插入：返回 {messages, memoryCount:条数}，无匹配返回 {memoryCount:0}，停用返回 null。应用复核本轮插入是否保留，反馈条数由插件统计；不证明模型使用了内容。重新生成不引用被替代的回答。只有提交成功的当前末轮有反馈。',
     '',
+    '### 决定每轮想起哪些记忆：CicaTavern.memory.provideRecall（4.0.1 起，能力 recall）',
+    '',
+    '只在插件的脚本里用，和请求钩子跑在同一个服务器沙盒里：没有页面、网络和酒馆助手的函数。页面上没有这个成员，不能在页面里用 has 判断，插件文件里写 "requires": { "app": "4.0.1" }。不问玩家，投稿不用写理由。',
+    '',
+    '```js',
+    'CicaTavern.memory.provideRecall(ctx => {',
+    "  const open = ctx.getEntries().filter(one => one.story?.state === 'open' && ctx.input.includes(one.title))",
+    '  return [...open.map(one => one.id), ...ctx.picked]',
+    '}, { priority: 100 })',
+    '```',
+    '',
+    table(['ctx', '内容'], [
+      ['`chatId`、`turn`、`compactedTurns`', '对话编号；这是故事的第几轮（和条目的 from、to 同一种数法）；已经压缩掉几轮'],
+      ['`enabled`、`budget`、`input`', '玩家开没开长期记忆；每轮最多想起多少字；玩家这一轮说的话'],
+      ['`picked`', '到现在为止的名单：条目编号，或 `{ title, text }`。第一个插件看到的是应用挑的'],
+      ['`getEntries()`', '整本记忆簿的副本，另有 `sent`（上次压缩以后带过）、`inContext`（说的是还没压缩掉的剧情）。仅留档的不给；长期记忆关着时是空数组'],
+      ['`getMessages(limit = 20)`', '模型还看得到原文的最近几条 `{ role, text }`，不含这一轮'],
+      ['`getLineage()`', '`{ native, path, floors, first, nativeTurns }`，核对分支用'],
+      ['`getStorage(key)`、`getChatStorage(key)`', '插件的 localStorage、这段对话的分批存储，只读'],
+    ]),
+    '',
+    '返回 null 不改；返回数组就是这一轮的名单，每一项是条目编号或 `{ title, text }`（插件自己的记忆），前面的优先，空数组是什么都不带；返回 `{ entries, viewers }` 可以说明这一轮谁在说话，填了知情人的条目只有 viewers 全在知情人里才带。应用从头往后装，不截断，装不下的跳过，合计不超过玩家设的字数。只在新的一轮跑一次；结果跟着玩家的消息存下，重新生成照用。每次最多 1500 毫秒，和请求钩子合计每轮 3000 毫秒；出错、超时、格式不对就用前面那份名单。带进去的字留在上下文里直到下次压缩，看 `sent` 避免反复带。',
+    '',
+    '### 后台任务：CicaTavern.background.register（4.0.1 起，能力 background）',
+    '',
+    '只在插件的脚本里用，单独写一段：它在服务器上插件自己的沙盒里跑，没有页面、import 和酒馆助手的函数。每几轮（回复存好以后）或玩家停下来几分钟后跑一次，页面关着也跑，应用要开着。页面上没有这个成员，不能在页面里用 has 判断，插件文件里写 "requires": { "app": "4.0.1" }。运行不问玩家，投稿不用写理由；里面调用模型、联网照各自的规矩。',
+    '',
+    '```js',
+    'CicaTavern.background?.register({',
+    "  id: 'digest', title: '整理摘要', everyTurns: 5, idleMinutes: 3,",
+    '  async run(ctx) {',
+    '    const { messages } = await CicaTavern.chat.messages({ from: -10 })',
+    "    await CicaTavern.plugin.storage.write([['last', messages[messages.length - 1].nodeId]])",
+    "    await CicaTavern.plugin.post({ type: 'done' })",
+    '  },',
+    '})',
+    '```',
+    '',
+    'id 必填：英文字母开头，字母、数字、_、-，最多 40 个字符，同一个插件里不能重复。title 可选，40 字以内。everyTurns（1–1000）和 idleMinutes（1–120）是整数，至少写一个。一个插件最多 20 个任务。写错了这段脚本不加载，原因在错误日志里。',
+    '',
+    table(['ctx', '内容'], [
+      ['`task`、`reason`', '任务的 id；`turns`、`idle` 或 `manual`（玩家点了「现在跑一次」）'],
+      ['`chatId`、`nodeId`、`turn`', '哪段对话；开始时最新的那条回复；第几轮'],
+      ['`lastTurn`', '这条分支上，上次做完时是第几轮，没有是 0。只记在这台设备上'],
+      ['`getStorage(key)`', '插件 localStorage 的快照，只读，没有是 null'],
+    ]),
+    '',
+    table(['能用的', '能力'], [
+      ['`plugin.storage.*`、`plugin.post`、`has`、`apiVersion`', '无'],
+      ['`chat.messages`', '`history`'],
+      ['`chat.info`、`context.usage`、`context.archive`、`memory.list`、`memory.recalled`', '`system`'],
+      ['`chat.addVersion`', '`messages`'],
+      ['`memory.add`、`memory.update`、`memory.remove`', '`memoryWrite`'],
+      ['`model.list`、`model.generate`（没有 onText）', '`model`，而且玩家选了允许；没允许抛 `not-allowed`'],
+      ['`fetch(url, { method, headers, body })`', '`net`；只连代码里写了完整地址的公网主机'],
+      ['`setTimeout`、`clearTimeout`、`URL`、`TextEncoder`、`atob`', '无'],
+    ]),
+    '',
+    '每次运行是新的沙盒，变量不留。异步调用都要 await：run 返回后没等的请求停下。连续计算最多 3 秒，一次运行最多 10 分钟，模型同时 2 次、每分钟 10 次。fetch 的 body 只收字符串（最多 2 MB），回答是文字（最多 4 MB），一次 30 秒；连不上才抛错，error.code 有 undeclared、not-allowed、private-address、timeout、too-large、network、stopped。写记忆簿和加版本会等正在写的回复写完；玩家已经换了分支就抛 changed，不写。出错不会马上重试，等下一次。plugin.post 只有正开着这段对话的页面收得到，一次最多 100 KB：内容要存进 plugin.storage。样板 templates/plugin-background。',
+    '',
+    '### 替应用写剧情存档：CicaTavern.compaction（4.0.1 起，能力 compact）',
+    '',
+    '在页面上跑（脚本、面板、整页），不问玩家，投稿不用写理由。脚本里同时有 transport.register、memory.provideRecall 或 background.register 的，整段只在服务器上跑，登记不上：分成两段。玩家点「压缩上下文」时由插件写，写不成可以换回应用。上下文快满时的自动压缩也先问插件（task.by 是 auto）：玩家的那句话在等，最多 180 秒，没写成就由应用写。玩家能在设置里指定由谁写。',
+    '',
+    '```js',
+    'await CicaTavern.compaction?.provide(async task => {',
+    '  const { text, cut } = await CicaTavern.model.generate({ prompt: task.instruction, maxTokens: 16000 })',
+    "  if (cut) throw new Error('存档没写完')",
+    '  return text',
+    '})',
+    '```',
+    '',
+    'task.turns 只有上次压缩以后的，更早的在 task.archive.summary 里，新的存档要把它也写进去。写到上限（cut）的不要交：缺的是最新的剧情。写的时候 memory.add 会报 busy，要写记忆就在返回里带 memory，或者把模型的原话整段返回（instruction 里已经要了记忆条目）；没声明 memoryWrite 的，交了也不读。写的时候剧情变了，这份不写入。',
+    '',
     ...overlayReference(),
     '## 插件分批存储（可选，需要新版）',
     '',
     '只在插件的页面或脚本框架、插件开启且有当前对话时使用。先检查 `window.CicaTavern?.plugin?.storage`；旧版没有这个接口，不要自动把大数据改存 localStorage。宿主只允许读写本插件当前对话；切换后重新读取，忽略旧请求返回的结果。权限、用量和 revision 按插件共享。',
     '',
-    '硬限制：每批 1–100 对，按 JSON.stringify(entries).length 最多 64000 个 UTF-16 单位；键长 1–128，同批不重复，值为字符串。read 按键升序，prefix 是前缀，after 不含本键。usage 返回 {local,batch,used,limit,remaining,expanded,readOnly,revision}。local 是原 localStorage 对象的 JSON 长度（空对象为 2），上限仍为 50 万；batch 是所有 [对话ID,键,值] 行组成的数组的 JSON 长度，空为 0。默认合计 50 万；玩家可在插件管理 → 数据与容量主动扩到 500 万。撤权后超额仍可读、导出和删除，不能写入。每批独立原子保存，不是跨批事务。',
+    '硬限制：每批 1–100 对，按 JSON.stringify(entries).length 最多 64000 个 UTF-16 单位；键长 1–128，同批不重复，值为字符串。read 按键升序，prefix 是前缀，after 不含本键。usage 返回 {local,batch,used,limit,remaining,expanded,readOnly,revision}。local 是原 localStorage 对象的 JSON 长度（空对象为 2），上限仍为 50 万；batch 是所有 [对话ID,键,值] 行组成的数组的 JSON 长度，空为 0。默认合计 500 万，玩家可在插件管理 → 数据与容量主动扩到 1000 万（4.0.x 是 50 万和 500 万，以 usage 返回的 limit 为准）。撤权后超额仍可读、导出和删除，不能写入。每批独立原子保存，不是跨批事务。',
     '',
     '失败时 Promise 以 Error 拒绝：`error.message` 是给玩家看的文字，随界面语言变化，不要拿来判断；`error.code` 是固定的代码，按它分支：',
     '',
     table(['code', '什么时候', '怎么办'], [
-      ['`conflict`', '传了 revision，但数据已被别处改过', '重新读取，核对后再决定要不要写'],
+      ['`conflict`', '传了 revision，但数据已被别处改过（别的窗口，或多端同步刚写进来）', '重新读取，核对后再决定要不要写'],
       ['`quota`', '写入后会超过合计上限，或已经超额（只读）', '删掉不要的数据，或请玩家在「数据与容量」扩容；整批没有写入'],
       ['`unavailable`', '插件被关掉、停用或已卸载', '停止读写，不要重试'],
       ['`chat-gone`', '这个对话已经不存在（被删除）', '丢掉这个对话的待写数据'],
@@ -626,7 +707,7 @@ function cicaTavernPage(version, api) {
     '',
     '迁移先导出备份，确认旧记录所属对话后分批复制、回读核对，再删旧键；不要在每个对话重复搬同一份旧数据。测试重复生成、两窗同时改、写满、撤权、切换对话和重启。删除对话回收对应行，卸载会删除全部数据。玩家可在「数据与容量」导出含 localStorage 的所有对话快照（非插件文件）；整机备份勾选角色卡保存这些文件，恢复后需重新扩容；恢复时只留下恢复后本机还有的对话的行。',
     '',
-    '分批数据只在本机：有意不随多端同步走（localStorage 那部分照旧同步），别的设备上从空的开始。降级到没有这个接口的旧版时，这部分数据不会被读取，也不会被删除，升回来还在。',
+    '4.0.1 起分批数据随多端同步走（两台都装了这个插件、都是 4.0.1 或更新；更早的版本里只在本机），不用声明。两台都改过时按键合：不同的键都留，同一个键用较新的，不通知插件，所以一条数据一个键，不要把整个名册塞进一个键；localStorage 改的键有重叠时整份用较新的一边。同步写入后 revision 会变，带旧的写得到 conflict，重读即可。键要两台算出来一样。降级到没有这个接口的旧版时，这部分数据不会被读取，也不会被删除，升回来还在。',
     '',
   ].join('\n')
 }
@@ -656,6 +737,7 @@ const KNOWLEDGE_GENERATED = [
   { file: 'api/ejs.md', about: 'EJS 模板能用的每个函数、装饰行和沙箱的限制' },
   { file: 'api/tavern-helper.md', about: '酒馆助手的函数在页面和服务器上各支持哪些、要什么能力、事件名' },
   { file: 'api/cicatavern.md', about: 'CicaTavern 对象（卡片界面、卡脚本、插件里能用的）' },
+  { file: 'api/cicatavern.d.ts', about: '同一个对象的类型声明，编辑器用来补全和提示；要看某个接口收什么、返回什么，这里最细' },
   { file: 'spec/card.md', about: '角色卡的每个字段和上限' },
   { file: 'spec/checks.md', about: 'check 会报的每个结果代码和怎么改' },
   { file: 'spec/sim-tune.md', about: '模拟经营的数值表：卡在 sim.tune 里能改的每个数、默认和范围' },
@@ -672,7 +754,9 @@ export async function specFiles(root = ROOT) {
   out['spec/json-packs.md'] = jsonPacksPage(version)
   out['spec/sim-tune.md'] = simTunePage(version)
   out['api/tavern-helper.md'] = tavernHelperPage(version)
-  out['api/cicatavern.md'] = cicaTavernPage(version, await cicaTavernApi(root))
+  const api = await cicaTavernApi(root)
+  out['api/cicatavern.md'] = cicaTavernPage(version, api)
+  out['api/cicatavern.d.ts'] = apiTypes(await readFile(path.join(root, 'types', 'plugin-api.d.ts'), 'utf8'), api, version)
   out['api/ejs.md'] = ejsPage(version)
   out['knowledge/README.md'] = knowledgeIndex(await readPages(root), KNOWLEDGE_GENERATED)
   out['skills/claude-code/cicatavern-workshop/SKILL.md'] = SKILL

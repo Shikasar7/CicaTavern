@@ -1,3 +1,4 @@
+// @ts-check
 // 群聊显示 (plans/27): a reply cut into what is told and what is said. What is told stays the story's prose; each line
 // someone says is drawn as a bubble with their face (web/app.js storyHtml). Read from the text only, with the visual
 // novel's marks (【名字|表情】「台词」, web/shared/vn.js takeMarks) and, where a line has none, its guess at who says a
@@ -6,7 +7,15 @@
 import { markFace, splitLines, takeMarks } from './vn.js'
 import { FACE_WORDS } from './stage.js'
 
+/** One of the cast as web/shared/vn.js speakerNames lists them; `moods`: their own 表情 and 动作 (closet.js withMoods). @typedef {{ name: string, id?: string | null, keys: string[], marks?: string[], player?: boolean, moods?: { id: string, name: string }[] }} Speaker */
+/** Who a line is by; no `id`: nobody of the cast. @typedef {{ name: string, id: string | null, player: boolean }} Who */
+/** What is told. @typedef {{ kind: 'narration', text: string }} Narration */
+/** A line said (chatBeats). @typedef {Who & { kind: 'say', face: string | null, text: string, quote: string, open: boolean, cont: boolean }} Said */
+/** A sticker sent. @typedef {Who & { kind: 'sticker', mood: string, cont: boolean }} Sticker */
+/** A quote found in a line (quoteAt). @typedef {{ words: string, quote: string, end: number, open: boolean }} Quote */
+
 // A quote's closing mark, by its opening one.
+/** @type {Record<string, string>} */
 const CLOSER = { '「': '」', '“': '”', '『': '』', '"': '"' } // i18n-ignore: the story's own quote marks
 const OPENER = /[“「『"]/
 // A row that is one quote and nothing else (formatting tags and ** around it allowed).
@@ -21,29 +30,31 @@ const LEAD_TAIL = /\s*[：:，,]\s*$/
 const EMPTY_PIECE = /^[\s。，、；;,.!?！？…—\-*]*$/
 const TAG = /<[^<>]*>/g
 
-const plain = text => String(text ?? '').replace(TAG, '').replace(/\*/g, '')
+const plain = (/** @type {unknown} */ text) => String(text ?? '').replace(TAG, '').replace(/\*/g, '')
 // What may stand beside a name and still be that one: nothing, or a way of calling them.
 const CALLED = /^(?:|姐|姐姐|哥|哥哥|妹|妹妹|弟|弟弟|同学|老师|小姐|先生|大人|殿下|酱|君|桑|前辈|学姐|学长|学妹|学弟)$/ // i18n-ignore: ways of calling someone
 // 好感度 60/100, 体力：80: a row of numbers, not a line said (a card's plain status rows).
-const STAT_LIKE = text => /\d/.test(text) && !/[。！？!?…~～]/.test(text)
+const STAT_LIKE = (/** @type {string} */ text) => /\d/.test(text) && !/[。！？!?…~～]/.test(text)
 
 /**
  * Who a name in a mark means: { name, id, player } of the cast (its name, an alias, or part of a longer name), or
  * the name as written, nobody's (a shopkeeper the cast has no entry for).
- * @param names - speakerNames() of web/shared/vn.js.
+ * @param {unknown} name
+ * @param {Speaker[]} names - speakerNames() of web/shared/vn.js.
+ * @returns {Who}
  */
 export function castOf(name, names) {
   const n = String(name ?? '').replace(/\*/g, '').trim()
   const exact = names.find(entry => entry.name === n || entry.keys.includes(n) || entry.marks?.includes(n))
   // A part of the name (雪儿 of 林雪儿), or the name with a way of calling them (林雪姐, 林雪同学); not someone
   // named after them (林夏的妈妈, 林雪母亲): the cast list tells the model to call those as the story does.
-  const called = key => n.includes(key) && CALLED.test(n.replace(key, ''))
+  const called = (/** @type {string} */ key) => n.includes(key) && CALLED.test(n.replace(key, ''))
   const near = exact ?? (n.length >= 2 ? names.find(entry => entry.keys.some(key => key.length >= 2 && (key.includes(n) || called(key)))) : null)
   if (!near) return { name: n, id: null, player: false }
   return { name: near.name, id: near.id ?? null, player: Boolean(near.player) }
 }
 
-/** The one a script row's name is: the cast's own names only (not 时间：傍晚). */
+/** The one a script row's name is: the cast's own names only (not 时间：傍晚). @param {unknown} name @param {Speaker[]} names @returns {Who | null} */
 function scriptCast(name, names) {
   const n = String(name ?? '').trim()
   const entry = names.find(one => one.name === n || one.keys.includes(n) || one.marks?.includes(n))
@@ -56,6 +67,8 @@ const VOICE_AFTER = /^\s*\[voice:[^\]\n]*\]/i
 /**
  * A quote at `at` in `line`: { words, quote, end, open }. `words` without its quote marks; `quote` as written, marks
  * and a voice tag after it included (what the page reads aloud from); open when it is not closed yet.
+ * @param {string} line @param {number} at
+ * @returns {Quote}
  */
 function quoteAt(line, at) {
   const close = CLOSER[line[at]]
@@ -67,9 +80,10 @@ function quoteAt(line, at) {
 
 /**
  * The word shown by a bubble's name for its expression ('' for none or calm).
- * @param moods - the speaker's own 表情 and 动作 (closet.js): one of them goes by its name.
+ * @param {string | null | undefined} face
+ * @param {{ id: string, name: string }[] | null} [moods] - the speaker's own 表情 and 动作 (closet.js): one of them goes by its name.
  */
-export const faceWord = (face, moods = []) => (face && face !== 'neutral' ? FACE_WORDS[face] ?? (moods ?? []).find(mood => mood.id === face)?.name ?? '' : '')
+export const faceWord = (face, moods = []) => (face && face !== 'neutral' ? /** @type {Record<string, string>} */ (FACE_WORDS)[face] ?? (moods ?? []).find(mood => mood.id === face)?.name ?? '' : '')
 
 /**
  * A reply as the group chat shows it, in order:
@@ -81,12 +95,17 @@ export const faceWord = (face, moods = []) => (face && face !== 'neutral' ? FACE
  *                                                               one before was theirs too, with nothing told between;
  *                                                               `face`: one of EXPRESSIONS, the id of one of their own, or null
  * Null when nobody says anything in it the way it can tell (it is shown as it always was).
- * @param names - speakerNames() of web/shared/vn.js, with `moods` for those who have their own (closet.js withMoods).
- * @param options.partial - the reply is still coming in: its last row may stop halfway.
+ * @param {unknown} text
+ * @param {Speaker[]} [names] - speakerNames() of web/shared/vn.js, with `moods` for those who have their own (closet.js withMoods).
+ * @param {object} [options]
+ * @param {boolean} [options.partial] - the reply is still coming in: its last row may stop halfway.
+ * @returns {(Narration | Said | Sticker)[] | null}
  */
 export function chatBeats(text, names = [], { partial = false } = {}) {
   const rows = String(text ?? '').split('\n')
+  /** @type {(Narration | Said | Sticker)[]} */
   const beats = []
+  /** @type {string[]} */
   let told = []
   let said = 0
   const tell = () => {
@@ -95,7 +114,7 @@ export function chatBeats(text, names = [], { partial = false } = {}) {
     if (body.trim()) beats.push({ kind: 'narration', text: body })
   }
   // `quote`: quoteAt's, or the words alone (a script's line with no quote marks).
-  const say = (who, face, quote, open = false) => {
+  const say = (/** @type {Who} */ who, /** @type {string | null | undefined} */ face, /** @type {Quote | string} */ quote, open = false) => {
     // 林雪轻声说：, the quote on the next row: the colon goes with it.
     const lead = told.findLastIndex(row => row.trim())
     if (lead >= 0) told[lead] = told[lead].replace(LEAD_TAIL, '')
@@ -109,10 +128,11 @@ export function chatBeats(text, names = [], { partial = false } = {}) {
     said++
   }
   // The visual novel's guesses at who says the quotes no mark names, worked out once and only when one is needed.
+  /** @type {any[] | null} */
   let guesses = null
   let guessed = 0
-  const guess = words => {
-    if (!guesses) guesses = splitLines(text, { names, partial }).filter(beat => beat.kind === 'dialogue')
+  const guess = (/** @type {string} */ words) => {
+    if (!guesses) guesses = splitLines(/** @type {any} */ (text), /** @type {any} */ ({ names, partial })).filter(beat => beat.kind === 'dialogue')
     const key = plain(words).replace(/\s+/g, '').slice(0, 8)
     if (!key) return null
     for (let i = guessed; i < guesses.length; i++) {
@@ -122,27 +142,29 @@ export function chatBeats(text, names = [], { partial = false } = {}) {
     }
     return null
   }
+  /** @type {any} */
   let lone = null
   // Coming in, the last row with anything on it may stop halfway (a newline after it: the next is still to come).
   const lastFilled = rows.findLastIndex(row => row.trim())
   // A line said over several rows (a speech in paragraphs): the bubble its next rows go into, till its closing mark.
+  /** @type {{ beat: Said, close: string } | null} */
   let carry = null
   const CARRY_ROWS = 6
   /** After a quote left open on row i: carry its next rows into it, when its closing mark comes soon (or is still to come). */
-  const carryOn = (quote, i, last) => {
+  const carryOn = (/** @type {Quote} */ quote, /** @type {number} */ i, /** @type {boolean} */ last) => {
     if (!quote.open || last) return
     const close = CLOSER[quote.quote[0]]
     if (!close) return
     const ahead = rows.slice(i + 1, i + 1 + CARRY_ROWS)
     const shut = ahead.findIndex(row => row.includes(close))
     if (shut < 0 && !(partial && i + CARRY_ROWS >= lastFilled)) return
-    const beat = beats.at(-1)
+    const beat = /** @type {Said} */ (beats.at(-1))
     beat.open = false
     carry = { beat, close }
   }
   /** A row inside a carried line: into its bubble; → what is left of the row after the closing mark, or null. */
-  const carried = (row, i) => {
-    const { beat, close } = carry
+  const carried = (/** @type {string} */ row, /** @type {number} */ i) => {
+    const { beat, close } = /** @type {{ beat: Said, close: string }} */ (carry)
     const at = row.indexOf(close)
     if (at < 0) {
       beat.text += `
@@ -161,7 +183,7 @@ ${row.slice(0, end)}`
     return row.slice(end)
   }
   // 【表情包|名字|情绪】: a sticker sent, after whatever else is on its row.
-  const send = (name, mood) => {
+  const send = (/** @type {string} */ name, /** @type {string} */ mood) => {
     const who = castOf(name, names)
     const lead = beats.at(-1)
     tell()
@@ -170,11 +192,13 @@ ${row.slice(0, end)}`
     said++
   }
   rows.forEach((whole, i) => {
+    /** @type {string | null} */
     let row = whole
     if (carry) {
       row = carried(row, i)
       if (row === null || !row.trim()) return
     }
+    /** @type {[string, string][]} */
     const sent = []
     readRow(row.replace(STICKER, (_, name, mood) => {
       sent.push([name, mood])
@@ -182,6 +206,7 @@ ${row.slice(0, end)}`
     }), i, sent.length > 0)
     for (const [name, mood] of sent) send(name, mood)
   })
+  /** @param {string} row @param {number} i @param {boolean} sending */
   function readRow(row, i, sending) {
     const last = partial && i === lastFilled
     if (!row.trim()) {
@@ -189,7 +214,7 @@ ${row.slice(0, end)}`
       if (!sending) told.push(row)
       return
     }
-    const mark = takeMarks(row, { partial: last })
+    const mark = takeMarks(row, /** @type {any} */ ({ partial: last }))
     // A speaker's mark alone on its row: the quote opening the next one is theirs (the last row: still to come).
     if (mark.lone && (last || OPENER.test(plain(rows[i + 1] ?? '').trim().slice(0, 1)))) {
       lone = mark.lone
@@ -198,6 +223,7 @@ ${row.slice(0, end)}`
     const line = mark.lone ? row : mark.text
     // A row that held only marks (an effect) leaves nothing.
     if (!plain(line).trim()) return
+    /** @type {any[]} */
     const says = [...mark.says]
     if (lone && !says.length) {
       const at = line.search(OPENER)
@@ -224,7 +250,7 @@ ${row.slice(0, end)}`
     const script = SCRIPT_ROW.exec(line)
     const scripted = script ? scriptCast(script[1], names) : null
     if (scripted) {
-      const rest = script[2]
+      const rest = /** @type {RegExpExecArray} */ (script)[2]
       const quote = OPENER.test(rest[0]) ? quoteAt(rest, 0) : null
       // 林雪：好感度 60/100 is the card's status, not something she says.
       if (!quote && STAT_LIKE(rest)) {

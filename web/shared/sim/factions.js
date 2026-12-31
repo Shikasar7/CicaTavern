@@ -1,3 +1,4 @@
+// @ts-check
 // 阵营与来客 (docs/2026-12-15_模拟经营重设计 第 6.1、6.2 节): the sides of a card's world, how the venue stands with
 // each (声望, −100 to 100, in tiers the card may name its own way), who of them comes in on a day, and how far a
 // person's bond can go while their side is against the venue. Pure, shared by the page and the server.

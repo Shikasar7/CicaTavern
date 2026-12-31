@@ -44,7 +44,7 @@ We suggest starting with the first two, then clicking “Draw” on just the few
 ## Read a novel
 
 1. Click “Read a novel” in the left sidebar, click “Pick a file…” and choose a txt, md or epub file.
-2. Check that the chapters are split correctly. Leave “Prepare” on “Prepare as I read (recommended)”.
+2. Check that the chapters are split correctly. Leave “Read as” on the visual novel and “Prepare” on “Prepare as I read (recommended)”. For the words alone, see the section on reading just the text below.
 3. Choose a cheap, fast model. The window shows roughly how many tokens the first few chapters and the whole book take.
 4. If you don't want pictures drawn, untick “Draw one moment of each chapter as a CG”.
 5. Click “Import and start reading”.
@@ -56,6 +56,16 @@ Choosing a file sends nothing to the model. That happens only after you start. T
 It works the same way as the [Visual novel](visual-novel.md). There is one extra button at the bottom right of the text box, “Contents” (press T on a computer), where you can jump between chapters and change the model that prepares them.
 
 You can only read this book, not talk in it. To step into the story and play, make a card from the novel. See [Create a card](create.md).
+
+## Just the text
+
+Set “Read as” to plain text, or turn off “Visual novel” in the top bar while you read. You get one chapter at a time, no model is used and it is free.
+
+- “Contents”, the previous chapter and the next one are at the bottom. On a computer, ← and → turn the chapters.
+- “Contents” searches the titles and the text. Type a number to go to that chapter.
+- Your place is kept to the paragraph. Turn the visual novel on again and you are in the same chapter.
+- You can still illustrate a chapter or have it read aloud. For a voice for each speaker, choose “Prepare, then read” when you start reading aloud. It tells you roughly what that costs first.
+- Reading aloud stops at the end of a chapter. To go on listening, change “Stop at the end” on the player to a few more chapters, or to “Keep reading on”. Cloud voices charge by the character, so at bedtime a set number of chapters is safer. [Details, in Chinese](../reference/group-novel.md#novel-reading)
 
 ## What reading a novel costs
 

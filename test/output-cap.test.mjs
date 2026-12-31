@@ -12,7 +12,7 @@ import { choicesRequest } from '../server/basic.mjs'
 import { placeDraftRequest } from '../server/places.mjs'
 import { rosterDraftRequest, rosterChatRequest, wardrobeDraftRequest } from '../server/roster.mjs'
 import { createForge } from '../server/forge/index.mjs'
-import { complete, normalizeProvider, outputLimit } from '../server/providers.mjs'
+import { complete, normalizeProvider, outputLimit, wantsCap } from '../server/providers.mjs'
 import { completeWhole, goesRound, joinedStream, joinWhole } from '../server/whole.mjs'
 
 const KEY = 'sk-test-1234567890abcd'
@@ -99,6 +99,34 @@ test('a model that says how much it takes gets that much, then and from then on,
   assert.equal(fake.asked.at(-1).max_tokens, 8192)
 })
 
+test('a lowered cap reaches max_completion_tokens on the retry itself, and the original provider is untouched', async t => {
+  for (const singleAttempt of [true, false]) {
+    const fake = await provider(t, json => json.max_completion_tokens > 8192
+      ? { status: 400, message: 'max_completion_tokens must be less than or equal to 8192' }
+      : { text: '好' })
+    const mine = made(fake, 'openai-completions', { extraBody: { max_completion_tokens: 64000, top_k: 10 } })
+    const run = () => complete(mine, 'm1', { ...ask, maxTokens: 32000, softCap: true, boundedOutput: !singleAttempt }, { singleAttempt })
+    assert.equal((await run()).text, '好')
+    assert.equal((await run()).text, '好')
+    assert.deepEqual(fake.asked.map(q => q.max_completion_tokens), [32000, 8192, 8192])
+    assert.ok(fake.asked.every(q => !('max_tokens' in q) && q.top_k === 10))
+    assert.equal(mine.extraBody.max_completion_tokens, 64000)
+  }
+})
+
+test('a generic refusal never sends a helper back to the original higher limit or drops a configured cap', async t => {
+  const run = (fake, more) => complete(made(fake, 'openai-completions', more), 'm1', { ...ask, maxTokens: 50000, softCap: true, boundedOutput: true })
+  for (const key of ['max_tokens', 'max_completion_tokens']) {
+    const fake = await provider(t, json => json[key] > 8192 ? { status: 400, message: key + ' is invalid' } : { text: '好' })
+    const answer = await run(fake, { maxTokens: 50000, extraBody: { [key]: 64000 } })
+    assert.deepEqual(fake.asked.map(row => row[key]), [50000, 32000, 8192])
+    assert.equal(answer.cap, 8192)
+    const small = await provider(t, [{ status: 400, message: key + ' is invalid' }])
+    await assert.rejects(run(small, { extraBody: { [key]: 1200 } }), /invalid/)
+    assert.deepEqual(small.asked.map(row => row[key]), [1200])
+  }
+})
+
 test('bounded helper defaults stay within provider limits, even after a previous thinking answer', async t => {
   const fake = await provider(t,[{ text:'好', think:'准备' }])
   const mine = made(fake)
@@ -114,21 +142,101 @@ test('bounded helper defaults stay within provider limits, even after a previous
   assert.equal(fake.asked.at(-1).max_tokens, 8192)
 })
 
-test('nothing set on an Anthropic address: 32000; one that refuses it without saying more gets 8192 from then on', async t => {
+test('nothing set on an Anthropic address: 64000; one that refuses it without saying more gets 32000, then 8192 from then on', async t => {
   const fake = await provider(t, json => (json.max_tokens > 8192 ? { status: 400, message: 'max_tokens is invalid' } : { text: '好' }))
   const mine = made(fake, 'anthropic-messages')
   assert.equal((await complete(mine, 'm1', ask)).cap, 8192)
   await complete(mine, 'm1', ask)
-  assert.deepEqual(fake.asked.map(json => json.max_tokens), [32000, 8192, 8192])
+  assert.deepEqual(fake.asked.map(json => json.max_tokens), [64000, 32000, 8192, 8192])
+  // One that takes the 32000 keeps it.
+  const half = await provider(t, json => (json.max_tokens > 32000 ? { status: 400, message: 'max_tokens is invalid' } : { text: '好' }))
+  const other = made(half, 'anthropic-messages')
+  assert.equal((await complete(other, 'm1', ask)).cap, 32000)
+  await complete(other, 'm1', ask)
+  assert.deepEqual(half.asked.map(json => json.max_tokens), [64000, 32000, 32000])
+})
+
+test('a cap nobody set, counted against the tokens a minute allows: asked again with less', async t => {
+  const fake = await provider(t, json => (json.max_tokens ? { status: json.max_tokens > 32000 ? 429 : 413, message: 'Request too large for m1 on tokens per min (TPM): Limit 12000, Requested 65012.' } : { text: '好' }))
+  assert.equal((await complete(made(fake), 'm1', { ...ask, maxTokens: 64000, softCap: true })).text, '好')
+  assert.deepEqual(fake.asked.map(json => json.max_tokens), [64000, 32000, undefined])
+  // The player's own number stands.
+  await assert.rejects(complete(made(fake, 'openai-completions', { maxTokens: 20000 }), 'm1', ask), /Request too large/)
+})
+
+test('a cap nobody set never costs the reply: refused in any of the ways relays and services word it, it goes down, then out', async t => {
+  const wordings = [
+    [403, '令牌额度不足'], [403, '用户额度不足, 剩余额度: ＄0.10'], [403, 'user quota is not enough'],
+    [403, 'token quota is not enough, token remain quota: ＄0.05, need quota: ＄0.96'], [429, 'pre_consume_token_quota_failed'],
+    [403, '预扣费额度失败, 用户剩余额度: ＄0.10'], [402, 'This request requires more credits, or fewer max_tokens. You requested up to 64000 tokens, but can only afford 900.'],
+    [422, 'Input validation error: `inputs` tokens + `max_new_tokens` must be <= 4096. Given: 900 `inputs` tokens and 64000 `max_new_tokens`'],
+  ]
+  await Promise.all(wordings.map(async ([status, message]) => {
+    const fake = await provider(t, json => (json.max_tokens ? { status, message } : { text: '好' }))
+    const mine = made(fake)
+    for (let turn = 0; turn < 2; turn++) assert.equal((await complete(mine, 'm1', { ...ask, maxTokens: 64000, softCap: true })).text, '好', message)
+    // Each time anew: the balance may have been filled up, the story be shorter.
+    assert.deepEqual(fake.asked.map(json => json.max_tokens), [64000, 32000, undefined, 64000, 32000, undefined], message)
+    // A number of the player's own is theirs.
+    await assert.rejects(complete(made(fake, 'openai-completions', { maxTokens: 20000 }), 'm1', ask))
+  }))
+  // The upstream's words inside a relay's 500: the number it names, kept.
+  const wrapped = await provider(t, json => (json.max_tokens > 16384 ? { status: 500, message: 'upstream error: max_tokens is too large: 64000. This model supports at most 16384 completion tokens' } : { text: '好' }))
+  for (let turn = 0; turn < 2; turn++) await complete(made(wrapped), 'm1', { ...ask, maxTokens: 64000, softCap: true })
+  assert.deepEqual(wrapped.asked.map(json => json.max_tokens), [64000, 16384, 16384])
+  // A balance used up, a wrong key and a service that is down are said as they are.
+  const empty = await provider(t, [{ status: 403, message: '用户额度不足, 剩余额度: ＄0.00' }])
+  await assert.rejects(complete(made(empty), 'm1', { ...ask, maxTokens: 64000, softCap: true }), /额度不足/)
+  assert.equal(empty.asked.length, 3)
+  for (const [status, message] of [[401, 'Invalid token'], [403, 'This model is not available in your region'], [429, 'You exceeded your current quota, please check your plan'], [500, 'Internal error'], [503, '当前分组上游负载已饱和']]) {
+    const other = await provider(t, [{ status, message }])
+    await assert.rejects(complete(made(other), 'm1', { ...ask, maxTokens: 64000, softCap: true }))
+    assert.equal(other.asked.length, 1, message)
+  }
+})
+
+test('a request made once only: a default cap that is refused goes down, to 8192 at the least; nothing else is asked again', async t => {
+  const once = (fake, more, options = {}) => complete(made(fake, 'openai-completions', options), 'm1', { ...ask, ...more }, { singleAttempt: true })
+  const soft = { maxTokens: 32000, softCap: true }
+  const sent = fake => fake.asked.map(json => json.max_tokens)
+  const refuses = (over, message, status = 400) => provider(t, json => (json.max_tokens > over ? { status, message } : { text: '好' }))
+  // The model says how much it takes: that, and from then on.
+  const says = await refuses(16384, 'max_tokens is too large: 32000. This model supports at most 16384 completion tokens')
+  await once(says, soft)
+  await once(says, soft)
+  assert.deepEqual(sent(says), [32000, 16384, 16384])
+  // It does not say, has no room for it, or counts it against the balance.
+  for (const [message, status] of [['max_tokens is invalid', 400], ["This model's maximum context length is 32768 tokens. However, you requested 40000 tokens", 400], ['预扣费额度失败, 用户剩余额度: ＄0.10', 403]]) {
+    const fake = await refuses(8192, message, status)
+    assert.equal((await once(fake, soft)).text, '好', message)
+    assert.deepEqual(sent(fake), [32000, 8192], message)
+  }
+  // The player's larger number, by way of 32000.
+  const large = await refuses(32000, 'max_tokens is invalid')
+  await once(large, { maxTokens: 50000, softCap: true }, { maxTokens: 50000 })
+  assert.deepEqual(sent(large), [50000, 32000])
+  // Refused at the least as well, a number of the plugin's own, a small one of the player's, another trouble.
+  const never = await refuses(0, 'max_tokens is invalid')
+  await assert.rejects(once(never, soft))
+  assert.deepEqual(sent(never), [32000, 8192])
+  const own = await refuses(0, 'max_tokens is invalid')
+  await assert.rejects(once(own, { maxTokens: 32000 }))
+  await assert.rejects(once(own, soft, { maxTokens: 1200 }))
+  assert.deepEqual(sent(own), [32000, 1200])
+  for (const [message, status] of [['unsupported thinking field', 400], ['busy', 429], ['down', 500]]) {
+    const fake = await refuses(0, message, status)
+    await assert.rejects(once(fake, soft))
+    assert.equal(fake.asked.length, 1, message)
+  }
 })
 
 test('a relay short of the price of the whole cap is asked again without it; a balance used up says so', async t => {
   const fake = await provider(t, json => (json.max_tokens > 8192 ? { status: 403, message: '预扣费额度失败, 用户剩余额度: ＄0.10' } : { text: '好' }))
   assert.equal((await complete(made(fake, 'anthropic-messages'), 'm1', ask)).text, '好')
-  assert.deepEqual(fake.asked.map(json => json.max_tokens), [32000, 8192])
+  assert.deepEqual(fake.asked.map(json => json.max_tokens), [64000, 32000, 8192])
   const empty = await provider(t, [{ status: 403, message: '预扣费额度失败, 用户剩余额度: ＄0.00' }])
   await assert.rejects(complete(made(empty, 'anthropic-messages'), 'm1', ask), /预扣费/)
-  assert.equal(empty.asked.length, 2)
+  assert.equal(empty.asked.length, 3)
 })
 
 test('a model seen thinking has room on a short cap the next time, though it was not cut off', async t => {
@@ -330,10 +438,12 @@ test('a reply that stayed cut with no update block is not given one: it may not 
   assert.equal(reply.raw, '她回头，正要说')
 })
 
-test('thinking that took the whole limit, with nothing of the reply: the error says what to change', async t => {
+test('thinking that took the whole limit, with nothing of the reply: said what to change; the turn is kept with its thinking', async t => {
   const { stream } = await app(t, [{ text: '', think: '想了很久', cut: true }], { more: { maxTokens: 20000 } })
-  const error = (await stream('turn', { parentId: 'root', input: '走吧' })).find(event => event.type === 'error')
-  assert.match(error.message, /光是思考就用完了输出上限（20000 token）/)
+  const done = doneOf(await stream('turn', { parentId: 'root', input: '走吧' }))
+  assert.match(done.cut.message, /光是思考就用完了输出上限（20000 token）/)
+  const reply = done.chat.path.at(-1)
+  assert.deepEqual([reply.raw, reply.reasoning, reply.thoughtOnly, reply.cap], ['', '想了很久', 'cap', { tokens: 20000, from: 'provider' }])
 })
 
 test('stopped while it was being written on: what there was stays with what came since, marked as stopped', async t => {
@@ -346,4 +456,13 @@ test('stopped while it was being written on: what there was stays with what came
   assert.equal(reply.raw, '她推开门。雨停了。')
   assert.equal(reply.truncated, 'stopped')
   assert.equal(reply.usage.output, 50, 'the first part is counted')
+})
+
+test('which services are asked for room when nobody set a cap', () => {
+  const at = (baseURL, more = {}) => wantsCap({ api: 'openai-completions', baseURL, ...more })
+  assert.equal(at('https://api.example.com/v1'), true)
+  for (const home of ['http://127.0.0.1:11434/v1', 'http://192.168.0.8:1234/v1', 'http://nas.local/v1']) assert.equal(at(home), false, home)
+  assert.equal(at('https://api.example.com/v1', { extraBody: { max_completion_tokens: 900 } }), false)
+  assert.equal(at('https://api.example.com/v1', { local: true }), false)
+  for (const api of ['google-generative', 'openai-responses', 'anthropic-messages']) assert.equal(at('https://api.example.com/v1', { api }), false, api)
 })

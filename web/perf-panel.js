@@ -1,3 +1,4 @@
+// @ts-check
 // 性能记录 (设置 → 更多 → 性能记录): turns the page's timing on (render.js perf) and shows what it recorded, one row per
 // action (切换角色卡, 打开对话, 一次回复), with where its time went on the page and on the server; to copy or save and
 // send when a long chat feels slow. web/app.js loads this file when the window is first opened, so a server started

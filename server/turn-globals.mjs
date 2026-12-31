@@ -1,7 +1,12 @@
+// @ts-check
 // Intent exists only while a prompt is being built. Diff writes remain authoritative:
 // never infer addition from two numbers, or replay a script to discover what it did.
 import { getPath, splitPath, writablePath } from '../web/shared/vars.js'
 import { applyWrites } from './state.mjs'
+
+/** @import { StateTree, VariableWrite } from '../types/chat.d.ts' */
+/** How a number came by its value: `existed` before the turn, or not, then `newParentDepth` says how deep the first parent it made is. @typedef {{ source: string, amounts: number[], existed: boolean, newParentDepth?: number }} Arithmetic */
+/** A write that may be a counter's: added to what is there, not put in its place. @typedef {VariableWrite & { arithmetic?: Arithmetic }} GlobalWrite */
 
 const pointer = keys => keys.map(key => '/' + key.replaceAll('~', '~0').replaceAll('/', '~1')).join('')
 function numeric(value) {
@@ -70,7 +75,11 @@ export function macroJournal(source) {
 
 /** The caller runs this while holding the settings lock. A counter that can no longer be added to (its value or a
  * parent changed kind, or was deleted meanwhile) is left as it is and its path goes in `conflicts`; the turn's other
- * writes are made as they always were, each whole or not at all. The saved chat is unaffected. */
+ * writes are made as they always were, each whole or not at all. The saved chat is unaffected.
+ * @param {StateTree | null | undefined} current
+ * @param {GlobalWrite[] | null | undefined} writes
+ * @param {string[]} [conflicts]
+ */
 export function applyTurnGlobals(current, writes, conflicts = []) {
   let next = current ?? {}
   for (const write of Array.isArray(writes) ? writes : []) {
@@ -85,8 +94,9 @@ export function applyTurnGlobals(current, writes, conflicts = []) {
   return next === current ? structuredClone(next) : next
 }
 
+/** @param {StateTree} current @param {GlobalWrite} write */
 function applyOne(current, write) {
-  return applyWrites(current, [write], (write, next, keys) => {
+  return applyWrites(current, [write], (/** @type {GlobalWrite} */ write, next, keys) => {
     if (!write.arithmetic) return write.value
     const conflict = () => { throw Object.assign(new Error('global variable conflict'), { code: 'GLOBAL_CONFLICT' }) }
     let value = next

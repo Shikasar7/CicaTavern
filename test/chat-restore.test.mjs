@@ -20,7 +20,7 @@ const file = '0123456789abcdef.png'
 const bytes = value => Buffer.from(JSON.stringify(value))
 const updated = { ...story('new'), extra:'future' }
 const incoming = bytes(guide('new'))
-async function fixture(t, { damage, include = true, doc = updated, nested = false } = {}) {
+async function fixture(t, { damage, include = true, doc = updated, nested = false, left } = {}) {
   const root = await mkdtemp(join(tmpdir(),'restore-unit-'))
   t.after(()=>rm(root,{recursive:true,force:true,maxRetries:5}))
   const store = createStore(root, {chatForm:2})
@@ -33,7 +33,7 @@ async function fixture(t, { damage, include = true, doc = updated, nested = fals
   await writeFile(join(root,'media','h1',file),'old')
   const parts=[]
   const zip=createZipWriter(async part=>parts.push(Buffer.from(part)))
-  await zip.addBuffer(BACKUP_MANIFEST,bytes({format:BACKUP_FORMAT,version:1,include:['chats']}))
+  await zip.addBuffer(BACKUP_MANIFEST,bytes({format:BACKUP_FORMAT,version:1,include:['chats'],left}))
   await zip.addBuffer('data/chats/h1.json',bytes(doc))
   if (include) {
     if (nested) {
@@ -92,6 +92,19 @@ test('a failed save after preparation and a busy turn keep the old unit',async t
   assert.deepEqual(await read(),['old','old','old'])
   assert.equal((await restore()).replaced.chats,1)
   assert.deepEqual(await read(),['new','new image','new'])
+})
+
+test('an omitted guide protects the whole local story, even beyond the preview, while a device with no guide can take the text', async t => {
+  const left = Array.from({length: 200}, (_, i) => ({ kind: 'chats', id: 'c' + i, reason: 'large' }))
+  left.push({ kind:'guides', id:'h1', reason:'unreadable' })
+  const {restore, read, store, root} = await fixture(t, {include:false, left})
+  const report = await restore()
+  assert.deepEqual(report.skipped, [{kind:'chats', what:'new', reason:'missing-guide'}])
+  assert.deepEqual(report.replaced, {})
+  assert.deepEqual(await read(), ['old', 'old', 'old'])
+  await rm(join(root, 'guides', 'h1.json'))
+  assert.equal((await restore()).replaced.chats, 1)
+  assert.equal((await store.getChat('h1')).title, 'new')
 })
 
 test('a replace with no attachments removes obsolete ones only on success',async t=>{

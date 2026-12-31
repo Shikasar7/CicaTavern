@@ -1,3 +1,4 @@
+// @ts-check
 // "@file <path>" left in a work: the creator kit's way of keeping a script or a page in a file of its own while it is
 // made (scripts/creator-kit-cli.mjs: `pack` puts each file's words in its place). One still there was never packed:
 // what runs is the words "@file src/script.js", not the script (随手记 1.0.0 handed in so, 2026-12-08). Refused where

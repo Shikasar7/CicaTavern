@@ -1,3 +1,4 @@
+// @ts-check
 // 换画风… (plans/37): which of the card's styles the whole card shows, and anyone shown in one of their own, from the
 // newest message on (server/art-styles.mjs changeArtStyle keeps it on that message, so a branch or a step back has its
 // own). Only what is shown changes: nothing of it goes to the model. Loaded when first opened (app.js).

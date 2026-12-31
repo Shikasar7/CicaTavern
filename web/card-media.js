@@ -1,3 +1,4 @@
+// @ts-check
 // The active card owns its voice data. A request can finish after A → B → A,
 // so comparing the card id alone is not enough. No listeners are installed here.
 export function createCardMedia({ state, api, notify }) {

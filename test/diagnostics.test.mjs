@@ -292,3 +292,14 @@ test('operations log: a template that failed in what went to the model is a warn
   const text = (await report(call)).text
   assert.equal(text.match(/发给模型的内容里有 EJS 模板出错：坏模板/g)?.length, 1, text.slice(-1500))
 })
+
+test("the report says how the cards' frames on the page are loaded, and why", async t => {
+  const dataRoot = await mkdtemp(path.join(tmpdir(), 'tavern-diagnostics-'))
+  t.after(() => rm(dataRoot, { recursive: true, force: true, maxRetries: 5 }))
+  const { call } = await tavern(t, dataRoot)
+  const line = async frames => (await report(call, { page: { userAgent: 'x', screen: '1', frames } })).text.split('\n').find(one => one.startsWith('卡片界面'))
+  assert.equal(await line({ why: '', ways: [{ need: 'reaches', world: true }, { need: 'none', world: false }, { need: 'none', world: false }, { need: 'secure', world: false }] }), '卡片界面 4 个：里外互通 1 个，照旧 3 个（自己不开页面 2，用到了只有旧方式才有的浏览器功能 1）')
+  assert.equal(await line({ why: 'platform', ways: [{ need: 'reaches', world: false }] }), '卡片界面 1 个：里外互通 0 个，照旧 1 个（需要互通 1）。没有互通是因为：这个平台还没试过')
+  assert.equal(await line({ why: 'untried', ways: [] }), undefined)
+  assert.equal(await line(undefined), undefined)
+})

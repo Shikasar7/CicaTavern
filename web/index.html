@@ -8,6 +8,9 @@
   <meta name="apple-mobile-web-app-title" content="CicaTavern">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>CicaTavern</title>
+  <!-- In a frame of another page's (a card's gone to this address), with this app's own origin: nothing starts, nothing is
+       read. The browser is told so too (server/http.mjs NO_FRAMES); this is for one that does not hear it. -->
+  <script>if (window.top !== window.self) { window.cicaFramed = true; window.stop(); document.documentElement.textContent = '' }</script>
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" href="/icon.png" type="image/png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -191,7 +194,7 @@
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16c3.5-.6 6.3-2.4 8.4-5.4L16 5l-1-1-5.6 3.6C6.4 9.7 4.6 12.5 4 16Z" /><path d="M8.5 11.5 4 16" /></svg>
         <span>创作角色卡</span>
       </button>
-      <button class="import novel-vn-start" id="novel-vn-open" type="button" title="导入一部小说（txt、md、epub），在视觉小说模式里一章一章地读：说话的人有立绘和配音，关键的一幕画成 CG">
+      <button class="import novel-vn-start" id="novel-vn-open" type="button" title="导入一部小说（txt、md、epub），一章一章地读：普通阅读，或者视觉小说模式（说话的人有立绘和配音，关键的一幕画成 CG）">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5.5C8.3 4.3 6 3.8 3.5 4v11c2.5-.2 4.8.3 6.5 1.5 1.7-1.2 4-1.7 6.5-1.5V4c-2.5-.2-4.8.3-6.5 1.5Z" /><path d="M10 5.5v11" /></svg>
         <span>读小说</span>
       </button>
@@ -231,7 +234,7 @@
           <svg class="drawer-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" /></svg>
           <svg class="dock-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2" /><path d="M8 4v12" /></svg>
         </button>
-        <div class="topbar-title" id="chat-title">选择一张角色卡开始</div>
+        <div class="topbar-title" id="chat-title"></div>
         <!-- On a phone, a row of their own (scrolling sideways when they do not fit) and the 全屏 button after it;
              wider, both wrappers step aside (display: contents). -->
         <div class="topbar-row" id="topbar-row" hidden>
@@ -269,9 +272,14 @@
         </button>
       </div>
       <div class="banner" id="auth-banner" hidden></div>
+      <div class="banner lore-behind" id="lore-behind" role="status" hidden>
+        <p id="lore-behind-text"></p>
+        <button class="btn small primary" id="lore-behind-apply" type="button">应用到当前对话</button>
+        <button class="btn small ghost" id="lore-behind-close" type="button" title="这次先不提醒，下次打开应用再说">先不管</button>
+      </div>
       <div class="reader">
         <div class="transcript" id="transcript">
-          <div class="empty" id="empty">
+          <div class="empty" id="empty" hidden>
             <p class="empty-title">导入一张角色卡，然后开一段新对话。</p>
             <p class="muted">角色卡、预设和常驻世界书只在开局时写入一次，之后每轮只追加新内容，所以缓存命中高、出字快。</p>
           </div>
@@ -370,6 +378,8 @@
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m0 0-5 5m5-5 5 5" /></svg>
           </button>
         </div>
+        <!-- 普通阅读 (web/novel-reader.js): a book's 目录 and the chapters beside this one, where there is nothing to write. -->
+        <div class="composer-box book-bar" id="book-bar" role="toolbar" aria-label="翻章" hidden></div>
         <div class="composer-row">
           <button type="button" class="btn ghost small" id="direct-attach" title="附文本文件给模型读：txt、md、json 这类文件，或者一张卡、一本世界书。Word 和 PDF 先另存成 txt" hidden>附文件</button>
           <input type="file" id="direct-file" multiple hidden>
@@ -521,6 +531,7 @@
         </div>
         <p class="hint">「每 N 轮」从上次压缩往后数，隐藏的回合也算；上下文用到上面的百分比时照样压缩。每次压缩后，下一轮会多花一次完整的输入费用（缓存要重写）。</p>
         <p class="hint" id="compact-window-hint"></p>
+        <div id="compact-writer"></div>
         <p class="hint">关掉自动压缩后，到了只提醒。压缩会调用一次模型写剧情存档，大约花一轮的额度；原文都留着，随时可以回滚到压缩之前。</p>
       </div>
       <div data-section="memory">
@@ -532,8 +543,9 @@
             <select name="memoryModel">
             </select>
           </label>
-          <label>每轮最多想起多少字<input name="memoryBudget" type="number" min="300" max="6000" step="100"></label>
+          <label>每轮最多想起多少字<input name="memoryBudget" type="number" min="300" max="20000" step="100"></label>
         </div>
+        <p class="hint" id="memory-recall-hint" hidden>有插件在挑每轮想起哪些记忆：它挑的也按「每轮最多想起多少字」算，长期记忆关着也一样。插件自己写的记忆比较长时，可以把这个数调大，最多 20000。</p>
         <p class="hint">Beta：还在试验，默认关。压缩上下文时，写剧情存档的同一次调用顺带把人物、事件、物品与地点、约定与伏笔记成一条条（多写约 1–3k token）。之后哪一轮提到它们（关键词、别名或相近的说法），就把相关的几条附在这一轮的消息里，不动固定前缀，缓存照常命中。只想起已经压缩掉的部分；记忆簿在顶栏「记忆」里，可以查看、修改、固定和删除。</p>
         <p class="hint" id="memory-plugin-model-hint" hidden>记忆插件也可以用上面选择的整理模型。插件只发选定的资料，没选辅助模型或模型不可用时，不会自动改用对话模型。</p>
         <p class="hint">内置记忆簿：边玩边整理每次多一次模型调用。整理用的模型：「辅助模型」是「配图与朗读」里选的那个（没选时用对话模型），只把最近这几轮原文和记忆簿交给它，花得少，但它不知道更早的剧情，前因后果偶尔记偏；「对话模型」就是你正在聊天的模型，带着整段对话一起看（大部分按缓存价计费），能联系前后文，记得更准，故事越长每次花得越多。也可以直接指定一个模型，和辅助模型一样只看最近这几轮；记忆簿窗口里「现在整理」旁边也能换。第一次压缩之前整理出的条目只记不发：那时原文都还在上下文里。</p>
@@ -736,7 +748,7 @@
           <button class="btn small ghost" type="button" id="provider-import" title="导入另一台设备导出的供应商文件">导入</button>
           <input type="file" id="provider-import-input" accept=".json,application/json" hidden>
         </div>
-        <p class="muted small preset-nav-note">密钥只存在本机的数据目录里（providers.json），页面上看不到。导出的文件里是明文密钥，导入后删掉。</p>
+        <p class="muted small preset-nav-note">密钥只存在本机的数据目录里（providers.json），页面上看不到。导出时没设口令的话，文件里是明文密钥，导入后删掉。</p>
       </nav>
       <button type="button" class="btn small ghost preset-back">‹ 全部供应商</button>
       <section class="preset-main" id="provider-main"></section>
@@ -829,8 +841,14 @@
       </section>
       <h3>固定前缀（system prompt，<span id="prompt-chars"></span> 字）</h3>
       <pre class="prompt" id="prompt-system"></pre>
+      <section id="prompt-lead-box" hidden>
+        <h3 id="prompt-lead-title"></h3>
+        <p class="muted small">预设里从第一个「用户」或「AI 助手」条目起，排在聊天记录前面的内容（角色卡、常驻世界书常在这里）单独成消息，每轮都发。</p>
+        <div id="prompt-lead"></div>
+      </section>
       <h3>最近一轮追加的消息</h3>
       <pre class="prompt" id="prompt-turn"></pre>
+      <p class="muted small" id="prompt-to-come" hidden></p>
       <p class="muted small" id="prompt-transport" hidden></p>
       <div class="row end"><button class="btn">关闭</button></div>
     </form>
@@ -949,6 +967,7 @@
       <div class="row end">
         <button class="btn" value="cancel">取消</button>
         <button class="btn" value="keep">只保留最近两轮</button>
+        <button class="btn" id="compact-fail-app" value="app" hidden>让应用来写</button>
         <button class="btn primary" value="retry">再试一次</button>
       </div>
     </form>
@@ -967,6 +986,7 @@
           <button class="btn">关闭</button>
         </div>
       </div>
+      <div id="usage-filters" class="usage-filters" role="group" aria-label="筛选"></div>
       <div id="usage-body"><div class="empty-chart">加载中…</div></div>
     </form>
   </dialog>
@@ -1161,7 +1181,7 @@
         .then(() => import('/app.js'))
         .catch(failed)
     }
-    if (other) recover('other')
+    if (window.cicaFramed) { /* not here */ } else if (other) recover('other')
     // The whole-page panel only when the launcher has just found it (?boot=stale, bin/launch.mjs).
     else if (stale && hint === 'stale') recover('stale')
     else if (hint === 'legacy' && !boot) recover('legacy')

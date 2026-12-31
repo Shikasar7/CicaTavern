@@ -1,3 +1,4 @@
+// @ts-check
 // 游戏规则的骰子. A roll comes from a seed, never from the clock: the page (for its animation) and the
 // server (for what the model is told) get the same number, and rolling again after a reload, a rollback
 // or a load gives what it gave. Runs on old WebViews too: no \p{}, Intl or normalize.

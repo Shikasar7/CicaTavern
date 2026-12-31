@@ -1,3 +1,4 @@
+// @ts-check
 // The list over the input box while a command's name is typed there: `/` and on, what there is to run, what each does and
 // whose it is (web/slash-commands.js). ↑ ↓ choose, Tab or a click puts the name in the box, Esc puts the list away. Nothing
 // is chosen at first, so Enter sends as it always did until the player has moved to a row. With the name typed out and a
@@ -7,10 +8,14 @@ import { t } from '/i18n.js'
 const GAP = 8 // px kept free above the list
 
 /**
- * @param options.input - the input box; `box`: what the list stands on (its positioned parent).
- * @param options.commands - () → slash-commands.js list(); `onChange(fn)`: they changed.
- * @param options.ready - () whether a command can be typed now (a chat is open).
- * @param options.zoom - () the page's own zoom.
+ * @param {object} options
+ * @param {any} options.el
+ * @param {HTMLTextAreaElement} options.input - the input box; `box`: what the list stands on (its positioned parent).
+ * @param {HTMLElement} options.box
+ * @param {ReturnType<typeof import('/slash-commands.js').initSlashCommands>['list']} options.commands - () → slash-commands.js list(); `onChange(fn)`: they changed.
+ * @param {(fn: () => void) => void} options.onChange
+ * @param {() => boolean} options.ready - () whether a command can be typed now (a chat is open).
+ * @param {() => number} options.zoom - () the page's own zoom.
  */
 export function initSlashList({ el, input, box, commands, onChange, ready, zoom }) {
   const list = el('div', { class: 'slash-list', id: 'slash-list', role: 'listbox', 'aria-label': t`命令`, hidden: true })
@@ -144,7 +149,7 @@ export function initSlashList({ el, input, box, commands, onChange, ready, zoom 
   input.addEventListener('input', event => draw(event.isComposing === true))
   input.addEventListener('compositionend', () => draw())
   // The caret moved into or out of the name.
-  for (const type of ['click', 'keyup']) input.addEventListener(type, event => {
+  for (const type of ['click', 'keyup']) input.addEventListener(type, (/** @type {Event & { key?: string }} */ event) => {
     if (type === 'keyup' && !/^(?:Arrow(?:Left|Right)|Home|End)$/.test(event.key)) return
     draw()
   })

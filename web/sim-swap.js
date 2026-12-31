@@ -1,3 +1,4 @@
+// @ts-check
 // 换盘面 (plans/81 第三段): the 模拟经营 board drawn by the card's own page (`board.replace` in its venue rules) or a plugin's
 // (`pages.simBoard`), in the place of the app's. Such a page reads and acts through CicaTavern.sim(), onSim() and simAct()
 // only, so either board shows the same venue. The app's own is always one press away; the player's choice is kept for each

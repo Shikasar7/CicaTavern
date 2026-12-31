@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "lib": ["ES2022"], "types": ["node"] },
+  "include": ["../server/**/*.mjs", "runtime-node.d.ts"],
+  "exclude": ["../server/i18n/**"]
+}

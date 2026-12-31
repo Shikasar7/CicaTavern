@@ -1,3 +1,4 @@
+// @ts-check
 // 给已有的卡加玩法积木 (检查这张卡 → 加玩法积木): a brick 创作角色卡 can give a new card, added to a card that is
 // already there, imported ones too. As there, the code writes the works (the rule entry, the regex) with bricks.mjs,
 // and a model only fills in what is this card's own, from the card as it reads. What comes of it is a suggestion in

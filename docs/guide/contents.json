@@ -78,7 +78,7 @@
           "summary": "怎么写自己，怎么换文风，改了为什么没生效",
           "en": {"title": "Your persona, styles and presets", "summary": "Describing yourself, changing the writing style, and why a change has no effect yet"},
           "features": [
-            "chat-quick-switches", "chat-switch-preset", "writing-persona", "writing-style", "writing-style-builtin",
+            "chat-quick-switches", "chat-switch-preset", "writing-persona", "my-avatar", "writing-style", "writing-style-builtin",
             "writing-style-import-export", "writing-card-picks", "writing-use-in-chat", "writing-language", "writing-reply-length",
             "preset-window", "preset-edit", "preset-prefix-turn", "preset-post-mode", "preset-choice-names", "preset-quick", "preset-basic",
             "preset-basic-edit", "preset-basic-options", "preset-basic-style", "preset-jailbreak", "preset-vn", "preset-apply", "preset-export",
@@ -166,7 +166,7 @@
           "summary": "聊天气泡和表情包；导入一本小说来读",
           "en": {"title": "Group chat and reading novels", "summary": "Chat bubbles and stickers; importing a novel to read"},
           "features": [
-            "group-chat-view", "novel-vn", "stickers", "sticker-drawing"
+            "group-chat-view", "novel-vn", "novel-reading", "stickers", "sticker-drawing"
           ]
         }
       ]
@@ -240,7 +240,7 @@
             "card-asset-pack", "card-update-version", "card-search", "card-menu", "card-pin", "card-favorite", "card-reorder", "card-groups",
             "card-archive", "card-delete", "card-delete-chats", "card-export", "card-export-charx", "card-export-pack", "card-avatar",
             "card-info-panel", "mvu-variables", "mvu-status-panel", "mvu-status-bar", "mvu-fill-variables", "mvu-turn-issues", "card-ui-frames",
-            "card-ui-chat-page", "card-ui-face-takeover", "card-ui-sheet", "card-scripts-switch", "card-ui-permissions", "card-ui-relay",
+            "card-ui-inner-pages", "card-ui-chat-page", "card-ui-face-takeover", "card-ui-sheet", "card-scripts-switch", "card-ui-permissions", "card-ui-relay",
             "card-ui-generate", "card-ejs-template", "card-helper-scripts", "card-script-hooks", "card-script-buttons", "card-script-fullscreen",
             "preset-helper-scripts", "global-helper-scripts", "card-edit-prefix"
           ]
@@ -300,7 +300,7 @@
           "title": "扩展",
           "summary": "能改应用本身的小程序：装之前看什么，怎么停、怎么退回，页面打不开怎么办",
           "en": {"title": "Extensions", "summary": "Small programs that change the app itself: what to look at first, switching off, going back, and what to do when the page will not open"},
-          "features": ["extensions", "extensions-safe", "extensions-make"]
+          "features": ["extensions", "extensions-malicious", "extensions-safe", "extensions-make"]
         }
       ]
     },
@@ -317,7 +317,7 @@
           "en": {"title": "Phone and computer together", "summary": "Phone access, sync, or moving once with a backup: how to choose"},
           "features": [
             "lan-access", "lan-home-screen", "lan-tailscale", "lan-troubleshoot", "chat-multi-device-sync", "lan-sync", "phone-background",
-            "chat-package", "data-backup-move", "lan-sync-workshop", "lan-sync-conflicts"
+            "chat-package", "data-backup-move", "data-backup-passphrase", "lan-sync-workshop", "lan-sync-conflicts"
           ]
         },
         {

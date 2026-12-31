@@ -1,3 +1,4 @@
+// @ts-check
 // 用已有的世界书 (创作角色卡): how the guide reads the worldbook a card is made from. 全文: all of it goes with every
 // request. 智能: all of it while it fits, else read once in batches (a request each, before the first round) into
 // notes, and what is being talked of is added from the book itself. 仅梗概: the 梗概 and the names, as a novel's.

@@ -1,3 +1,4 @@
+// @ts-check
 // 屏蔽词 (设置 → 屏蔽词; web/shared/blockwords.js): one list for every chat.
 // Every request to a model goes through blockRequest() last, after the card's,
 // preset's and global regex, so the system prompt (card, preset, persona,
@@ -65,7 +66,7 @@ export function createBlockWords(store) {
     async list() {
       return { words: await store.getBlockWords() }
     },
-    /** @returns { words, before } — before is the list as it was. */
+    /** → { words, before }: before is the list as it was. */
     async save(list) {
       const before = await store.getBlockWords()
       return { words: await store.saveBlockWords(cleanBlockWords(list)), before }

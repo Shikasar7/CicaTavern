@@ -1,3 +1,4 @@
+// @ts-check
 // Both books travel under the existing rules checkbox, never with a new pack version.
 export function packGameplay(rulebooks, simbooks, record) {
   async function portable(cardId) {

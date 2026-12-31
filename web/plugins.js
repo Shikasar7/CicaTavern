@@ -1,3 +1,4 @@
+// @ts-check
 // 插件 (plans/19 第八节 5; server/plugins.mjs): small programs others wrote, made of global Tavern Helper scripts and,
 // if they have them, a panel in the right column and a page of their own here (设置 → 更多 → 插件). This window lists
 // them with what each may do, switches them, opens their settings page and their permissions, takes one out, reads one
@@ -15,6 +16,7 @@ import { ABILITIES, abilityWords, declaredBy, wordsOf } from '/shared/abilities.
 import { initPluginPermissions } from '/plugin-permissions.js'
 import { pluginNoteForAi } from '/shared/kit-links.js'
 import { runFold } from '/plugin-times.js'
+import { backgroundFold } from '/plugin-background.js'
 
 const ICON_CLOSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>'
 // The panels the player folded, by plugin id, on this device.
@@ -71,9 +73,9 @@ const base64Of = file => new Promise((resolve, reject) => {
  * @param deps - { api, el, toast, guard, getPlugins() (the list as the global scripts' view has it), getChat(),
  *   frameContext(owner): what a frame of the plugin's has, onChanged(view): the global scripts changed (app.js),
  *   drawer: { open(), close(), shown() }: the right column as a drawer of the panels alone (false: it is no drawer),
- *   permissions, cardName, pickModel, onRelayChange: for its 权限 (plugin-permissions.js), openWorkshop(), publish(id), saveFile(name, text, message), copyText(text), appVersion() }
+ *   permissions, cardName, pickModel, onRelayChange: for its 权限 (plugin-permissions.js), askGenerate(id): 调用模型 asked for its background tasks (plugin-background.js), openWorkshop(), publish(id), saveFile(name, text, message), copyText(text), appVersion() }
  */
-export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameContext, drawer, onChanged, permissions, cardName, pickModel, onRelayChange, openChanges = () => {}, openWorkshop, publish, saveFile, forgetData = async () => {}, copyText = text => navigator.clipboard.writeText(String(text)), appVersion = () => '' }) {
+export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameContext, drawer, onChanged, permissions, cardName, pickModel, askGenerate, onRelayChange, openChanges = /** @type {(plugin: any) => void} */ (() => {}), openWorkshop, publish, saveFile, forgetData = /** @type {(owner: string) => Promise<void>} */ (async () => {}), copyText = text => navigator.clipboard.writeText(String(text)), appVersion = () => '' }) {
   // Its frames' owner: its id (the reviewer's 6 on 51e5c05), never its name.
   const ownerOf = plugin => `plugin:${plugin.id}`
   const changed = async () => onChanged(await api('/api/global-scripts'))
@@ -219,8 +221,8 @@ export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameC
         el('p', { text: t`共 ${used} / ${limit} 个 UTF-16 单位。localStorage：${local}（最多 50 万），所有对话分批数据：${batch}。` }),
         el('p', { class: 'hint', text: readOnly ? t`已超出当前额度。分批数据仍可读取、导出或删除，降到限额内再写。` : t`导出包含所有对话的插件数据，可能有隐私信息，请妥善保管。` }),
         el('div', { class: 'row' }, [
-          button(expanded ? t`撤销扩容` : t`扩到 500 万`, async () => {
-            if (!confirm(expanded ? t`恢复 50 万总额度？不会删除已有数据，超额时分批存储只读，可导出和删除。` : t`允许这个插件在本机合计保存 500 万个 UTF-16 单位？localStorage 上限不变。`)) return
+          button(expanded ? t`撤销扩容` : t`扩到 1000 万`, async () => {
+            if (!confirm(expanded ? t`恢复 500 万总额度？不会删除已有数据，超额时分批存储只读，可导出和删除。` : t`允许这个插件在本机合计保存 1000 万个 UTF-16 单位？localStorage 上限不变。`)) return
             show(await request('grant', { expanded: !expanded, revision }))
           }),
           button(t`导出数据`, async () => {
@@ -364,7 +366,8 @@ export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameC
         plugin.from === 'file' ? el('button', { type: 'button', class: 'btn small ghost', text: plugin.published ? t`发布更新…` : t`发布到工坊…`, onclick: () => { dialog.close(); publish(plugin.id) } }) : null,
         el('button', { type: 'button', class: 'btn small ghost', text: t`卸载`, onclick: guard(() => uninstall(plugin)) }),
       ].filter(Boolean)),
-      may.includes('transport') ? runFold(plugin, { api, el, toast, guard, copyText }) : null,
+      may.includes('transport') || may.includes('recall') ? runFold(plugin, { api, el, toast, guard, copyText }) : null,
+      may.includes('background') ? backgroundFold(plugin, { api, el, guard, getChat, ask: askGenerate }) : null,
     ].filter(Boolean))])
     fold.inert = !open
     item.append(head, fold)

@@ -10,7 +10,7 @@ import { activePath, chatView, createChat, restoreFolded, rollbackTo } from '../
 import { createEngine, joinTurn, systemRefused, turnMessages, turnRequest, turnSent, turnShown, withLead, withPrefill } from '../server/engine.mjs'
 import { testSubscription } from './support/subscription.mjs'
 import { editPreset, normalizePreset } from '../server/presets.mjs'
-import { END_GRACE_MS, chatReasoning, complete, draftProvider, exportProviders, googleRequest, importProviders, isGoogle, listRemoteModelDetails, listRemoteModels, normalizeProvider, providerChoices, providerError, publicProvider, reasoningFields, retryWait, thinkingOff } from '../server/providers.mjs'
+import { END_GRACE_MS, chatReasoning, complete, draftProvider, exportProviders, googleRequest, hasSecrets, importProviders, isGoogle, listRemoteModelDetails, listRemoteModels, lockArchive, normalizeProvider, openArchive, providerChoices, providerError, publicProvider, reasoningFields, retryWait, thinkingOff, withKeyOf, withoutSecrets } from '../server/providers.mjs'
 import { createStore } from '../server/store.mjs'
 import { cleanScripts } from '../server/regex.mjs'
 import { geminiBody } from '../server/provider-protocols/google-generative.mjs'
@@ -571,7 +571,7 @@ test('Anthropic Messages provider: /v1 added, x-api-key, cache breakpoints, usag
   assert.equal(request.url, '/v1/messages')
   assert.equal(request.headers['x-api-key'], KEY)
   assert.equal(request.headers['anthropic-version'], '2023-06-01')
-  assert.equal(request.body.max_tokens, 32000, 'nothing set: room for a model that thinks')
+  assert.equal(request.body.max_tokens, 64000, 'nothing set: room for a model that thinks')
   assert.deepEqual(request.body.system[0].cache_control, { type: 'ephemeral' })
   const messages = request.body.messages
   assert.equal(messages.length, 3)
@@ -693,7 +693,7 @@ test('the preset max response length is said to the model, and never cuts a repl
   await withLength(800)
   await turn('走吧')
   assert.deepEqual(said(), [800])
-  assert.equal(fake.requests.at(-1).body.max_tokens, 32000, 'room for a longer one')
+  assert.equal(fake.requests.at(-1).body.max_tokens, 64000, 'room for a longer one')
   assert.match(JSON.stringify(fake.requests.at(-1).body.messages.at(-1)), /一定写完整/)
   // With 每轮回复字数: one block, both asked.
   await store.saveSettings({ ...(await store.getSettings()), replyLength: 600 })
@@ -717,14 +717,14 @@ test('output limit: room for a preset with a max response length, dropped when r
   await store.savePreset(preset)
   await store.saveChat({ ...(await store.getChat(chat.id)), presetId: preset.id })
   await turn('你好')
-  assert.equal(fake.requests.at(-1).body.max_tokens, 32000)
+  assert.equal(fake.requests.at(-1).body.max_tokens, 64000)
 
   fake.flags.maxOutput = 16000
   fake.flags.stopReason = 'max_tokens'
   await store.saveSettings({ autoContinue: false })
   const { chat: after } = await turn('再见')
   const [refused, retried] = fake.requests.slice(-2)
-  assert.equal(refused.body.max_tokens, 32000)
+  assert.equal(refused.body.max_tokens, 64000)
   assert.equal(retried.body.max_tokens, 16000, 'the model refused it: what it said it takes')
   const tip = activePath(after).at(-1)
   assert.equal(tip.api.truncated, true)
@@ -747,15 +747,16 @@ test('context window full: retried with the smaller default output cap, then a h
   await store.saveChat({ ...(await store.getChat(chat.id)), presetId: preset.id })
   await turn('你好')
   const size = JSON.stringify(fake.requests.at(-1).body).length
-  // Fits with 8192 more, not with 32000 (and no output limit is learned from it).
+  // Fits with 32000 more, not with 64000; then with 8192 only (and no output limit is learned from either).
+  fake.flags.contextLimit = size + 45000
+  await turn('慢走')
+  assert.deepEqual(fake.requests.slice(-2).map(one => one.body.max_tokens), [64000, 32000])
   fake.flags.contextLimit = size + 20000
   await turn('再见')
-  const [full, retried] = fake.requests.slice(-2)
-  assert.equal(full.body.max_tokens, 32000)
-  assert.equal(retried.body.max_tokens, 8192)
+  assert.deepEqual(fake.requests.slice(-3).map(one => one.body.max_tokens), [64000, 32000, 8192])
   fake.flags.contextLimit = 0
   await turn('又能发了')
-  assert.equal(fake.requests.at(-1).body.max_tokens, 32000)
+  assert.equal(fake.requests.at(-1).body.max_tokens, 64000)
 
   fake.flags.contextLimit = 100
   await assert.rejects(turn('还在吗'), /Context window is full[\s\S]*压缩上下文/)
@@ -1095,7 +1096,9 @@ test('自动续写 asks on with the turn put together as its first call was (tur
 
 /** A stand-in for server/transport.mjs: one plugin whose onInterrupted writes on, with its own words. */
 const RESCUING = {
+  recalls: async () => false,
   forTurn: async () => ({
+    release() {},
     names: ['补救'],
     has: name => name === 'onInterrupted',
     notes: [],
@@ -1295,7 +1298,7 @@ test('a reply paused mid-search (pause_turn) is marked unfinished, apart from on
   assert.equal(chatView(cut).path.at(-1).truncated, true)
 })
 
-test('显示思考过程: the model\'s own thinking streams to the page and stays with the reply, never sent back; off, none of it', async t => {
+test('显示思考过程: the model\'s own thinking streams to the page and stays with the reply, never sent back; off, it is kept all the same and not streamed', async t => {
   for (const [api, suffix] of [['openai-completions', '/v1'], ['anthropic-messages', ''], ['openai-responses', '/v1']]) {
     const { fake, turn, store } = await setup(t, api, suffix)
     fake.flags.thinking = '先想想她会说什么'
@@ -1303,7 +1306,7 @@ test('显示思考过程: the model\'s own thinking streams to the page and stay
     const thought = api === 'openai-completions' ? '想一想' : '先想想她会说什么'
     const off = await turn('你好')
     assert.equal(off.events.some(e => e.type === 'reasoning'), false, api)
-    assert.equal(activePath(off.chat).at(-1).reasoning, undefined, api)
+    assert.equal(activePath(off.chat).at(-1).reasoning, thought, api)
 
     await store.saveSettings({ showReasoning: true })
     const on = await turn('再见')
@@ -1609,6 +1612,68 @@ test('provider export and import: keys travel, loopback relays stay behind, defa
   // The same host on another path keeps it; a key in the file is the file's.
   assert.equal(importProviders(fresh.list, { ...archive, providers: [{ ...archive.providers[0], apiKey: '', baseURL: 'https://api.deepseek.com/beta' }] }).list[0].apiKey, KEY)
   assert.equal(importProviders(fresh.list, { ...archive, providers: [{ ...archive.providers[0], apiKey: 'sk-other-0000', baseURL: 'https://other.example/v1' }] }).list[0].apiKey, 'sk-other-0000')
+})
+
+test('provider export with a passphrase: a file without keys to who has none, whole again with it', async () => {
+  const remote = normalizeProvider({ name: 'DeepSeek', api: 'openai-completions', baseURL: 'https://api.deepseek.com/v1', apiKey: KEY, headers: { 'X-Api-Key': 'made-up-header-key', 'X-Title': 'cica' }, models: [{ id: 'deepseek-chat' }] })
+  const { archive } = exportProviders([remote], `${remote.id}/deepseek-chat`)
+  const locked = JSON.parse(JSON.stringify(await lockArchive(archive, ' 雨夜-42 ')))
+  const text = JSON.stringify(locked)
+  for (const secret of [KEY, 'made-up-header-key', '雨夜-42']) assert.ok(!text.includes(secret))
+  assert.deepEqual([locked.format, locked.version, locked.defaultModel, locked.sealed.names.providers], [archive.format, 1, archive.defaultModel, ['DeepSeek']])
+
+  const opened = await openArchive(locked, '雨夜-42')
+  const whole = importProviders([], opened)
+  assert.deepEqual([whole.list[0].apiKey, whole.list[0].headers, whole.defaultModel], [KEY, remote.headers, 'deepseek/deepseek-chat'])
+  await assert.rejects(openArchive(locked, '别的'), { status: 400, apiCode: 'passphrase' })
+  await assert.rejects(openArchive({ ...locked, sealed: { ...locked.sealed, version: 2 } }, '雨夜-42'), { status: 400, apiCode: 'newer' })
+  assert.equal(await openArchive(archive, '雨夜-42'), archive, 'nothing locked in it')
+
+  // Without the passphrase: added without a key; one here keeps its own, those in the headers too.
+  const bare = importProviders([], await openArchive(locked, ' '))
+  assert.deepEqual([bare.added, bare.list[0].apiKey, bare.list[0].headers], [['DeepSeek'], '', { 'X-Title': 'cica' }])
+  const mine = { ...remote, name: '这边', apiKey: 'sk-mine-0000', headers: { 'X-Api-Key': 'mine-header' } }
+  const kept = importProviders([mine], locked)
+  assert.deepEqual([kept.list[0].name, kept.list[0].apiKey, kept.list[0].headers], ['DeepSeek', 'sk-mine-0000', { 'X-Api-Key': 'mine-header', 'X-Title': 'cica' }])
+  // An app that knows nothing of `sealed` reads a file without keys.
+  const { sealed, ...older } = locked
+  const there = importProviders([{ ...mine, headers: {} }], older)
+  assert.deepEqual([there.updated, there.failed, there.keyless, there.list[0].apiKey], [['DeepSeek'], [], [], 'sk-mine-0000'])
+})
+
+test('a file without keys has none under any name: the player\'s own headers and keys in 额外请求参数 go locked, and stay here when it is read', async () => {
+  const mine = normalizeProvider({
+    name: '中转', api: 'openai-completions', baseURL: 'https://relay.example.com/v1', models: ['m'], apiKey: 'sk-main',
+    headers: { 'X-Credential': 'c-1', 'X-Site': 's-1', 'HTTP-Referer': 'http://localhost' },
+    extraBody: { reasoning_effort: 'high', max_tokens: 900, api_key: 'body-1', metadata: { user: 'me', auth: { value: 'deep-1' } }, tag: 'a1b2c3d4e5f6a7b8c9d0e1f2', tools: [{ type: 'mcp', authorization: 'list-1' }], models: ['maker/model-20261201-thinking'] },
+  })
+  const { archive } = exportProviders([mine], '')
+  const locked = await lockArchive(archive, 'open sesame')
+  const outside = locked.providers[0]
+  assert.deepEqual(outside.headers, { 'HTTP-Referer': 'http://localhost' })
+  assert.deepEqual(outside.extraBody, { reasoning_effort: 'high', max_tokens: 900, metadata: { user: 'me' }, models: ['maker/model-20261201-thinking'] })
+  for (const secret of ['sk-main', 'c-1', 's-1', 'body-1', 'deep-1', 'list-1', 'a1b2c3d4e5f6a7b8c9d0e1f2']) assert.ok(!JSON.stringify(locked).includes(`"${secret}"`), secret)
+  assert.deepEqual((await openArchive(locked, 'open sesame')).providers[0], mine)
+  // Read without the passphrase over the same provider: what is here stays, at the same address only.
+  const [kept] = importProviders([mine], locked).list
+  assert.deepEqual([kept.apiKey, kept.headers, kept.extraBody], [mine.apiKey, mine.headers, mine.extraBody])
+  const [moved] = importProviders([mine], { ...locked, providers: [{ ...outside, baseURL: 'https://other.example.com/v1' }] }).list
+  assert.deepEqual([moved.apiKey, moved.headers, moved.extraBody], ['', outside.headers, outside.extraBody])
+  // Read in without its keys first, then with them.
+  const [bare] = importProviders([], locked).list
+  const full = withKeyOf(bare, mine)
+  assert.deepEqual([full.apiKey, full.headers, full.extraBody], [mine.apiKey, mine.headers, mine.extraBody])
+  // Only keys in 额外请求参数: none left of it. One whose only key is a header has one, for the export window to offer.
+  assert.equal(withoutSecrets({ ...mine, extraBody: { api_key: 'x' } }).extraBody, null)
+  assert.equal(hasSecrets({ headers: { 'X-Credential': 'c' } }), true)
+  assert.equal(hasSecrets({ apiKey: '', headers: { 'User-Agent': 'x' }, extraBody: { max_tokens: 1, reasoning_effort: 'low' } }), false)
+  // No open-ended prefix grants permission to export an arbitrary header. JSON credentials can be digits too.
+  const custom = { ...mine, apiKey: '', headers: { 'X-OpenRouter-Api-Key': 'example', 'X-OpenRouter-Title': 'demo', 'Accept-Language': 'en' }, extraBody: { api_key: 123456, max_tokens: 8192 } }
+  assert.equal(hasSecrets({ extraBody: custom.extraBody }), true)
+  assert.equal(hasSecrets({ headers: custom.headers }), true)
+  assert.deepEqual(withoutSecrets(custom).headers, { 'X-OpenRouter-Title': 'demo', 'Accept-Language': 'en' })
+  assert.deepEqual(withoutSecrets(custom).extraBody, { max_tokens: 8192 })
+  assert.equal(withKeyOf({ ...bare, headers: { 'X-Custom': 'mine' } }, mine), null, 'never combine two accounts')
 })
 
 test('视觉小说格式: switched on for one turn and off for the next, the history is sent again as it was', async t => {

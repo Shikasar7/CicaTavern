@@ -1,3 +1,4 @@
+// @ts-check
 // 日程 (docs/2026-12-15_模拟经营重设计 第 18 节): what is known to be coming, day by day. Some of it the card writes
 // (`book.calendar`: festivals, auctions, a travelling merchant; `book.notices`: a lockdown, a levy, posted a few days
 // before), some the rules know (考核, the debt, what is in the ground), some grows out of the game (`sim.agenda`: a day

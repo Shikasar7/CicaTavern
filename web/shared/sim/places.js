@@ -1,3 +1,4 @@
+// @ts-check
 // 场景 (creator-kit/tutorial/04a-模拟经营.md): a card that writes `scenes` has its venue on more than one picture, to go
 // between on the board: each with the places that hang there (`slots[].scene`) and what is gone to from it that is no
 // place (`doors`: the wall of notices, the shop, whoever is trading today, the road out). One that comes with a 地契 is

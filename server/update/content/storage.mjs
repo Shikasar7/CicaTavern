@@ -1,3 +1,4 @@
+// @ts-check
 import path from 'node:path'
 import { mkdir, readFile, readdir, rm, open, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'

@@ -2459,6 +2459,78 @@
           }
         }
       ]
+    },
+    {
+      "version": "4.0.1",
+      "date": "2026-12",
+      "items": [
+        {
+          "image": "4.0.1-workshop.webp",
+          "zh": {
+            "title": "工坊里有「扩展」了",
+            "text": "扩展能直接改应用本身，能做的比插件多，所以每一个都有人读过代码才上架。详情页和安装窗口写着它会用到什么：密钥、联网，连哪些地址。装好马上生效，只在这台设备上打开；更新时用到的东西变多了，会先问你。\n扩展被工坊标为恶意时，每台设备上都会马上停用，并告诉你该换密钥、怎么退回到装它之前。\n自己做的扩展也能投到工坊。直接装别人发来的 .cicaext 文件照旧可以。iPhone 和 iPad 上没有扩展。"
+          },
+          "en": {
+            "title": "Extensions in the Workshop",
+            "text": "Extensions change the app itself and can do more than plugins, so each one is listed only after someone has read its code. The details page and the install window show what it uses: your keys, the network and which addresses it connects to. It works as soon as it is installed, on this device only, and an update that uses more asks you first.\nIf the Workshop marks an extension as malicious, it stops at once on every device, and the app tells you to change your keys and how to go back to before you installed it.\nYou can submit your own extensions to the Workshop too, and installing a .cicaext file someone sent you still works. Extensions aren't available on iPhone and iPad."
+          }
+        },
+        {
+          "image": "4.0.1-novel.webp",
+          "zh": {
+            "title": "读小说可以不开视觉小说了",
+            "text": "普通阅读一屏一章，底部有目录、上一章、下一章，电脑上按 ← → 翻章。目录能搜章名和正文，再打开时回到上次读到的那一段，和视觉小说停在同一章。导入时在「怎么读」里选「普通阅读」。\n只看文字不调用模型。想分角色朗读时才整理那一章，会先告诉你大约多少钱。每章照样能配图、朗读。"
+          },
+          "en": {
+            "title": "Read a novel without the visual novel",
+            "text": "Plain reading shows one chapter at a time, with Contents, Previous and Next at the bottom; on a computer, ← and → turn chapters. Contents searches chapter titles and the text, and the book opens again at the paragraph where you stopped, on the same chapter as the visual novel. Choose Plain reading when you import.\nReading on its own doesn't call a model. Only reading aloud with a voice for each character tidies that chapter, and the app tells you roughly what it costs first. Every chapter can still have pictures and be read aloud."
+          }
+        },
+        {
+          "image": "4.0.1-sync.webp",
+          "zh": {
+            "title": "手机、平板之间直接同步",
+            "text": "不用电脑了。在「设置 → 更多 → 多端同步」里，一台点「让别的设备连过来」，会显示 6 位配对码；另一台点「连到另一台」，自己找到它，输入配对码就行。两台连同一个 Wi-Fi，或者一台开热点给另一台。\niPhone 和 iPad 也能自己找到别的设备了，不用再照着抄地址。两台都开着应用时才会同步，都要更新到这一版。两台安卓之间和 iPad 还没在真机上试过，遇到问题请告诉我们。"
+          },
+          "en": {
+            "title": "Sync phones and tablets directly",
+            "text": "No computer needed. In Settings → More → Device sync, tap Let another device connect on one device to show a 6-digit pairing code. On the other, tap Connect to another device: it finds the first one by itself, and you enter the code. Both need the same Wi-Fi, or one can share a hotspot with the other.\niPhone and iPad now find other devices by themselves too, so there's no address to copy. Devices sync only while both have the app open, and both need this version. Two Android devices together, and iPad, have not been tried on real hardware yet: please tell us if something goes wrong."
+          }
+        },
+        {
+          "image": "4.0.1-thinking.webp",
+          "zh": {
+            "title": "花了钱的回复不会白白丢掉",
+            "text": "模型只写了思考、没写正文时，这一楼会留着，思考展开给你看。正文混在思考里的，点「从思考里取正文」，删掉不要的保存，变量、骰子和经营都按它算好，不用再调用一次模型。收到的思考也都会存下来。\n回复写到一半应用被关掉（在后台被系统停掉、划掉、断电），下次打开写好的部分还在，点「继续生成」接着写。电脑上打了没发出去的字，刷新、关掉页面也还在。"
+          },
+          "en": {
+            "title": "Replies you paid for are kept",
+            "text": "When a model writes only its thinking and no reply, the message stays, with the thinking open. If the reply is mixed into the thinking, press Get the reply from the thinking, delete what you don't want and save: variables, dice and the venue follow it, with no new model call. Thinking you receive is now always saved.\nIf the app is closed halfway through a reply (stopped in the background, swiped away, or the power went off), what was written is there next time; press Continue to finish it. Text you typed on a computer but didn't send is kept through a refresh or closing the page."
+          }
+        },
+        {
+          "icon": "🎮",
+          "zh": {
+            "title": "「整个游戏装在一张卡里」的卡能玩了",
+            "text": "这种卡的界面里还套着页面：手机、地图、开局向导。以前在这里点「开始」没反应，或者只剩一片空白；现在和在 SillyTavern 里一样里外互通，开局、状态栏、手机、地图都能用。安卓手机上要在应用或 Chrome 里打开，Firefox 里还不行。\n更多为 SillyTavern 写的脚本也能直接用了，比如改预设、世界书的预设助手和条目管理，每次改动都能撤销。导出成 SillyTavern 对话记录时，这段对话自己的世界书也会带上。"
+          },
+          "en": {
+            "title": "Cards that hold a whole game now play",
+            "text": "These cards put pages inside their interface: a phone, a map, a setup wizard. Before, Start did nothing here or left a blank page. Now the pages reach each other as they do in SillyTavern, so the opening, status bar, phone and map all work. On Android phones this works in the app and in Chrome; it doesn't work in Firefox yet.\nMore scripts written for SillyTavern work too, such as preset and entry managers that edit presets and lorebooks, and every change they make can be undone. Exporting a chat as a SillyTavern chat file now brings the chat's own lorebook along."
+          }
+        },
+        {
+          "icon": "✨",
+          "zh": {
+            "title": "还有这些",
+            "text": "自己的消息旁边能放头像了：点消息旁自己的头像或名字，上传一张，或者从图库里选。「立绘」窗口里能选每个角色在台上显示全身还是半身。\n备份里的密钥可以加口令：导出时勾上「密钥」，填一个口令，文件丢了别人也用不了。导入的那台也要更新到这一版。\n插件能挑每一轮想起哪些记忆、在后台整理摘要、替应用写剧情存档，都能在插件的「权限…」里单独关。要等插件作者用上这些才有效果。\n没填「最大输出 token」时，回复能写得更长。「用量与缓存」能按用途、模型、角色卡和对话筛选。\n视觉小说逐句朗读会提前合成下一句，句子之间少等；合成了没听到的也计费，在「朗读」旁的 ▾ 里可以关。"
+          },
+          "en": {
+            "title": "And more",
+            "text": "Your own messages can have a picture: click your picture or name beside a message, then upload one or pick it from the gallery. The Sprites window lets you choose whether each character stands whole or from the thighs up.\nAPI keys in a backup can have a passphrase: tick Keys when you export and enter one, and the file is no use to anyone else. The device you import on needs this version too.\nPlugins can choose which memories are recalled each turn, tidy summaries in the background and write the story archive for the app. Each can be turned off on its own under the plugin's Permissions…, and they take effect once plugin authors use them.\nWith Max output tokens left empty, replies can be longer. Usage & cache can be filtered by purpose, model, card and chat.\nReading aloud in the visual novel now prepares the next line ahead, so there is less waiting; a line prepared but never heard is billed too. Turn it off in the ▾ beside Read aloud."
+          }
+        }
+      ]
     }
   ]
 }

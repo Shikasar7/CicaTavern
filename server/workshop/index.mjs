@@ -27,6 +27,8 @@ import { tuned } from '../update/content/tune.mjs'
 import { httpError, readJsonFile, writeJson } from '../store.mjs'
 import { msg } from '../i18n.mjs'
 import { compareVersions } from '../update/release.mjs'
+import { readPackage } from '../extension-format.mjs'
+import { moreAccess, sameAccess } from '../../web/shared/extension-access.js'
 import { scanCard, scanPromptCode, unionScripts } from './scan.mjs'
 import { abilityPlan, cleanPluginFile } from '../plugins.mjs'
 import { addedBy, upgradeDiff } from '../../web/shared/abilities.js'
@@ -516,13 +518,14 @@ function pictureType(bytes) {
  * @param adultAddresses - () → where the 成人源 is, asked of the backend once the player has confirmed being an adult.
  * @param tune - () → the parameters of this run (server/update/content/tune.mjs).
  * @param adultOffered - whether this platform offers the 成人源 at all (plans/19 十.7).
+ * @param extensions - whether this edition of the app has 扩展 (edition.mjs): where it has not, none is listed at all.
  * @param report - (ids) → the anonymous 安装计数, sent after an install (unless the player turned it off).
  * @param stats - (kind: 'normal' | 'adult') → the backend's stats.json, or null.
  */
 // Opening the workshop window reads the sources again once the last read is older than this (the player chose 1 hour).
 export const OPEN_REFRESH_MS = 60 * 60 * 1000
 
-export function createWorkshop({ store, local, version, edition = 'personal', sources: base = [OFFICIAL], adult = OFFICIAL_ADULT, adultAddresses = async () => null, tune = tuned, adultOffered = true, abyssAvailable = ABYSS_OPEN, report = async () => {}, stats = async () => null, proxy = () => null, now = () => Date.now(), signatureRetryMs = SIGNATURE_RETRY_MS, freeSpace = freeSpaceOf, downloadRetryMs = 1000, downloadLimits = { minRate: MIN_RATE, rateWindowMs: RATE_WINDOW_MS }, smallLimits = {} }) {
+export function createWorkshop({ store, local, version, edition = 'personal', extensions: extensionsOffered = false, sources: base = [OFFICIAL], adult = OFFICIAL_ADULT, adultAddresses = async () => null, tune = tuned, adultOffered = true, abyssAvailable = ABYSS_OPEN, report = async () => {}, stats = async () => null, proxy = () => null, now = () => Date.now(), signatureRetryMs = SIGNATURE_RETRY_MS, freeSpace = freeSpaceOf, downloadRetryMs = 1000, downloadLimits = { minRate: MIN_RATE, rateWindowMs: RATE_WINDOW_MS }, smallLimits = {} }) {
   // The sources read now: the official one(s) given, the 成人源 once turned on, the third-party ones added (第九节).
   // One array, changed in place whenever the player's settings are read.
   const sources = [...base]
@@ -555,7 +558,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
   const prefsFile = path.join(dir, 'sources.json')
   const installedFile = path.join(dir, 'installed.json')
   const cacheOf = id => path.join(dir, 'cache', id)
-  const features = appFeatures(edition)
+  const features = appFeatures(edition, { extensions: extensionsOffered })
   // Per source, what its last verified header says: { header, items: Map, revoked, address, from, at, expired }.
   const loaded = new Map()
   let refreshing = null
@@ -650,7 +653,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     return [...jobs.values()].map(job => {
       const part = job.state === 'working' ? parts.find(one => one.ticket === job.ticket) ?? null : null
       return {
-        ...job, state: part ? (part.waiting ? 'waiting' : 'downloading') : job.state, cancellable: job.state === 'waiting' || Boolean(part),
+        ...job, ...(job.state === 'working' && !part && local.snapshotting?.() ? { snapshot: local.snapshotting() } : {}), state: part ? (part.waiting ? 'waiting' : 'downloading') : job.state, cancellable: job.state === 'waiting' || Boolean(part),
         ...(part ? { part: { id: part.id, itemId: part.itemId, name: part.name, received: part.received, total: part.total, whole: part.whole ?? 0 } } : {}),
       }
     })
@@ -692,7 +695,26 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     prefsWrites = write.catch(() => {})
     return write
   }
-  const readInstalled = async () => ({ items: {}, undo: null, ...(await readJsonFile(installedFile, {})) })
+  const readInstalled = async () => {
+    const installed = { items: {}, undo: null, ...(await readJsonFile(installedFile, {})) }
+    // 扩展: which are here, and in what version, its own list says (extensions.mjs): one deleted, brought back, gone back to
+    // before or read in from a backup in its own window is so here too. Only what that list has not (its versions before,
+    // its picture) is kept here.
+    const here = new Map((await local.extensions?.() ?? []).filter(record => record.workshop).map(record => [record.workshop.item, record]))
+    for (const [id, record] of Object.entries(installed.items)) if (record.type === 'extension' && !here.has(id)) delete installed.items[id]
+    for (const [id, record] of here) {
+      const kept = installed.items[id]
+      if (kept && kept.type !== 'extension') continue
+      installed.items[id] = {
+        id, history: [], thumb: null, scripts: null, name: record.name,
+        ...kept,
+        source: record.workshop.source, type: 'extension', version: record.workshop.version, serial: 0, fileSha256: record.fileSha256, fileName: `${id}-${record.workshop.version}.cicaext`,
+        localId: record.id, label: record.name, localPrint: record.print, installedAt: record.installedAt, ...(record.updatedAt !== record.installedAt ? { updatedAt: record.updatedAt } : {}),
+        access: record.access ?? {}, hosts: record.hosts, locked: Boolean(record.locked),
+      }
+    }
+    return installed
+  }
   // Cards 多端同步 brought from another device (server/sync/) that the workshop put in there: what they are held to by,
   // { cards: { localId: [record, the card's first, then the mods on it] } }. Not installed here (已安装 and updates are the
   // other device's; a new version comes with the next sync), but held, marked and taken down as what is.
@@ -1169,7 +1191,8 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
       const source = sourceOf(record.source)
       return Boolean(source?.keys?.length && source.addresses?.length && !loaded.get(source.id)?.header)
     })
-    const any = Object.keys(installed.items).length || (await syncedRecords(installed)).length
+    // An extension from a file too: it may be one the list names malicious.
+    const any = Object.keys(installed.items).length || (await syncedRecords(installed)).length || (await local.extensions?.() ?? []).length
     if (prefs.agreed && prefs.checkAtStart !== false && any && (due || lost)) {
       if (lost) await savePrefs({ lostReadAt: now() })
       await refresh().catch(() => {})
@@ -1240,8 +1263,31 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     await lockSynced(installed)
     // What is known to be malicious now is remembered for good (trustMarks).
     await rememberBlocked().catch(() => {})
+    // An extension: by its item, or by its file's print wherever it came from; off and held off on every device.
+    await local.lockExtensions?.()
     // And what the sources say now holds a plugin from 成人源 or 深渊区, or lets it go.
     await syncHolds().catch(() => {})
+  }
+
+  /**
+   * Whether an extension's file or version is named malicious → { note } or null: by the lists as last read and the record
+   * kept for good, so with no connection too (extensions.mjs asks before it installs one and whenever its version changes).
+   */
+  async function maliciousExtension({ fileSha256 = '', workshop = null }) {
+    await fromCacheOnly().catch(() => {})
+    const named = workshop && loaded.get(workshop.source)?.revoked ? revokedFor(loaded.get(workshop.source).revoked, workshop.item, workshop.version) : null
+    if (named?.reason === 'malicious') return { note: named.note }
+    if (!fileSha256) return null
+    const { permanent, listed } = await marksNow()
+    if (!permanent.has(fileSha256) && (listed.has(fileSha256) || !(await book.read())?.has(fileSha256))) return null
+    for (const { revoked = [] } of loaded.values()) for (const entry of revoked ?? []) if (entry.reason === 'malicious' && entry.prints?.includes(fileSha256)) return { note: entry.note }
+    return { note: '' }
+  }
+
+  /** The official item an extension's manifest id belongs to, by the lists as last read, or null: one id, one item. */
+  async function extensionItem(id) {
+    await fromCacheOnly().catch(() => {})
+    return allItems().find(entry => isOfficial(entry.source.id) && entry.item.extension?.id === id)?.item.id ?? null
   }
 
   // ─── what the page sees ───────────────────────────────────────────────
@@ -1271,7 +1317,9 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
   // Not while it is not open at all (format.mjs ABYSS_OPEN): one turned on before is taken as off.
   const abyssOpen = prefs => abyssAvailable && adultOpen(prefs) && prefs.abyss === true
   /** Whether the player sees an item: 18+ with 成人内容 on, 深渊区 with it open too. */
-  const visible = (item, prefs) => (item.rating !== '18' || adultOpen(prefs)) && (item.zone !== 'abyss' || abyssOpen(prefs))
+  const visible = (item, prefs) => (item.rating !== '18' || adultOpen(prefs)) && (item.zone !== 'abyss' || abyssOpen(prefs)) && offered(item)
+  /** Whether this edition has such things at all: where there are no 扩展, none is listed (an iPhone's). */
+  const offered = item => item.type !== 'extension' || extensionsOffered
   /** An item as findItem gives it, refused (as not there) when the player does not see it. */
   async function seenItem(id) {
     const entry = findItem(id)
@@ -1317,6 +1365,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
    */
   async function syncHolds() {
     const prefs = await readPrefs()
+    if (extensionsOffered) await local.holdExtensions?.(new Map(Object.values((await readInstalled()).items).filter(record => record.type === 'extension').map(record => [record.localId, heldWhy(record, prefs)])))
     for (const record of Object.values((await readInstalled()).items)) {
       if (record.type !== 'plugin' || !record.localId) continue
       await local.holdPlugin?.(record.localId, heldWhy(record, prefs)).catch(error => {
@@ -1378,6 +1427,12 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
       const usable = there && versionInRange(there.version, dep.version)
       const name = sealed ? ABYSS_SEALED() : there?.name ?? dep.id
       deps.push({ id: sealed ? '' : dep.id, range: dep.version, name, type: there?.type ?? null, installed: Boolean(have && versionInRange(have.version, dep.version)), available: Boolean(usable), ...(sealed ? { sealed: 'abyss' } : {}) })
+      // An extension is never put in along with something else: its own window says what it can do first.
+      if (there?.type === 'extension' && !(have && versionInRange(have.version, dep.version))) {
+        check.blocks.push({ code: 'needs-extension', item: name })
+        check.needs.push({ kind: 'item', id: dep.id, name, range: dep.version, met: false, available: true })
+        continue
+      }
       if (sealed && !(have && versionInRange(have.version, dep.version))) {
         check.blocks.push({ code: 'abyss-closed' })
         check.needs.push({ kind: 'item', id: '', name, range: dep.version, met: false, available: false, sealed: 'abyss' })
@@ -1420,7 +1475,8 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     // In 深渊区 while it is not open (or 18+ with 成人内容 off): no update offered, none fetched (the reviewer's 第 6 条 on
     // 9473618); it is held as it is till that opens.
     const shut = Boolean(current) && !visible(current, await readPrefs())
-    const newer = !shut && Boolean(current && (current.serial > record.serial || compareVersions(current.version, record.version) > 0))
+    // An extension's version is its manifest's: that alone says which is newer.
+    const newer = !shut && Boolean(current && ((record.type !== 'extension' && current.serial > record.serial) || compareVersions(current.version, record.version) > 0))
     const versions = current ? [{ version: current.version, file: current.file }, ...current.older] : []
     const back = versions.filter(one => compareVersions(one.version, record.version) < 0).sort((a, b) => compareVersions(b.version, a.version))[0] ?? null
     const fromFile = record.source === LOCAL_SOURCE
@@ -1468,6 +1524,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
           }
         : {}),
       ...(record.type === 'card' && record.modded ? { modded: true } : {}),
+      ...(record.type === 'extension' ? { locked: record.locked === true, more: newer ? moreAccess(record, current) : null } : {}),
     }
   }
 
@@ -1517,6 +1574,8 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
       // Whether it can be turned on at all (the 源 page shows its switch greyed out, 暂未开放, while not).
       abyssAvailable,
       adultOffered,
+      // Whether 扩展 are a kind here at all (the page has no such choice where they are not).
+      extensions: extensionsOffered,
       blur18: prefs.blur18 !== false,
       report: prefs.report !== false,
       hosts: hosts(),
@@ -1561,6 +1620,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     if (!offline) freshenCounts(prefs)
     const items = []
     for (const entry of allItems()) {
+      if (!offered(entry.item)) continue
       if (entry.item.rating === '15' && prefs.show15 === false) continue
       // 18+ only with 成人内容 on, whichever source lists it (a third-party one too).
       if (entry.item.rating === '18' && !adultOpen(prefs)) continue
@@ -1614,7 +1674,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     const item = allItems().find(entry => entry.item.id === id && (kindOf(entry.source.id) === 'normal' || (kindOf(entry.source.id) === 'adult' && adultOpen(prefs))))?.item
     if (!item) return null
     const { name, summary, description, rating, zone, ratingWhy, tags, language, terms, conflicts } = item
-    return { name, summary, description, rating, zone, ratingWhy, tags, language, terms, credits: item.credits ?? [], conflicts, scriptsWhy: item.scripts?.why ?? {}, requiresItems: item.requires?.items ?? [], ...(item.type === 'card' ? { mods: item.mods !== false } : {}), ...(item.type === 'mod' ? { forVersion: item.for?.version ?? '' } : {}) }
+    return { name, summary, description, rating, zone, ratingWhy, tags, language, terms, credits: item.credits ?? [], conflicts, scriptsWhy: item.scripts?.why ?? {}, requiresItems: item.requires?.items ?? [], ...(item.type === 'card' ? { mods: item.mods !== false } : {}), ...(item.type === 'mod' ? { forVersion: item.for?.version ?? '' } : {}), ...(item.type === 'extension' ? { access: item.access, hosts: item.hosts } : {}) }
   }
 
   /**
@@ -1755,6 +1815,9 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
       case 'pack-scripts': return msg`带脚本的内容包还不能从工坊安装`
       case 'abyss-closed': return msg`它需要一个深渊区的条目：先在「源」里开启深渊区`
       case 'size': return msg`文件太大`
+      case 'no-extensions': return msg`这个版本的应用不能装扩展`
+      case 'third-party-extension': return msg`第三方源里的扩展没有人替你读过代码，不能从工坊安装。信得过作者的话，向他要 .cicaext 文件自己装`
+      case 'needs-extension': return msg`它要用扩展「${block.item}」：先把那个扩展装上`
       case 'mod-version': return block.newer ? msg`这个 mod 适用「${block.item}」${block.range}，你装的是 ${block.have}，先更新那张卡` : msg`这个 mod 适用「${block.item}」${block.range}，你装的是 ${block.have}`
       case 'mods-refused': return msg`「${block.item}」的作者不接受别人做的 mod`
       case 'no-remix': return msg`「${block.item}」的许可不允许改编，别人不能给它做 mod`
@@ -1942,6 +2005,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
    * item does not declare (`declared`: the current version), or that loads code from the web, is not installed.
    */
   async function checkContent(entry, bytes, declared = true, kind = fileKind(entry.item.file.name)) {
+    if (kind === 'cicaext') return extensionContent(entry, bytes, declared)
     let json = null
     // A 文件包 or mod may weigh what its source may carry; it unpacks to at most twice that.
     const max = maxFileOf(`file.${kind}`, isOfficial(entry.source.id))
@@ -1986,6 +2050,20 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
   }
 
   /**
+   * An extension's file says what the item says (`declared`: the version listed now): the same id, version, uses and
+   * addresses as the review passed. → its { access, hosts }.
+   */
+  async function extensionContent({ item }, bytes, declared) {
+    const { manifest } = await readPackage(bytes).catch(error => {
+      throw failure(400, msg`读不出这个扩展，没有安装：${error.message}`)
+    })
+    if (manifest.id !== item.extension.id) throw failure(400, msg`这个文件是扩展「${manifest.id}」，清单里写的是「${item.extension.id}」，没有安装`)
+    if (declared && manifest.release !== item.version) throw failure(400, msg`这个文件的版本是 ${manifest.release}，清单里写的是 ${item.version}，没有安装`)
+    if (declared && !sameAccess(manifest, item)) throw failure(400, msg`这个文件写的「会用到什么」和清单里的不一样，没有安装`)
+    return { access: manifest.access ?? {}, hosts: manifest.hosts }
+  }
+
+  /**
    * Text in a card, preset or world book that may lead the model to write a page with a script (专门复核 W3, a known
    * limit): { count, where } or null. Read from the file itself, whatever its listing says; never a reason to refuse.
    */
@@ -2001,7 +2079,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     }
   }
 
-  async function putEntry(entry, { file = entry.item.file, version = entry.item.version, serial = entry.item.serial, replace = null, record = null, installed }) {
+  async function putEntry(entry, { file = entry.item.file, version = entry.item.version, serial = entry.item.serial, replace = null, record = null, installed, device = null, snapshot = true }) {
     const bytes = await fileOf(entry, file)
     const scripts = await checkContent(entry, bytes, file.sha256 === entry.item.file.sha256, fileKind(file.name))
     const promptCode = await promptCodeOf(entry, bytes, fileKind(file.name))
@@ -2033,7 +2111,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
       }
       return installed.items[entry.item.id]
     }
-    const put = await local.put(entry.item.type, bytes, { name: entry.item.name, fileName: file.name, replace, sha256: file.sha256 })
+    const put = await local.put(entry.item.type, bytes, { name: entry.item.name, fileName: file.name, replace, sha256: file.sha256, ...(entry.item.type === 'extension' ? { device, snapshot, workshop: { item: entry.item.id, source: entry.source.id, version } } : {}) })
     if (entry.item.type === 'card') await local.cardScripts(put.localId, { scripts, official: isOfficial(entry.source.id), update: Boolean(replace) })
     // A plugin from the official source was read by a person before it was listed (checkRequires: unread); any other is 未审核.
     if (entry.item.type === 'plugin') await local.pluginScripts(put.localId, { scripts, reviewed: isOfficial(entry.source.id), before: replace ? record?.scripts ?? null : null })
@@ -2062,7 +2140,8 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
       ...(entry.item.zone ? { zone: entry.item.zone } : {}),
       rating: entry.item.rating,
       // What its code may do, as confirmed by installing it: an update that can do more asks again (第八节 2.4).
-      scripts: scripts ? { uses: scripts.uses, hosts: scripts.hosts, sha256: scripts.sha256 } : null,
+      ...(entry.item.type === 'extension' ? { access: scripts.access, hosts: scripts.hosts } : {}),
+      scripts: scripts && entry.item.type !== 'extension' ? { uses: scripts.uses, hosts: scripts.hosts, sha256: scripts.sha256 } : null,
       // Text that may lead the model to write a page with a script (专门复核 W3): said in 已安装, never a refusal.
       ...(promptCode ? { promptCode } : {}),
     }
@@ -2115,11 +2194,17 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
         }
       })
       : []
-    return { item: view, deps: toInstall, attach, conflicts, changes, blocks: view.blocks.map(block => ({ ...block, text: blockText(block) })), lacks: view.lacks, size: entry.item.file.size + toInstall.reduce((sum, dep) => sum + dep.size, 0) }
+    // An extension: the one of its id here from elsewhere (a file, another item), whose place it takes.
+    const other = entry.item.type === 'extension' ? (await local.extensions()).find(one => one.id === entry.item.extension.id && one.workshop?.item !== id) ?? null : null
+    return { item: view, ...(other ? { replaces: { name: other.name, release: other.release, workshop: other.workshop?.item ?? null } } : {}), deps: toInstall, attach, conflicts, changes, blocks: view.blocks.map(block => ({ ...block, text: blockText(block) })), lacks: view.lacks, size: entry.item.file.size + toInstall.reduce((sum, dep) => sum + dep.size, 0) }
   }
 
-  /** 安装: the item and (unless said otherwise) the 依赖 it lacks. The page can undo it once. */
-  function install(id, { withDeps = true, choice = null, ticket = '' } = {}) {
+  /**
+   * 安装: the item and (unless said otherwise) the 依赖 it lacks. The page can undo it once.
+   * An extension: switched on for `device`, a snapshot made first unless `snapshot` is false; over one of its id from
+   * elsewhere only once the page has said so (`replaceOther`: preview's `replaces`).
+   */
+  function install(id, { withDeps = true, choice = null, ticket = '', device = '', snapshot = true, replaceOther = false } = {}) {
     return tracked('install', id, ticket, (key, begin) => oneAtATime(async () => {
       await begin()
       const entry = await seenItem(id)
@@ -2142,6 +2227,8 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
         if (adoptable) delete installed.items[entry.item.for.id]
         throw failure(400, blockText(check.blocks[0]), { blocks: check.blocks })
       }
+      const other = entry.item.type === 'extension' ? (await local.extensions()).find(one => one.id === entry.item.extension.id) ?? null : null
+      if (other && !replaceOther) throw failure(409, msg`已经装了一个编号相同的扩展「${other.name}」，装上会换掉它`, { replaces: { name: other.name, release: other.release, workshop: other.workshop?.item ?? null } })
       try {
         if (withDeps) {
           for (const dep of check.deps.filter(one => !one.installed)) {
@@ -2151,7 +2238,9 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
             done.push(dep.id)
           }
         }
-        await putEntry(entry, { installed })
+        await putEntry(entry, { installed, device, snapshot })
+        // The one whose place it took, from another item: that item is not installed any more.
+        if (other?.workshop && other.workshop.item !== id) delete installed.items[other.workshop.item]
         if (tried) Object.assign(installed.items[id], { enabled: tried.enabled !== false, order: tried.order ?? installed.items[id].order })
         done.push(id)
         // A mod: put on its card now. What its code can do was on the page that asked (预览), so that is the yes.
@@ -2166,7 +2255,8 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
         throw error
       }
       // Undoing this install takes the workshop's off; the try-out stays gone (its file is the player's to install again).
-      installed.undo = { at: new Date(now()).toISOString(), ids: done }
+      // Not over an extension that was here before: its own 退回 brings that one back.
+      installed.undo = other ? null : { at: new Date(now()).toISOString(), ids: done }
       await saveInstalled(installed)
       // 安装计数: the ids from the official sources, nothing else, unless the player turned it off. Never waited for.
       const prefs = await readPrefs()
@@ -2265,7 +2355,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
    * player chooses first: 'overwrite' (the new version over the changes), 'new' (installed beside it,
    * the changed one left as the player's own) or nothing (409, which says so; 不更新 is not asking).
    */
-  function update(id, { choice = null, back = false, confirmMore = false, ticket = '' } = {}) {
+  function update(id, { choice = null, back = false, confirmMore = false, ticket = '', snapshot = true } = {}) {
     return tracked(back ? 'rollback' : 'update', id, ticket, (key, begin) => oneAtATime(async () => {
       await begin()
       // Nothing of 深渊区 fetched while it is not open (nor of 18+ with 成人内容 off): no update, no going back; and
@@ -2299,6 +2389,15 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
           Object.assign(installed, JSON.parse(before))
           throw error
         }
+        installed.undo = null
+        await saveInstalled(installed)
+        return { installed: await installedView(saved, installed) }
+      }
+      if (record.type === 'extension') {
+        // Said first when it uses more; its switches stay as they are, on every device.
+        const more = moreAccess(record, next)
+        if (more && !confirmMore) throw failure(409, msg`新版本用到的东西变多了`, { needsConfirm: true, more })
+        const saved = await putEntry(entry, { ...target, replace: record.localId, record, installed, snapshot })
         installed.undo = null
         await saveInstalled(installed)
         return { installed: await installedView(saved, installed) }
@@ -2694,7 +2793,8 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     const installed = await readInstalled()
     const list = await Promise.all(Object.values(installed.items).map(record => installedView(record, installed)))
     // A malicious one is told once, here, until the player has seen it.
-    const warnings = list.filter(view => (view.revoked?.reason === 'malicious' || view.badSource) && !installed.items[view.id].warnedAt)
+    // (An extension's is the extensions' own to say, with more to it: web/extensions.js sayLocked.)
+    const warnings = list.filter(view => view.type !== 'extension' && (view.revoked?.reason === 'malicious' || view.badSource) && !installed.items[view.id].warnedAt)
     const same = await sameAsReviewed(installed)
     await local.keepPrints()
     return { items: list, undo: installed.undo, warnings, same }
@@ -2936,8 +3036,14 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     const thirdParty = new Set()
     // `items`: `type|localId` → the item it is, as its source lists it.
     const items = new Map()
+    // `sources`: the same → the source it is from.
+    const sources = new Map()
     const installed = await readInstalled()
-    for (const [id, record] of Object.entries(installed.items)) if (record.localId) items.set(`${record.type}|${record.localId}`, id)
+    for (const [id, record] of Object.entries(installed.items)) {
+      if (!record.localId) continue
+      items.set(`${record.type}|${record.localId}`, id)
+      sources.set(`${record.type}|${record.localId}`, record.source)
+    }
     for (const record of [...Object.values(installed.items), ...(await syncedRecords(installed)).filter(record => record.type === 'card')]) {
       if (!record.localId) continue
       ;(out[record.type] ??= new Map()).set(record.localId, record.fileSha256 ?? '')
@@ -2945,6 +3051,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     }
     Object.defineProperty(out, 'thirdParty', { value: thirdParty })
     Object.defineProperty(out, 'items', { value: items })
+    Object.defineProperty(out, 'sources', { value: sources })
     return out
   }
 
@@ -3102,7 +3209,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     return trustMarks()
   }
 
-  return { backendAddresses, listedFile, status, atStart, refresh, downloads, cancelDownload, tasks, cancelTask, clearTasks, ensureRead, refreshIfStale, catalog, cachedCatalog, detail, preview, install, installModFile, update, undo, remove, checkRemoval, removeSeveral, setMod, cardBase, localIds, originOf, noteCard, checkCards, installed: installedList, updateAll, acknowledge, picture, agree, settings, inspectSource, addSource, removeSource, officialKindOf, officialSeen, officialListing, listedInfo, cachedPictures, seenIds, shownOfficialIds, heldCards, syncHolds, clearCache, blockText, trustMarks, rebuildMarks }
+  return { backendAddresses, listedFile, status, atStart, refresh, downloads, cancelDownload, tasks, cancelTask, clearTasks, ensureRead, refreshIfStale, catalog, cachedCatalog, detail, preview, install, installModFile, update, undo, remove, checkRemoval, removeSeveral, setMod, cardBase, localIds, originOf, noteCard, checkCards, installed: installedList, updateAll, acknowledge, picture, agree, settings, inspectSource, addSource, removeSource, officialKindOf, officialSeen, officialListing, listedInfo, cachedPictures, seenIds, shownOfficialIds, heldCards, syncHolds, clearCache, blockText, trustMarks, rebuildMarks, maliciousExtension, extensionItem }
 }
 
 function parseJson(bytes) {

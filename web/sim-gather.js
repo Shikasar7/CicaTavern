@@ -1,3 +1,4 @@
+// @ts-check
 // 收获 on the 模拟经营 board: what a place had ready hops out of it one piece after another and flies to the 库房 tab,
 // whose number runs up as each lands; a three-star piece is edged with gold, one of the best is held for a moment and
 // shown on a card. Only looks: what came of it is already on the board (shared/sim/yield.js harvestBatch).
@@ -64,6 +65,7 @@ export function createGather({ el, stage, goodOf, sound, from, to, count }) {
     const lay = (part, slotId) => {
       layer.append(part)
       const own = from(slotId), words = [...stage.querySelectorAll(':is(.sim-sign-name, .sim-sign-state, .sim-scene, .sim-foot > *, .sim-plate, .sim-ledger)')]
+      /** @type {[number, number]} */
       const size = [part.offsetWidth, part.offsetHeight]
       const [x, y] = own ? clearSpot(size, rectOf(own), [...words.map(rectOf), ...[...shown].map(one => one.lies)], [box.width, box.height], narrow ? 84 : 60) : [box.width / 2, box.height / 2]
       part.style.left = `${x}px`

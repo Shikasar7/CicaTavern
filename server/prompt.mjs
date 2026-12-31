@@ -489,6 +489,78 @@ export function takeDeep(text) {
   return { text: deep.length ? rest.replace(/^\n+/, '') : rest, deep }
 }
 
+/** Those of `items` ([{ title, text }]) `written` does not hold: by their text, else one by one by their title (an older text of theirs). */
+export function notIn(written, items) {
+  let left = String(written ?? '')
+  const take = part => {
+    const at = part ? left.indexOf(part) : -1
+    if (at < 0) return false
+    left = `${left.slice(0, at)}\n${left.slice(at + part.length)}`
+    return true
+  }
+  const others = items.filter(item => item.text && !take(titled(item.title, item.text)))
+  return others.filter(item => !(item.title && take(`【${item.title}】\n`)))
+}
+
+const LORE_BLOCKS = /<(世界书(?:·紧挨回复)?)(?: 深度="\d+")?>\n[\s\S]*?\n<\/\1>/g
+const DYNAMIC_BLOCK = /<动态设定>\n[\s\S]*?\n<\/动态设定>/
+
+/**
+ * A turn's message kept from before the chat's prefix was built again, with the constant entries that go with each
+ * turn's message and that it lacks: the old prefix held them, the new one does not (a @深度 one, one with {{time}}).
+ * Only what is missing goes in, where buildTurnPrompt would have it; the rest stays to the letter, and a message that
+ * lacks none comes back as it is.
+ * @param standing - { deep: [{ depth, title, text }] (0: 紧挨着回复), dynamic: { items: [{ title, text }], text } }: them as they are
+ *   now; `text`, the whole <动态设定>.
+ * @param rendered - the message's own dynamic entries, all of them, as its turn had them (node.dynamic.rendered).
+ * @returns { prompt, missing: their titles, dynamic: whether <动态设定> is now the whole one }
+ */
+export function withStanding(prompt, { deep, dynamic }, rendered = '') {
+  const kept = String(prompt ?? '')
+  const lore = [...kept.matchAll(LORE_BLOCKS)].map(match => match[0]).join('\n')
+  const deepMissing = notIn(lore, deep)
+  const dynamicMissing = notIn(rendered, dynamic.items)
+  const missing = [...deepMissing, ...dynamicMissing].map(item => entryTitle({ comment: item.title, content: item.text }))
+  if (!missing.length) return { prompt: kept, missing, dynamic: false }
+  const near = deepMissing.filter(item => item.depth === 0)
+  const further = deepMissing.filter(item => item.depth > 0)
+  const body = items => items.map(item => titled(item.title, item.text)).join('\n\n')
+  let { text, deep: blocks } = takeDeep(kept)
+  for (const depth of new Set(further.map(item => item.depth))) {
+    const added = body(further.filter(item => item.depth === depth))
+    const block = blocks.find(one => one.depth === depth && one.text.startsWith('<世界书 '))
+    // At the end of its block, or a block of its own ahead of the preset's at that depth (deepBlocks).
+    if (block) block.text = `${block.text.slice(0, -'\n</世界书>'.length)}\n\n${added}\n</世界书>`
+    else {
+      const at = blocks.findIndex(one => one.depth <= depth)
+      blocks.splice(at < 0 ? blocks.length : at, 0, { depth, text: `<世界书 深度="${depth}">\n${added}\n</世界书>` })
+    }
+  }
+  if (dynamicMissing.length) {
+    const block = `<动态设定>\n${dynamic.text}\n</动态设定>`
+    if (DYNAMIC_BLOCK.test(text)) text = text.replace(DYNAMIC_BLOCK, () => block)
+    else {
+      const before = /(?:^|\n\n)(?=<(?:当前状态|角色备注|回复要求|卡脚本提示|玩家输入)>\n)/.exec(text)
+      const at = before ? before.index + before[0].length : 0
+      text = [text.slice(0, at).trimEnd(), block, text.slice(at)].filter(Boolean).join('\n\n')
+    }
+  }
+  if (near.length) {
+    const close = `\n</${NEAR_TAG}>`
+    const at = text.lastIndexOf(close)
+    if (at >= 0) text = `${text.slice(0, at)}\n\n${body(near)}${text.slice(at)}`
+    else {
+      const input = '\n</玩家输入>'
+      const end = text.lastIndexOf(input)
+      const cut = end < 0 ? text.length : end + input.length
+      // After what a card's script put behind the input, as buildTurnPrompt has them.
+      const script = /^\n\n<卡脚本提示>\n[\s\S]*?\n<\/卡脚本提示>/.exec(text.slice(cut))?.[0].length ?? 0
+      text = [text.slice(0, cut + script), `<${NEAR_TAG}>\n${body(near)}${close}`, text.slice(cut + script).replace(/^\n+/, '')].filter(Boolean).join('\n\n')
+    }
+  }
+  return { prompt: [...blocks.map(block => block.text), text].filter(Boolean).join('\n\n'), missing, dynamic: dynamicMissing.length > 0 }
+}
+
 /**
  * `deep` ([{ depth, text }]) put into `messages` (the story's messages, the newest last) where SillyTavern inserts
  * them: before the message `depth` from the end (1: before the newest). As text, since a message of its own would

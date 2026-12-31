@@ -1,3 +1,4 @@
+// @ts-check
 // How much of a book read from a novel goes somewhere: 精简 / 标准 / 详细. 穿书 picks one for each of its books
 // (server/forge/crossbook.mjs); 从小说抽取世界书 for the worldbook it saves (novel.mjs novelSave); 从小说开始 for the
 // book's entries it puts into the card (source.mjs carriedEntries). The names and the page's sums are in

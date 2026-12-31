@@ -1,3 +1,4 @@
+// @ts-check
 // 成就: what a story line has done, counted from its own turns. Nothing of it is kept anywhere: a rollback or a
 // branch takes it back with the turns, and no other data changes.
 import { visitedPlaces } from '../vn.js'

@@ -1,3 +1,4 @@
+// @ts-check
 // A card creator card's status bar. The card carries its layout
 // (extensions.cicatavern.status_bar), which this app draws itself (web/status.js),
 // and a SillyTavern copy: a display regex that turns MVU's <StatusPlaceHolderImpl/>

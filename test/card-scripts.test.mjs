@@ -502,17 +502,17 @@ eventOn(tavern_events.MESSAGE_RECEIVED, id => {
   Mvu.replaceMvuData(data, { type: 'message', message_id: 'latest' })
 })`
   const card = await importCard('梦', [script('读思考', READS)])
-  // Off: no thinking is kept, so none is there to read.
-  let chat = await turn(await (await send('/api/chats', { cardId: card.id })).json())
-  assert.equal(chat.path.at(-1).state.更新时, '没有')
-  assert.equal(chat.path.at(-1).state.收到时, '没有')
-  await send('/api/settings', { showReasoning: true }, 'PUT')
-  chat = await turn(chat)
-  const tip = chat.path.at(-1)
-  assert.equal(tip.reasoning, '吾有一梦，今方始筑。')
-  assert.equal(tip.state.更新时, '吾有一梦，今方始筑。')
-  assert.equal(tip.state.收到时, '吾有一梦，今方始筑。')
-  assert.equal(tip.state.酒馆里, '吾有一梦，今方始筑。')
+  let chat = await (await send('/api/chats', { cardId: card.id })).json()
+  // Off or on: the switch is for what the page shows, the thinking is kept (4.1).
+  for (const showReasoning of [false, true]) {
+    await send('/api/settings', { showReasoning }, 'PUT')
+    chat = await turn(chat)
+    const tip = chat.path.at(-1)
+    assert.equal(tip.reasoning, '吾有一梦，今方始筑。')
+    assert.equal(tip.state.更新时, '吾有一梦，今方始筑。')
+    assert.equal(tip.state.收到时, '吾有一梦，今方始筑。')
+    assert.equal(tip.state.酒馆里, '吾有一梦，今方始筑。')
+  }
 })
 
 test('background scripts past 40 floors: SillyTavern.chat[id] is floor id, the new reply is the floor after the player\'s, after a regenerate and a delete too', async t => {

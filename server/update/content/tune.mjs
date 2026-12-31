@@ -1,3 +1,4 @@
+// @ts-check
 // The numbers and switches a 小修复 may set (schema 2 of its content), for what this version of the app already does. Each
 // is one of the values given here: anything else, or one for another platform, refuses the whole package. Never an
 // address, code, a style, a key, a permission, or what is kept of the player's.

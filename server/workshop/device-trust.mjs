@@ -1,3 +1,4 @@
+// @ts-check
 // Only for the embedded phone server: one app sandbox, one WebView, possibly a
 // different loopback port after a restart. Never grant a LAN browser another
 // browser's decisions. Not settings: no sync, portable backups or frame storage.

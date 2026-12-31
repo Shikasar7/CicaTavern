@@ -1,3 +1,4 @@
+// @ts-check
 // 黄历: the venue's days on one page (web/shared/sim/calendar.js works out what is on them). Opened from the date on the
 // board: the days by season, what the day picked holds and what to have ready for it, people to agree a day with, the
 // player's own notes, and on their days the travelling merchant's goods and the auction's lots.

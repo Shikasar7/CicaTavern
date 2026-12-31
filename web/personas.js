@@ -44,8 +44,9 @@ const KINDS = {
  * @param getCards - the card list (each { id, name, group, archived }).
  * @param onChatChanged - (chat view) after the open chat's prefix was built again.
  * @param onListChanged - (kind, list) after a list was saved.
+ * @param avatars - 我的头像 (web/avatar.js): a persona's face and the window that changes it.
  */
-export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCardId, getCards, isGenerating, onChatChanged, onListChanged, onDeleted }) {
+export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCardId, getCards, isGenerating, onChatChanged, onListChanged, onDeleted, avatars }) {
   const $ = id => document.getElementById(id)
   const dialog = $('persona-dialog')
   const layout = dialog.querySelector('.preset-layout')
@@ -120,7 +121,7 @@ export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCard
         here && cards.includes(here) ? el('span', { class: 'tag', text: t`这张卡指定` }) : cards.length ? el('span', { class: 'tag off', text: t`${cards.length} 张卡` }) : null,
       ]
       return el('li', { class: !state.library && state.selected === one.id ? 'active' : '', onclick: () => select(one.id) }, [
-        el('div', { class: 'item-title' }, [el('span', { class: 'item-main', text: kind().label(one) }), ...tags]),
+        el('div', { class: 'item-title' }, [state.kind === 'persona' && avatars.hasPicture(one) ? avatars.faceOf(one, 'face user') : null, el('span', { class: 'item-main', text: kind().label(one) }), ...tags]),
         el('div', { class: 'item-sub', text: kind().sub(one) }),
       ])
     }
@@ -187,6 +188,15 @@ export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCard
 
   const field = (text, control, hint = '') => el('label', { class: 'prompt-field' }, [el('span', { text }), control, hint ? el('span', { class: 'prompt-note', text: hint }) : null])
 
+  /** 我的头像 of a persona: saved from its own window, at once. */
+  const faceParts = item => [
+    el('button', { type: 'button', class: 'face-button', title: t`换头像`, 'aria-label': t`换头像`, onclick: () => avatars.open({ personaId: item.id }) }, [avatars.faceOf(item, 'face avatar-mid')]),
+    el('div', {}, [
+      el('button', { type: 'button', class: 'btn small', text: avatars.hasPicture(item) ? t`换头像…` : t`设头像…`, onclick: () => avatars.open({ personaId: item.id }) }),
+      el('span', { class: 'prompt-note', text: t`显示在你的消息旁边，用这个角色的对话都用它；也可以在对话里点头像单独换。不发给模型` }),
+    ]),
+  ]
+
   /** The item's own fields; each saves when it is left (and when the window closes). */
   function fieldsFor(item) {
     const inputs = {}
@@ -209,6 +219,7 @@ export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCard
     pendingSave = save
     if (state.kind === 'persona') {
       return el('div', { class: 'persona-form' }, [
+        el('div', { id: 'persona-face', class: 'persona-face' }, faceParts(item)),
         el('div', { class: 'persona-row' }, [
           field(t`名字`, input('name', { maxlength: '80', placeholder: t`你`, 'aria-label': t`名字` }), t`故事里怎么称呼你，也就是 {{user}}`),
           field(t`备注`, input('title', { maxlength: '80', placeholder: t`比如：现代都市版`, 'aria-label': t`备注` }), t`只在列表里显示，不发给模型`),
@@ -504,5 +515,13 @@ export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCard
   })
 
   // offerSwitch unguarded: its answer (switched or not) is what 设置 says after saving.
-  return { open: guard(open), offerSwitch, load, changedElsewhere: guard(changedElsewhere) }
+  /** The personas saved beside this window: 我的头像, whose own window may be over it. */
+  function listSaved(saved) {
+    lists.persona = saved
+    if (!dialog.open || state.kind !== 'persona') return
+    renderNav()
+    $('persona-face')?.replaceChildren(...faceParts(shown()))
+  }
+
+  return { open: guard(open), offerSwitch, load, listSaved, changedElsewhere: guard(changedElsewhere) }
 }

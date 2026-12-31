@@ -1,3 +1,4 @@
+// @ts-check
 // 一键画地点 (视觉小说 → 场景): the places a card's story happens in, to give each a background. Those the card's
 // worldbook writes as <place name="…"> entries are read as they are (no model); the helper model adds the rest from
 // the card, its lore and a chat's recent turns. Places that already have a picture are left out; the page shows the

@@ -1,3 +1,4 @@
+// @ts-check
 // 识客 on the 模拟经营 board (web/shared/sim/tastes.js): what is known of a guest's likings, and whoever comes in without a name.
 import { t } from '/i18n.js'
 import { knowsTaste, tasteOf, vipNow } from '/shared/sim/tastes.js'

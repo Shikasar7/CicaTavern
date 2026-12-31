@@ -46,6 +46,9 @@ const HELPER_KIND = {
   'schema-remote': t`变量规则放在网上，读不到：变量照常更新，但范围和默认值不生效。`,
   upkeep: t`管 SillyTavern 里世界书和正则设置的小工具，这里用不上。`,
   updater: t`检查作者更新的工具：这里不会自动更新，出新版要重新导入。`,
+  transport: t`插件的请求钩子：只有插件里的才运行，这里不运行`,
+  recall: t`替应用挑每轮想起哪些记忆：只有插件里的才运行，这里不运行`,
+  background: t`插件的后台任务：只有插件里的才运行，这里不运行`,
 }
 // What the trial's reader calls a problem (server/forge/trial.mjs).
 const KIND_TEXT = { 抢话: t`抢话`, 出戏: t`出戏`, 矛盾: t`矛盾`, 放水: t`放水`, 重复: t`重复`, 数值: t`数值`, 事件: t`事件`, 其他: t`其他` }
@@ -72,7 +75,7 @@ function helperWords(script) {
     HELPER_PAGE,
     script.buttons.length ? t`它的按钮在输入框上方。` : '',
     script.stPage ? t`它要改 SillyTavern 自己页面上的东西（消息列表、菜单），这部分不起作用。` : '',
-    script.uses?.includes('fnMacro') ? t`它用函数注册的宏只在页面开着时才展开；要在页面不开时也展开，改成 registerMacroLike({ name, text }) 或 { name, replace: '变量路径' }。` : '',
+    script.uses?.includes('fnMacro') ? t`它用函数注册的宏不会在发给模型的内容里展开，页面开着也一样，只在脚本自己的文字里展开；要发给模型，改成 registerMacroLike({ name, text }) 或 { name, replace: '变量路径' }。` : '',
     script.stRequest ? t`它会改 SillyTavern 组装和发出请求的方式。用事件改请求（CHAT_COMPLETION_SETTINGS_READY 这类）的，你在第一次发送时允许后就起作用；改当前预设的设置、让模型自动调用它的工具、拦截网络请求的，不起作用，因为请求由程序在后台发出。` : '',
     lacking,
   ].filter(Boolean).join('')

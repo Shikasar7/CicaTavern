@@ -200,6 +200,9 @@ export function entriesFromTh(entries, current = []) {
   })
 }
 
+/** What of these entries the frozen prefix holds, to compare. */
+export const prefixEntries = list => JSON.stringify(list.filter(inPrefix).map(e => [e.uid, e.comment, e.content, e.order, e.position]))
+
 /**
  * A card replaced a book's entries (Tavern Helper replaceWorldbook): stored as
  * this chat's changes against the book. `prefix`: an entry in the frozen prefix
@@ -223,9 +226,8 @@ export function writeChatBook(chat, base, entries) {
   if (Object.keys(changes).length) overlay[base.id] = changes
   else delete overlay[base.id]
   chat.bookOverlay = overlay
-  const prefixOf = list => JSON.stringify(list.filter(inPrefix).map(e => [e.uid, e.comment, e.content, e.order, e.position]))
   const [after] = withChatChanges([base], chat)
-  return { entries: after.entries.map(thEntry), prefix: prefixOf(current.entries) !== prefixOf(after.entries) }
+  return { entries: after.entries.map(thEntry), prefix: prefixEntries(current.entries) !== prefixEntries(after.entries) }
 }
 
 /** What a card keeps in chat variables (Tavern Helper `{ type: 'chat' }`), checked and capped. */

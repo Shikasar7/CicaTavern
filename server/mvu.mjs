@@ -1,3 +1,4 @@
+// @ts-check
 // MVU cards (variables updated by an <UpdateVariable> block at the end of each
 // reply): telling them apart, and writing a missing block afterwards (补写变量).
 // In a long chat the block is the part most often dropped, after a preset's own
@@ -7,12 +8,18 @@ import { UPDATE_BLOCK } from '../web/shared/vars.js'
 
 export { hasUpdateBlock } from '../web/shared/vars.js'
 
+/** @import { Card, PresetPrompt } from '../types/card.d.ts' */
+/** @import { BookEntries } from '../types/worldbook.d.ts' */
+
 const MVU = /_\.set\s*\(|UpdateVariable|JSONPatch/
 const BLOCK = /<(update(?:variable)?)>[\s\S]*?<\/\1>/i
 
 /**
  * Whether the chat asks for MVU update blocks: in the card's own fields, the books given (the card's, and those
  * attached beside it) or the preset's prompts. Rules kept in a preset or an attached book count as the card's.
+ * @param {Partial<Pick<Card, 'systemPrompt' | 'postHistoryInstructions'>> | null | undefined} card
+ * @param {(BookEntries | null | undefined)[]} [books]
+ * @param {{ prompts: PresetPrompt[] } | null} [preset]
  */
 export function usesMvu(card, books = [], preset = null) {
   const texts = [
@@ -36,18 +43,27 @@ export function extractUpdate(text) {
 
 const ONLY_BLOCK = '只输出这一个 <UpdateVariable>…</UpdateVariable> 块，不要正文、解释或思考过程，也不要续写剧情。'
 
-/** Asked inside the conversation (askInContext): the model has the rules and the story already. */
-export function fillInstruction() {
+/**
+ * Asked inside the conversation (askInContext): the model has the rules and the story already, but for the rules that go
+ * with each turn's message at a depth, which the history leaves out: `rules` ([{ title, text }]), those of them.
+ * @param {{ rules?: { title?: string, text: string }[] }} [options]
+ */
+export function fillInstruction({ rules = [] } = {}) {
   return [
+    ...rulesBlock(rules),
     '（暂停扮演。这一条不是剧情，不要回应剧情，也不要续写。）',
     '你上一条回复漏写了结尾的变量更新块。',
-    '按系统提示里这张卡的变量更新规则和输出格式，为上一条回复的剧情补写这一轮的 <UpdateVariable> 块：分析本轮哪些变量变了，写出更新命令，格式和平时每轮结尾一样。',
+    `按${whereRules(rules)}这张卡的变量更新规则和输出格式，为上一条回复的剧情补写这一轮的 <UpdateVariable> 块：分析本轮哪些变量变了，写出更新命令，格式和平时每轮结尾一样。`,
     ONLY_BLOCK,
   ].join('\n')
 }
 
 // The card's entries about variables: how to write updates and what each one means.
 const RULES = /UpdateVariable|JSONPatch|变量|mvu|_\.set\s*\(/i
+/** Whether an entry is one of them: by its title, or by the block its text asks for. */
+export const isVariableRule = ({ title, text }) => RULES.test(title ?? '') || /UpdateVariable|JSONPatch/.test(text ?? '')
+const rulesBlock = rules => (rules.length ? [`<变量规则>\n${rules.map(({ title, text }) => (title ? `【${title}】\n${text}` : text)).join('\n\n')}\n</变量规则>`] : [])
+const whereRules = rules => (rules.length ? '上面 <变量规则> 和系统提示里' : '系统提示里')
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}\n…（后略）` : text)
 
 /**
@@ -59,7 +75,7 @@ const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}\n…（�
 export function fillRequest({ books, render, state, reply, maxTokens = 3000 }) {
   const rules = books
     .flatMap(book => book.entries ?? [])
-    .filter(e => e.enabled !== false && isConstant(e) && !isInitvar(e) && (RULES.test(entryTitle(e)) || /UpdateVariable|JSONPatch/.test(entryText(e))))
+    .filter(e => e.enabled !== false && isConstant(e) && !isInitvar(e) && isVariableRule({ title: entryTitle(e), text: entryText(e) }))
     .sort((a, b) => a.order - b.order)
     .map(e => `【${entryTitle(e)}】\n${render(e)}`)
     .filter(text => text.trim())
@@ -96,12 +112,13 @@ export function withoutUpdateBlocks(text) {
  * Asked inside the conversation: the model has the rules and the story already; it gets what the program found
  * (issueLines) and the variables as they were before this turn's update.
  */
-export function fixInstruction({ lines, state }) {
+export function fixInstruction({ lines, state, rules = [] }) {
   return [
+    ...rulesBlock(rules),
     '（暂停扮演。这一条不是剧情，不要回应剧情，也不要续写。）',
     lines.length ? `你上一条回复结尾的变量更新有问题，程序检查出：\n${lines.join('\n')}` : CHECK,
     `本轮更新之前的变量：\n${clip(JSON.stringify(state ?? {}, null, 1), 16000)}`,
-    `按系统提示里这张卡的变量更新规则和输出格式，${REWRITE}`,
+    `按${whereRules(rules)}这张卡的变量更新规则和输出格式，${REWRITE}`,
     ONLY_BLOCK,
   ].join('\n\n')
 }

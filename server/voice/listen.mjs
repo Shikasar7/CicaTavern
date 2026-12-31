@@ -1,3 +1,4 @@
+// @ts-check
 // Voice input (语音输入): what the player says, as text for the input box. It
 // is never sent on its own: the page puts it in the box to be read first.
 //   provider  a provider's OpenAI-compatible POST /audio/transcriptions (OpenAI

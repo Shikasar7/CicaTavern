@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { instance } from './sync-helpers.mjs'
 import { browserPath, openPage } from './browser-page.mjs'
 import { normalizeCard } from '../server/cards.mjs'
-import { deviceReading, draftFor, phoneShelf } from '../web/device-reading.js'
+import { browserShelf, deviceReading, draftFor, phoneShelf } from '../web/device-reading.js'
 
 const skip = browserPath() ? false : 'no Chrome or Edge on this machine'
 const files = () => {
@@ -48,6 +48,119 @@ test('a phone\'s drafts: one for each line of the story, the newest five; gone o
   shelf.kept.set('position', '{half')
   assert.deepEqual(await ask('boot'), { position: null }, 'a spoiled file is as none')
   await assert.rejects(phoneShelf({ ...shelf, write: () => false }).postMessage({ op: 'position', position: {} }))
+})
+
+/** A browser's localStorage: its names are its own keys. */
+const storage = ({ room = Infinity } = {}) => Object.create({
+  getItem(name) { return Object.hasOwn(this, name) ? this[name] : null },
+  setItem(name, text) {
+    if (text.length > room) throw new Error('QuotaExceededError')
+    this[name] = String(text)
+  },
+  removeItem(name) { delete this[name] },
+})
+
+test('a browser\'s drafts: in its own storage, seven days, nothing else there touched', async () => {
+  const kept = storage(), day = 86400000
+  kept.setItem('theme', 'dark')
+  let now = 10 * day
+  const ask = (op, data = {}) => phoneShelf(browserShelf(() => kept, () => now)).postMessage({ op, ...data })
+  await ask('writeDraft', { chat: 'c', node: 'a', text: '12 个人\n一起来', writers: [] })
+  assert.deepEqual(await ask('readDraft', { chat: 'c' }), { lines: [{ text: '12 个人\n一起来', writers: [], node: 'a' }] })
+  assert.deepEqual(await ask('boot'), { position: null })
+  now += 6.9 * day
+  await ask('writeDraft', { chat: 'd', node: 'a', text: '后来的', writers: [] })
+  assert.deepEqual(await ask('record'), { events: [], drafts: 2 })
+  now += 0.2 * day
+  assert.deepEqual([(await ask('readDraft', { chat: 'c' })).lines, (await ask('readDraft', { chat: 'd' })).lines.length], [[], 1])
+  await ask('forgetDrafts')
+  assert.deepEqual(Object.keys(kept), ['theme'])
+  assert.equal(browserShelf(() => { throw new Error('SecurityError') }), null, 'a page that may keep nothing: as before')
+  await assert.rejects(phoneShelf(browserShelf(() => storage({ room: 9 }))).postMessage({ op: 'writeDraft', chat: 'c', node: 'a', text: '放不下的一句话', writers: [] }))
+})
+
+test('sent and answered with this page not there to hear of it: the draft goes, out of the box too; one not in the story stays', async t => {
+  globalThis.document = new EventTarget()
+  globalThis.window = new EventTarget()
+  t.after(() => { delete globalThis.document; delete globalThis.window })
+  const shelf = files(), bridge = phoneShelf(shelf), input = Object.assign(new EventTarget(), { value: '' })
+  const [before, after] = [[{ id: 'a', role: 'assistant' }], [{ id: 'a', role: 'assistant' }, { id: 'u', role: 'user', text: '敲门' }, { id: 'b', role: 'assistant' }]]
+  let open = null
+  const reading = deviceReading(bridge, { place: false, chat: () => open, box: new EventTarget(), input, writers: () => [], setWriters() {}, fit() {} })
+  const tick = () => new Promise(done => setTimeout(done, 5))
+  const type = (node, text) => bridge.postMessage({ op: 'writeDraft', chat: 'c', node, text, writers: [] })
+  const show = async view => {
+    reading.switchTo(view)
+    open = view
+    await tick()
+  }
+  await type('a', '敲门')
+  await show({ id: 'c', path: before })
+  assert.equal(input.value, '敲门', 'not in the story: back in the box')
+  await reading.arrived({ id: 'c', path: before })
+  assert.equal(input.value, '敲门')
+  open = { id: 'c', path: after }
+  await reading.arrived(open)
+  assert.deepEqual([input.value, shelf.kept.size], ['', 0])
+  // Found so as the chat is opened. The same words typed after that message are the next one's.
+  await type('a', '敲门')
+  await show({ id: 'd', path: [] })
+  await show({ id: 'c', path: after })
+  assert.deepEqual([input.value, shelf.kept.size], ['', 0])
+  await type('b', '敲门')
+  await show({ id: 'd', path: [] })
+  await show({ id: 'c', path: after })
+  assert.equal(input.value, '敲门')
+  reading.savePlace()
+  await tick()
+  assert.equal(shelf.kept.has('position'), false, 'a browser keeps no place')
+})
+
+test('the story goes on under what is being typed: it is one draft still, and emptied it is gone', async t => {
+  globalThis.document = new EventTarget()
+  globalThis.window = new EventTarget()
+  t.after(() => { delete globalThis.document; delete globalThis.window })
+  const shelf = files(), bridge = phoneShelf(shelf), input = Object.assign(new EventTarget(), { value: '' })
+  const at = (...ids) => ({ id: 'c', path: ids.map(id => ({ id, role: 'assistant' })) })
+  let open = null
+  const reading = deviceReading(bridge, { place: false, chat: () => open, box: new EventTarget(), input, writers: () => [], setWriters() {}, fit() {} })
+  const tick = () => new Promise(done => setTimeout(done, 5))
+  const show = async view => { reading.switchTo(view); open = view; await tick() }
+  const type = async text => { input.value = text; input.dispatchEvent(new Event('input')); reading.flush(); await tick() }
+  const kept = () => JSON.parse(shelf.kept.get('draft-c') ?? '{"lines":[]}').lines.map(line => [line.node, line.text])
+  const away = async view => { await show({ id: 'd', path: [] }); await show(view) }
+  await show(at('a'))
+  await type('敲门')
+  open = at('a', 'b')
+  await type('')
+  assert.deepEqual(kept(), [])
+  await away(at('a', 'b'))
+  assert.equal(input.value, '')
+  // Changed instead: one draft, on the new line.
+  open = at('a')
+  await type('敲门')
+  open = at('a', 'b')
+  await type('敲两下')
+  assert.deepEqual(kept(), [['b', '敲两下']])
+  // Brought back into the box, then emptied further on.
+  await away(at('a', 'b'))
+  assert.equal(input.value, '敲两下')
+  open = at('a', 'b', 'c')
+  await type('')
+  assert.deepEqual(kept(), [])
+  // Another branch keeps its own.
+  open = at('a', 'b')
+  await type('左边')
+  open = at('a', 'x')
+  await type('右边')
+  assert.deepEqual(kept(), [['b', '左边'], ['x', '右边']])
+  // Swiping back within this chat doesn't switch the text in the box.
+  open = at('a', 'b')
+  assert.equal(input.value, '右边')
+  await type('')
+  assert.deepEqual(kept(), [['b', '左边']])
+  await away(at('a', 'b'))
+  assert.equal(input.value, '左边')
 })
 
 test('put away, the last line seen stays the one kept, whatever a hidden page measures', async t => {

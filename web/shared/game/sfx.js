@@ -1,3 +1,4 @@
+// @ts-check
 // 游戏规则的音效配方: what each thing that happens sounds like, as layers of recorded sounds played together. The
 // recordings are in web/sounds/ (CC0, see web/sounds/CREDITS.md), sorted into groups by what they are: `index.json`
 // says which files each group has. Pure, so Node can test it; web/game-sound.js plays it. A layer whose group has no

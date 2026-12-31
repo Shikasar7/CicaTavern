@@ -1,3 +1,4 @@
+// @ts-check
 import { msg } from '../i18n.mjs'
 import { estimateTokens } from '../context.mjs'
 import { ENOUGH, addUsage, afterSearch, parseJson, pictureParts, readText, searchLog, sse, streamEnd } from './common.mjs'

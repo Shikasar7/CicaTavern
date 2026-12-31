@@ -1,3 +1,4 @@
+// @ts-check
 // 通知 (plans/56 第三节): what the server says once something a plugin with `system` reads has been saved, and what the
 // visual novel says when its state moved: a short line, no content: { chatId, nodeId, revision, eventId, kind }. The
 // page passes it on only to the frames that should hear it (this chat, its branch, the plugin on, with `system`); they

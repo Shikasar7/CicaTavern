@@ -4,6 +4,12 @@
 // What a hook changes is what goes out this once: nothing is written back to the chat, so a regenerate runs them again.
 import { cleanRules } from './stream-replace.mjs'
 import { RESCUE_CONTEXT_BYTES } from './transport.mjs'
+import { MEMORY_DEFAULTS } from './context.mjs'
+import { fitRecall, pickedItems, recallKey } from './memory-recall.mjs'
+import { memoryOf, recalledSince } from './memory.mjs'
+import { lineageOf } from './plugin-reads.mjs'
+import { recentNodes, storyPath, storyTurns, withoutHidden } from './recap.mjs'
+import { foldReasoning } from '../web/shared/basic.js'
 import { msg } from './i18n.mjs'
 
 export const MAX_TRANSPORT_RESCUES = 2
@@ -175,6 +181,58 @@ function addedText(previous, changed) {
   while (i < before.length && before[i] === after[i]) i++
   const end = i + after.length - before.length
   return after.slice(end) === before.slice(i) ? after.slice(i, end) : null
+}
+
+/** The messages whose own words the model still reads on `path`: since the last compaction, and the few turns kept with its archive. */
+function stillRead(path) {
+  const at = path.findLastIndex(node => node.compaction)
+  return at < 0 ? withoutHidden(path) : [...recentNodes(storyPath(path.slice(0, at + 1))), ...withoutHidden(path.slice(at + 1))]
+}
+const ENTRY_FIELDS = ['id', 'kind', 'title', 'keys', 'text', 'story', 'from', 'to', 'pinned', 'edited', 'source']
+
+/**
+ * 插件挑记忆 (plans/91): the plugins' provideRecall along the chain, before the turn's message is put together. Each gets
+ * the list as the one before left it (the first the app's own) and gives one back: ids of the 记忆簿's entries and
+ * { title, text } of its own, or { entries, viewers }; nothing leaves the list as it was.
+ * @param hooks - transport.forTurn's
+ * @param turn - { chatId, path, input, settings, newSession, picked: the entries the app itself chose }
+ * @returns { items, viewers, folded, by: the plugins that changed it }, or null: the app's own stays
+ */
+export function pickRecall(hooks, { chatId, path, input, settings, newSession, picked }) {
+  if (!hooks?.has('provideRecall')) return null
+  const enabled = settings.memory?.enabled === true
+  const budget = settings.memory?.budget ?? MEMORY_DEFAULTS.budget
+  const book = enabled ? memoryOf(path)?.entries ?? [] : []
+  const compactedTurns = Number(path.findLast(node => node.compaction)?.compaction.turns) || 0
+  const named = items => items.map(item => (item.own ? { title: item.title, text: item.text } : item.id))
+  const inputOf = current => ({ chatId, turn: storyTurns(path) + 1, compactedTurns, enabled, budget, input, picked: current.picked })
+  const check = (value, current) => {
+    if (value === null || value === undefined) return current
+    const list = isRecord(value) ? value.entries : value
+    const viewers = isRecord(value) ? value.viewers ?? current.viewers : current.viewers
+    if (!Array.isArray(list) || !Array.isArray(viewers) || !viewers.every(name => typeof name === 'string')) return null
+    const next = { picked: named(pickedItems(book, list)), viewers }
+    return JSON.stringify(next) === JSON.stringify(current) ? current : next
+  }
+  // What ctx's get… functions answer, each worked out only when a plugin asks.
+  let entries
+  let lineage
+  const reads = {
+    entries: () => entries ??= (sent => book.filter(entry => entry.story?.muted !== true).map(entry => ({
+      ...Object.fromEntries(ENTRY_FIELDS.filter(key => entry[key] !== undefined).map(key => [key, entry[key]])),
+      ...(sent.has(recallKey(entry)) ? { sent: true } : {}),
+      ...((entry.from ?? 0) > compactedTurns ? { inContext: true } : {}),
+    })))(newSession ? new Set() : recalledSince(path)),
+    messages: limit => {
+      const count = Math.trunc(Number(limit))
+      return count > 0 ? stillRead(path).slice(-count).map(node => ({ role: node.role, text: foldReasoning(node.display ?? node.text, node.reasoningTags, () => '', { open: true }) })) : []
+    },
+    lineage: () => lineage ??= lineageOf(path, settings),
+  }
+  const start = { picked: named(picked), viewers: [] }
+  const { value, by } = hooks.chain('provideRecall', start, inputOf, check, undefined, reads)
+  if (!by.length) return null
+  return { ...fitRecall(book, value.picked, { budget, viewers: value.viewers, compactedTurns }), viewers: value.viewers, by }
 }
 
 /**

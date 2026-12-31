@@ -1,3 +1,4 @@
+// @ts-check
 // 护体、劲路、压制技和领悟 (plans/38): the data of the rules a fight with 擒技 plays by, and what a card may write of
 // them, as kept. No fight runs here: battle.js plays them. Runs on old WebViews too.
 //
@@ -30,6 +31,7 @@ const MAX_TELL = 24
 const MAX_MOVE = 12
 
 // A skill's 劲路 by its name, for one the card does not set; nothing found is 外劲.
+/** @type {[RegExp, string][]} */
 const FORCE_WORDS = [
   [/[魅媚幻惑琴笛箫]|音波|心法|摄魂|迷魂|歌声/, '心法'],
   [/[点指穴]|截脉/, '点穴'],

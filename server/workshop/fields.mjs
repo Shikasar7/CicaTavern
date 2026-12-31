@@ -1,3 +1,4 @@
+// @ts-check
 // 字段表 (plans/35 第二节「Schema 和接口参考」): what each kind of work's file holds, for the 创作者工具包's spec/*.md and
 // spec/schema/*.schema.json (scripts/creator-kit-spec.mjs writes both from here). The limits are the code's own
 // constants, imported from where the cleaning functions keep to them, so a number is written once. `required` is what
@@ -20,11 +21,16 @@ import { abilityOf, abilityWords, REASONED, wordsOf } from '../../web/shared/abi
 import { createTag } from '../../web/shared/i18n.js'
 import { MOODS_MAX, MOOD_ID, MOOD_KINDS, MOOD_NAME_MAX, MOOD_TAGS_MAX } from '../../web/shared/closet.js'
 import { MAX_STYLES, MAX_STYLE_SAMPLES, STYLE_ID, STYLE_NAME_MAX, STYLE_NOTE_MAX, STYLE_VAR_MAX } from '../../web/shared/art-styles.js'
+import { EXTENSION_FORMAT } from '../extension-format.mjs'
+import { ACCESS, ACCESS_HOSTS, ACCESS_REASON, accessWords } from '../../web/shared/extension-access.js'
+import { EXTENSION_CODES, EXTENSION_SINCE } from './extension-checks.mjs'
 import { MAX_FILE, MAX_PACK_FILE, MAX_PICTURE, MAX_PREVIEWS, OFFICIAL_MAX_PACK_FILE, RATINGS, TYPES, UPLOAD_MAX_PACK_FILE, ZONES } from './format.mjs'
+
+/** One the table has: every code asked for here is in it. @typedef {NonNullable<ReturnType<typeof abilityOf>>} Ability */
 
 const MB = 1024 * 1024
 // The abilities an author writes why for (web/shared/abilities.js), as the field's about says them: in Chinese.
-const reasonedAbout = () => REASONED.map(code => `${code}（${wordsOf(code, abilityWords({ t: createTag(null) })).short}${abilityOf(code).pluginOnly ? '，只限插件' : ''}）`).join('、')
+const reasonedAbout = () => REASONED.map(code => `${code}（${wordsOf(code, abilityWords({ t: createTag(null) })).short}${/** @type {Ability} */ (abilityOf(code)).pluginOnly ? '，只限插件' : ''}）`).join('、')
 const str = (about, more = {}) => ({ type: 'string', about, ...more })
 const bool = (about, more = {}) => ({ type: 'boolean', about, ...more })
 const int = (about, more = {}) => ({ type: 'integer', about, ...more })
@@ -253,16 +259,16 @@ export const FIELDS = Object.freeze({
       requires: obj('最低要哪一版应用（可以不写）。和 release.version（作品版本）、version（格式版本）是三回事', {
         app: str('CicaTavern 的版本，比如 3.2.0：比它旧的应用不装这个插件，从工坊装时也照它挡。3.2.0 以前的应用不认得这个字段，从文件装挡不住，只有工坊能挡', { pattern: '^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}(-[0-9A-Za-z.-]{1,20})?$' }),
       }),
-      provides: list(`告诉别的插件、或能回应它们的事（可以不写，${abilityOf('plugins').since} 起）：CicaTavern.plugins 的 emit 和 handle 只能用这里写了的 type`, obj('一种', {
+      provides: list(`告诉别的插件、或能回应它们的事（可以不写，${/** @type {Ability} */ (abilityOf('plugins')).since} 起）：CicaTavern.plugins 的 emit 和 handle 只能用这里写了的 type`, obj('一种', {
         type: need(str('短名字，比如 contacts.list', { pattern: PROVIDES.type })),
         about: str('给玩家看的一句话，比如「联系人」', { max: PROVIDES.about }),
       }), { max: PROVIDES.most }),
       scripts: list('脚本（酒馆助手脚本的格式：name、content）', obj('一段脚本', { name: str('名字'), content: str('代码') }), { max: PLUGIN_LIMITS.scripts }),
       pages: obj('页面', {
         panel: obj('右栏的面板', { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
-        page: obj(`整页，打开时占满应用（${abilityOf('page').since} 起）`, { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
-        simBoard: obj(`模拟经营的盘面，代替应用自带的那块（${abilityOf('simBoard').since} 起）`, { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
-        overlay: obj(`悬浮页（跨对话保留，${abilityOf('overlay').since} 起）`, { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
+        page: obj(`整页，打开时占满应用（${/** @type {Ability} */ (abilityOf('page')).since} 起）`, { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
+        simBoard: obj(`模拟经营的盘面，代替应用自带的那块（${/** @type {Ability} */ (abilityOf('simBoard')).since} 起）`, { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
+        overlay: obj(`悬浮页（跨对话保留，${/** @type {Ability} */ (abilityOf('overlay')).since} 起）`, { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
         settings: obj('设置页', { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML', { max: PLUGIN_LIMITS.page })) }),
       }),
     }),
@@ -395,6 +401,31 @@ export const FIELDS = Object.freeze({
     }),
     notes: [],
   },
+  extension: {
+    title: '扩展',
+    since: EXTENSION_SINCE,
+    file: `.cicaext（一个 zip，最大 ${MAX_FILE / MB} MB，解开后最大 100 MB、5000 个文件），最外面是 manifest.json`,
+    about: '直接在应用页面里运行的代码。没有隔离，所以工坊里的每一版都有人读完代码才上架。怎么写、收什么、不收什么见 tutorial/12-扩展.md。只发文件给别人用时，access、hosts、source 可以不写；投稿必须写 access。应用 4.0.0 能装这种文件，工坊里的扩展要 4.0.1 起。',
+    root: obj('manifest.json', {
+      format: need(str(`写 ${EXTENSION_FORMAT}`, { const: EXTENSION_FORMAT })),
+      version: need(int('格式版本，写 1', { const: 1 })),
+      id: need(str('更新、存的设置都靠它认，定了别改。工坊里一个 id 只属于一个条目', { pattern: '^[a-z0-9][a-z0-9-]{1,63}$' })),
+      name: need(str('名字', { max: 60 })),
+      about: str('安装窗口里的说明：做什么、会改哪里', { max: 2000 }),
+      release: str('你的版本号，写成 1.0.0 这样；投稿时和条目的版本要一样', { max: 30 }),
+      main: str('入口，标准的 ES 模块，不写是 index.js'),
+      style: str('一张样式表，启用时加上，停用时拿掉'),
+      app: obj('应用的版本', { min: str('最低要哪一版'), tested: str('在哪一版上测过') }),
+      access: obj('用到什么，各写一句为什么。玩家装之前看得到，审核时对着代码核实', Object.fromEntries(ACCESS.map(code => [code, str(accessWords({ t: createTag(null) })[code], { max: ACCESS_REASON })]))),
+      hosts: list('连接哪些地址，写成 example.com 这样，*.example.com 表示它下面的所有名字。写了 access.net 就要写它', str('地址'), { max: ACCESS_HOSTS }),
+      source: str('源代码在哪，https 开头', { max: 300 }),
+    }),
+    notes: [
+      '`access` 只列出会用到什么，应用不靠它限制扩展：页面上写的是「审核时确认它会用到这些」。',
+      '更新时 `access` 或 `hosts` 多了东西，玩家要先看过才更新。',
+    ],
+    codes: Object.keys(EXTENSION_CODES),
+  },
   style: {
     title: '文风',
     since: WORKSHOP_SINCE,
@@ -428,6 +459,7 @@ export const FIELDS = Object.freeze({
         handle: str('他在工坊的作者短名（填了，名字能点到他的作者主页，他也能给这个作品提交更新，由作者确认后发布）', { pattern: '^[a-z0-9][a-z0-9-]*$', max: 32 }),
       }), { max: ITEM_LIMITS.credits }),
       scriptsWhy: obj(`代码用到的能力各写一句为什么：${reasonedAbout()}`, {}, { values: str('理由', { max: ITEM_LIMITS.scriptsWhy }) }),
+      accessNote: str('扩展才有：给审核的人的说明，比如检查工具标出来的地方为什么要那样写。只有审核时看得到', { max: ITEM_LIMITS.accessNote }),
       changes: str('这次改了什么（更新时）', { max: ITEM_LIMITS.changes }),
     }),
     notes: [`缩略图和预览图：每张最大 ${MAX_PICTURE / MB} MB，最多 ${MAX_PREVIEWS} 张预览图，一律不能有裸露。`, `种类：${TYPES.join('、')}。`],

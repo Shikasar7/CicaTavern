@@ -1,3 +1,4 @@
+// @ts-check
 // 使用指南 (web/manual.js): the user guide inside the app, read from the same Markdown GitHub shows. The table of contents
 // and the chapters are docs/guide (contents.json, <chapter>.md), what each feature does and each error means is docs/help
 // (help.mjs, which also searches it). Read only, from the app's own files: no network, no model, nothing kept.
@@ -35,7 +36,7 @@ async function load(root) {
   const own = lang === 'zh-hant' ? await readText(path.join(folder, lang, 'contents.json')) : null
   const [help, contents] = await Promise.all([
     lang === 'zh-hant' ? appHelp(root, lang).then(found => found ?? appHelp(root)) : appHelp(root),
-    own ? JSON.parse(own) : readText(path.join(folder, 'contents.json')).then(JSON.parse),
+    own ? JSON.parse(own) : readText(path.join(folder, 'contents.json')).then(/** @type {(text: string | null) => any} */ (JSON.parse)),
   ])
   if (!help) throw new Error('docs/help is missing')
   if (lang === 'en') for (const item of contents.parts.flatMap(part => [part, ...part.chapters])) Object.assign(item, item.en)

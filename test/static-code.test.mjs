@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { instance } from './sync-helpers.mjs'
 import { sendStaticCode } from '../server/static-code.mjs'
 
@@ -42,6 +42,16 @@ test('static JS and CSS revalidate by content; HTML and JSON are not code', asyn
     assert.equal(res.headers.get('etag'),null)
     assert.equal(res.headers.get('content-encoding'),null)
     await res.text()
+  }
+})
+
+test('the page is read by old WebViews (Chrome 80): no ??=, ||= or &&= in its files, where one would keep the whole app from starting', async () => {
+  const web = new URL('../web/', import.meta.url)
+  const files = (await readdir(web, { recursive: true })).filter(name => name.endsWith('.js'))
+  assert.ok(files.length > 100)
+  for (const name of files) {
+    const code = (await readFile(new URL(name.replace(/\\/g, '/'), web), 'utf8')).replace(/^\s*(\/\/|\*|\/\*).*$/gm, '')
+    assert.equal(/.{0,40}(\?\?|\|\||&&)=[^=].{0,20}/.exec(code)?.[0], undefined, name)
   }
 })
 

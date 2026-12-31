@@ -124,11 +124,14 @@ test('browse choices read only known storage values and survive invalid storage'
   // Every known 分区 kept (offeredChoices sets aside the ones not offered now); an unknown one not.
   assert.deepEqual(read('{"kinds":{"card":"only","plugin":"hide","mod":true,"future":"only"},"zones":{"sfw":"hide","nsfw-f":"only","future":"hide"}}'), { kinds: { card: 'only', plugin: 'hide' }, zones: { sfw: 'hide', 'nsfw-f': 'only' } })
   const all = read(JSON.stringify({ kinds: Object.fromEntries(TYPES.map(kind => [kind, 'only'])) }))
-  assert.deepEqual(Object.keys(all.kinds), ['card', 'mod', 'plugin', 'preset', 'regex', 'style', 'worldbook', 'theme', 'palette', 'look', 'genre'])
+  assert.deepEqual(Object.keys(all.kinds), ['card', 'mod', 'plugin', 'extension', 'preset', 'regex', 'style', 'worldbook', 'theme', 'palette', 'look', 'genre'])
 })
 
 test('分区 offered: 一般向; the three NSFW ones with 成人内容; 深渊区 only with it open too; kept choices of zones not offered set aside; 深渊区 pictures always blurred', async () => {
-  const { browseZones, offeredChoices, thumbBlurred, isSealed } = await import(workshop.href)
+  const { browseKinds, browseZones, offeredChoices, thumbBlurred, isSealed } = await import(workshop.href)
+  // 扩展 only where the app can install them (none on an iPhone): the choice, and one kept from elsewhere.
+  assert.ok(browseKinds({ extensions: true }).includes('extension') && !browseKinds({}).includes('extension'))
+  assert.deepEqual([offeredChoices({ kinds: { extension: 'only', card: 'hide' } }, {}).kinds, offeredChoices({ kinds: { extension: 'only' } }, { extensions: true }).kinds], [{ card: 'hide' }, { extension: 'only' }])
   assert.deepEqual(browseZones({ adult: false, abyss: false }), ['sfw'])
   assert.deepEqual(browseZones({ adult: false, abyss: true }), ['sfw'], '深渊区 never without 成人内容')
   assert.deepEqual(browseZones({ adult: true, abyss: false }), ['sfw', 'nsfw-all', 'nsfw-m', 'nsfw-f'])

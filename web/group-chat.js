@@ -1,3 +1,4 @@
+// @ts-check
 // 群聊显示 on the page (plans/27): a reply's lines drawn as bubbles with each speaker's face, what is told between them
 // as the story always was (web/app.js storyHtml draws the rest). Which line is whose: web/shared/group.js.
 //

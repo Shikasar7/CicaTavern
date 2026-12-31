@@ -1,3 +1,4 @@
+// @ts-check
 // 流式替换 (plans/53 第 2.5 节): a plugin's word-for-word replacements of the reply as it comes (its beforeRequest's
 // streamReplaceRules), with the tags whose insides are left alone (preserveTags: an update block, a script, a style).
 // Literal only, never a pattern. One way of doing it for both the stream and the whole text, and the same answer: what
@@ -63,6 +64,7 @@ export const replaceCap = raw => Math.min(REPLACE_LIMITS.output, 4 * raw + 4096)
  * longest first at each position, and none across the start of a kept tag; inside a kept tag (from `<tag` to its
  * `</tag`, case not minded, kept tags inside it counted so the right closing ends it; one never closed, to the end)
  * nothing is replaced, nor in a `<tag … />`. `over`: what it gave out came past replaceCap of what it was given.
+ * @param {{ rules?: [from: string, to: string][], tags?: string[] }} [options]
  */
 export function createReplacer({ rules = [], tags = [] } = {}) {
   const byFirst = new Map()
@@ -91,7 +93,7 @@ export function createReplacer({ rules = [], tags = [] } = {}) {
     for (let n = 1; n < length; n++) if (openAt(at + n)) return true
     return false
   }
-  /** A kept tag's end `>` at its open `at`: { end, closed (`/>`) }; or null while it cannot be told yet. */
+  /** A kept tag's end `>` at its open `at`: { end, closed (`/>`) }; or null while it cannot be told yet. @returns {{ end: number, closed: boolean } | { end: null, closed: false } | null} */
   const tagEnd = (at, last) => {
     const end = buffer.indexOf('>', at)
     if (end !== -1 && end - at < TAG_LOOK) return { end: end + 1, closed: buffer[end - 1] === '/' }

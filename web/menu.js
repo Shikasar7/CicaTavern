@@ -1,3 +1,4 @@
+// @ts-check
 // The settings windows' layout (设置, 配图与朗读): a menu of panels whose rows
 // each open one part on its own page, or run an action (another window). The
 // title row and the save row stay in place while the middle scrolls. From a
@@ -225,7 +226,7 @@ export function comboBox(el, { input, options, empty = '' }) {
  * @param edits - target => whether a change to it waits for 保存.
  * @param onPage - (shown, left) after the page changes; a page's id, or null for the menu.
  */
-export function createMenu({ dialog, form, el, title: menuTitle, edits = countsAsEdit, onPage = () => {} }) {
+export function createMenu({ dialog, form, el, title: menuTitle, edits = countsAsEdit, onPage = /** @type {(shown: string | null, left: string | null) => void} */ (() => {}) }) {
   dialog.classList.add('menu-dialog')
   form.classList.add('menu-form')
   let sections = []

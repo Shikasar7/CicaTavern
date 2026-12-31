@@ -1,3 +1,4 @@
+// @ts-check
 // 暗账: the page of the venue's books that is not shown to anyone (web/shared/sim/shadow.js works it all out). An eye at
 // the top that opens as talk grows, who is out on the road or held, the loads to be carried, the places to be broken
 // into with who goes and how likely it is, and whoever wants a bed and no questions. Also the words for all of it.

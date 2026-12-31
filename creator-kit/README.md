@@ -44,7 +44,7 @@
 | [09 题材包](tutorial/09-题材包.md) | 换掉游戏规则的叫法和设置，让别的题材读起来顺 |
 | [10 投稿和更新](tutorial/10-投稿和更新.md) | 在应用里发布、填信息；发新版本、撤回、申诉、换设备 |
 | [11 让你的 agent 来做](tutorial/11-让你的%20agent%20来做.md) | 把工具包交给编程助手，人只做三件事 |
-| [12 扩展](tutorial/12-扩展.md) | 直接在应用页面里运行、能改应用本身的代码；不上工坊，自己发给人 |
+| [12 扩展](tutorial/12-扩展.md) | 直接在应用页面里运行、能改应用本身的代码；4.0.1 起能投到工坊（每一版有人读完代码才上架），也可以自己发给人 |
 
 ## 资料库
 
@@ -76,6 +76,8 @@
 | [templates/plugin-library](templates/plugin-library) | 一个插件：点一下装好一张卡、一本世界书、一个人设、一个预设，能改，也能整套收回 | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json` |
 | [templates/plugin-sim-board](templates/plugin-sim-board) | 一个插件：把模拟经营的盘面换成一页账本，能完整玩一天 | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json`，开一张有模拟经营的卡 |
 | [templates/plugin-transport](templates/plugin-transport) | 一个插件：发给模型前给这一轮加一句要求，存下前去掉一个标签（请求钩子） | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json` |
+| [templates/plugin-recall](templates/plugin-recall) | 一个插件：这一轮提到了还没兑现的约定，就让模型先想起它（挑记忆，4.0.1 起） | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json` |
+| [templates/plugin-background](templates/plugin-background) | 一个插件：每 5 轮在后台把新的剧情记成一两句话，面板里列出来（后台任务，4.0.1 起） | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json` |
 | [templates/mod-basic](templates/mod-basic) | 给工坊里一张卡做的 mod：加一条设定、一个开场 | 先 `pack`，创意工坊 → 已安装 → 从文件装 mod… |
 | [templates/preset](templates/preset) | 预设：一段系统提示词 | 设置 → 写作 → 预设 →「导入」 |
 | [templates/regex](templates/regex) | 正则集：对白加粗 | 设置 → 写作 → 正则 →「导入」 |
@@ -95,7 +97,7 @@
 
 - [tools/cica-workshop.mjs](tools/cica-workshop.mjs)：检查和打包命令，装了 Node 18 以上就能跑。`new`（复制样板）、`check`（检查，和应用投稿前、工坊审核用同一份代码）、`pack`（打成能导入、能投稿的文件）、`schema`、`version`。
 - [spec/](spec/README.md)：每种作品的格式说明、上限和 JSON Schema；[spec/checks.md](spec/checks.md) 是检查结果的代码表。
-- [api/](api/cicatavern.md)：卡片界面、脚本、插件能调用的接口：[CicaTavern 对象](api/cicatavern.md)、[酒馆助手兼容](api/tavern-helper.md)、[EJS 模板的函数](api/ejs.md)。
+- [api/](api/cicatavern.md)：卡片界面、脚本、插件能调用的接口：[CicaTavern 对象](api/cicatavern.md)（编辑器补全用的[类型声明](api/cicatavern.d.ts)）、[酒馆助手兼容](api/tavern-helper.md)、[EJS 模板的函数](api/ejs.md)。
 - [skills/](skills/)：装进 Claude Code 或 Codex 的技能包，见 [教程 11](tutorial/11-让你的%20agent%20来做.md)。
 - [mosaic/mosaic.html](mosaic/mosaic.html)：给 18+ 作品的图打码的网页，双击用浏览器打开就能用，不用安装、不联网。框出来、逐张看、导出，打出来的码合收录规则（不透明的方块）。用法见 [教程 02](tutorial/02-带素材的卡（文件包）.md) 的「18+ 的图先打码」。
 

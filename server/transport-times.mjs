@@ -1,7 +1,17 @@
+// @ts-check
 // 最近运行 (plans/74 第 6 节): how long a plugin's request hooks (transport.mjs) took the last time they ran, by stage, and
 // what came of each call. Only the last turn of each plugin, only in memory (gone with the server), never sent anywhere.
 // Times, counts, limits and fixed words: none of a chat, a plugin's settings, a script's own error text or a path, so
 // what the page copies from it can be handed to an author as it is.
+
+/** One hook called: `before` the turn's time used by then, `in`, `run` and `out` its stages, in ms. @typedef {{ hook: string, before: number, limit: number, in: number | null, run: number | null, out: number | null, status: string }} HookCall */
+/** What opening a plugin's sandbox took. @typedef {{ ms: number, scripts?: number, failed?: number, short?: boolean }} BoxLoad */
+/**
+ * @typedef {{
+ *   at: string, round: number | null, engine: 'asmjs' | 'wasm', limits: { hook: number, turn: number }, plugins: number, load: BoxLoad | null,
+ *   read: { ms: number, rows: number, chars: number } | { ms: number, failed: true } | null, calls: HookCall[], left: number, budget: { spent: number }
+ * }} PluginRun
+ */
 
 // Calls kept of one turn (a continued or rescued one has several), and plugins kept.
 const MAX_CALLS = 24
@@ -20,20 +30,23 @@ export function laps() {
 }
 
 export function createRunTimes({ hookMs, turnMs }) {
+  /** @type {Map<string, PluginRun>} */
   const last = new Map()
 
   return {
     /**
      * A turn begins with this plugin in it.
-     * @param options - { round: which turn of the story, or null; budget: the turn's ({ spent }, all plugins'); plugins:
+     * @param {string} pluginId
+     * @param {{ round?: number | null, budget: { spent: number }, plugins: number, load: BoxLoad | null }} options - { round: which turn of the story, or null; budget: the turn's ({ spent }, all plugins'); plugins:
      *   how many take part; load: what opening its sandbox took ({ ms, scripts, failed, short }), or null: it was there }
      */
     begin(pluginId, { round = null, budget, plugins, load }) {
+      /** @type {PluginRun} */
       const run = {
         at: new Date().toISOString(),
         round,
         // QuickJS as WebAssembly, or where there is none (iOS) as asm.js, which is far slower.
-        engine: typeof WebAssembly === 'undefined' ? 'asmjs' : 'wasm',
+        engine: typeof (/** @type {any} */ (globalThis)).WebAssembly === 'undefined' ? 'asmjs' : 'wasm',
         limits: { hook: hookMs, turn: turnMs },
         plugins,
         load: load && { ...load, ms: tenth(load.ms) },
@@ -44,7 +57,7 @@ export function createRunTimes({ hookMs, turnMs }) {
       }
       last.delete(pluginId)
       last.set(pluginId, run)
-      if (last.size > MAX_PLUGINS) last.delete(last.keys().next().value)
+      if (last.size > MAX_PLUGINS) last.delete(/** @type {string} */ (last.keys().next().value))
       return {
         /** Its kept data was read: `chat`, its batches of this chat; null when it could not be. */
         read(ms, kept) {
@@ -54,6 +67,7 @@ export function createRunTimes({ hookMs, turnMs }) {
         },
         /** One hook called. → the row, for its stages (in, run, out: ms) and what came of it (`status`). */
         call(hook, limit) {
+          /** @type {HookCall} */
           const row = { hook, before: budget.spent, limit, in: null, run: null, out: null, status: 'same' }
           if (run.calls.length < MAX_CALLS) run.calls.push(row)
           else run.left += 1

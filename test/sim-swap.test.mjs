@@ -224,6 +224,9 @@ test('a phone: the kit\'s own sample fills the screen, and a venue that lets plu
   await page.clickWhen("[...document.querySelectorAll('dialog[open] button')].find(one => one.textContent.trim() === '允许')")
   await page.until("document.body.textContent.includes('天黑了，客人散去。')", 15000)
   assert.ok(model.asked.length)
+  // The day's report comes a while after on a slow machine: waited for, else 返回 below closes it and not the board.
+  await page.until("document.querySelector('.sim-report-dialog[open]')", 15000)
+  assert.doesNotMatch(await page.evaluate("document.querySelector('.sim-report-dialog[open]').textContent"), /null|undefined/)
   await page.evaluate("document.querySelectorAll('dialog[open]').forEach(one => one.close())")
   await page.until(`document.querySelector('${FRAME}')`, 5000)
   if (process.env.SHOTS) await (await import('node:fs/promises')).writeFile(process.env.SHOTS + '/swap-after.png', await page.screenshot())

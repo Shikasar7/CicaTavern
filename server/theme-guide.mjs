@@ -1,3 +1,4 @@
+// @ts-check
 // What an agent reads first when a theme is lent to it (theme-link.mjs, 做一套主题 → 让 agent 来改): what it may call, how to
 // work, and every field with its limits, from the same table the 创作者工具包's spec is made from (workshop/fields.mjs).
 import { FIELDS } from './workshop/fields.mjs'

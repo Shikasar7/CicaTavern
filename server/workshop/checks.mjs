@@ -20,6 +20,7 @@ import { checkCard } from '../forge/check.mjs'
 import { cleanPluginFile, abilityPlan, pluginCapacity, providesOf, releaseOf, requiresOf } from '../plugins.mjs'
 import { compareVersions } from '../update/release.mjs'
 import { helperScriptsOf } from '../schema.mjs'
+import { registersBackground, scriptKind, usesCompaction } from '../helper-scripts.mjs'
 import { cleanPaletteFile } from '../palettes.mjs'
 import { cleanThemeFile } from '../themes.mjs'
 import { cleanLookFile } from '../looks.mjs'
@@ -37,6 +38,7 @@ import { REASONED, scanCard, scanPromptCode, codeOfCard, loadsRemoteCode } from 
 import { cardFileOfPack, checkCicapack, packCodeRaw, packManifestOf } from './publish.mjs'
 import { PACK_FORMAT } from '../card-pack.mjs'
 import { modAsCard, readModFile } from './mods.mjs'
+import { checkExtensionFile, EXTENSION_CODES } from './extension-checks.mjs'
 
 /**
  * Every code a finding may carry, with its level and how to fix it. The kit's spec/checks.md is written from this
@@ -45,7 +47,7 @@ import { modAsCard, readModFile } from './mods.mjs'
 export const CHECK_CODES = Object.freeze({
   'file-ref-unpacked': { level: 'error', fix: '用创作者工具包打包：node tools/cica-workshop.mjs pack <文件夹>，它会把每个 @file 换成那个文件的内容；投打包出来的文件。' },
   'abyss-closed': { level: 'error', fix: '深渊区暂未开放：18+ 的作品在 NSFW 全性向、NSFW 男性向、NSFW 女性向三个分区里选一个。' },
-  'type-unknown': { level: 'error', fix: '种类只能是 card、mod、plugin、palette、theme、look、genre、preset、regex、worldbook、style 之一。' },
+  'type-unknown': { level: 'error', fix: '种类只能是 card、mod、plugin、extension、palette、theme、look、genre、preset、regex、worldbook、style 之一。' },
   'file-too-big': { level: 'error', fix: '减小文件：压缩图片、去掉用不到的素材；卡的文件包和 mod 的上限比单个文件大。' },
   'card-unreadable': { level: 'error', fix: '角色卡要是带 chara 或 ccv3 数据的 PNG、角色卡 JSON，或者用 pack 打出来的 .cicapack。' },
   'pack-manifest': { level: 'error', fix: '文件包里要有 cicatavern-pack.json，format 写 cicatavern-card-pack，card 写 card.json 或 card.png：pack 会补一个最小的。' },
@@ -61,6 +63,8 @@ export const CHECK_CODES = Object.freeze({
   'plugin-release': { level: 'warn', fix: 'release 可以不写；要写就照 spec/plugin.md：id 是条目名（不带作者短名），version 写成 1.0.0 这样，changes 最多 600 字。写错的那一项会被忽略，不影响安装。' },
   'plugin-requires': { level: 'warn', fix: '在插件文件顶层写 "requires": { "app": "x.y.z" }：比它旧的应用（认得这个字段的）不装这个插件，工坊也照它挡住旧版应用。不写也能装，只是在旧版应用里用到新能力的地方会失败。' },
   'plugin-provides': { level: 'warn', fix: 'provides 写成 [{ "type": "contacts.list", "about": "给玩家看的一句话" }]，最多 32 项。写错的那一项会被忽略，别的插件就问不到它。' },
+  'plugin-compaction-mixed': { level: 'warn', fix: '把 CicaTavern.compaction 单独放一段脚本：和 transport.register、memory.provideRecall 或 background.register 写在同一段里，那一段只在服务器上运行，页面找不到它来写剧情存档。' },
+  'plugin-background-mixed': { level: 'warn', fix: '把 CicaTavern.background.register 单独放一段脚本：和 transport.register 或 memory.provideRecall 写在同一段里，后台任务不会登记。' },
   'plugin-code': { level: 'info', fix: '审核时会读全部脚本和页面，和写的理由对照。' },
   'json-unreadable': { level: 'error', fix: '这种作品的文件要是 UTF-8 的 JSON。' },
   'pack-runs-code': { level: 'error', fix: '预设、正则集、世界书、文风里不能带会运行的脚本或网页；要脚本的话做成卡或插件。' },
@@ -92,6 +96,8 @@ export const CHECK_CODES = Object.freeze({
   'theme-invalid': { level: 'error', fix: '主题文件要是 format 为 cicatavern-theme 的 JSON，ui（界面）和 vn（视觉小说）至少有一个，图片写在 pictures 里。' },
   'theme-unused': { level: 'warn', fix: 'pictures 里有图没被用到，应用装上时会去掉：删掉它，或者在 wall、frame 里写上它的名字。' },
   'palette-invalid': { level: 'error', fix: '配色文件要是 format 为 cicatavern-palette 的 JSON，浅色、深色的 12 个颜色都要有。' },
+  // 扩展 (extension-checks.mjs).
+  ...EXTENSION_CODES,
   // Only the kit's command says these (scripts/creator-kit-cli.mjs): about the tool, not the work.
   'kit-outdated': { level: 'warn', fix: '这个检查工具比文件的格式旧：下载最新的创作者工具包再查。' },
   'schema-skipped': { level: 'info', fix: '要查卡里 MVU 变量规则，在工具旁边运行 npm i quickjs-emscripten 再查；不装的话导入 CicaTavern 后用「检查这张卡」。' },
@@ -127,6 +133,7 @@ const codeLine = (scripts, why) => msg`带脚本：${scripts.count} 段，能做
  * Every check on one work's file. `name` is the file's name (its ending says a PNG from a 文件包); `item` the 投稿单's
  * item when there is one (the reasons for the code, the card a mod is for); `max` the largest file taken (default: what
  * the official sources carry for this kind of file).
+ * @param {{ type: string, name?: string, data: Buffer, item?: Record<string, any> | null, max?: number, abyssOpen?: boolean }} work
  */
 export async function checkItemFile({ type, name = '', data, item = null, max = maxFileOf(name, true), abyssOpen = ABYSS_OPEN }) {
   const findings = []
@@ -202,6 +209,10 @@ export async function checkItemFile({ type, name = '', data, item = null, max = 
       const urls = urlsIn(JSON.stringify([out.mod.entries.add, out.mod.openings.add, out.mod.fields]))
       if (urls.length) add('urls-inside', msg`里面有网址：${urls.slice(0, 8).join(' ')}`, 'mod.json')
     }
+  } else if (type === 'extension') {
+    const checked = await checkExtensionFile({ name, data: bytes, item, max })
+    findings.push(...checked.findings)
+    Object.assign(out, { extension: checked.extension, extensionScan: checked.scan, extensionFiles: checked.files })
   } else if (type === 'plugin') {
     if (bytes.length > max) add('file-too-big', msg`插件 JSON ${bytes.length} 字节，上限 ${max} 字节，超出 ${bytes.length - max} 字节`, name)
     try {
@@ -224,6 +235,10 @@ export async function checkItemFile({ type, name = '', data, item = null, max = 
       if (newer && (!out.requires.file || compareVersions(out.requires.file, newer.version) < 0)) {
         const codes = newer.codes.join('、')
         add('plugin-requires', out.requires.file ? msg`用到了 ${codes}（${newer.version} 起），requires.app 写的 ${out.requires.file} 低了，建议写 ${newer.version}` : msg`用到了 ${codes}（${newer.version} 起），建议写 requires.app`, 'requires.app')
+      }
+      for (const script of out.plugin.scripts) {
+        if (usesCompaction(script.content) && ['transport', 'recall', 'background'].includes(scriptKind(script.name, script.content))) add('plugin-compaction-mixed', msg`脚本「${script.name}」里的 CicaTavern.compaction 不会运行：要把它单独写成一段脚本`, script.name)
+        if (registersBackground(script.content) && scriptKind(script.name, script.content) !== 'background') add('plugin-background-mixed', msg`脚本「${script.name}」里的后台任务不会运行：要把它单独写成一段脚本`, script.name)
       }
       if (out.scripts) {
         add('plugin-code', msg`带插件代码：${out.plugin.scripts.length} 段脚本，${Object.keys(out.plugin.pages).length} 个页面，能做 ${out.scripts.uses.join('、') || msg`（没认出）`}，连接 ${out.scripts.hosts.join('、') || msg`（不联网）`}——和写的理由对一对：${JSON.stringify(why)}`, name)

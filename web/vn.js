@@ -11,7 +11,7 @@ import { createRosterReader } from '/card-media.js'
 import { htmlFrame, segments, streamingText } from '/render.js'
 import { timeBox } from '/status.js'
 import { advanceDay, backdropFor, cardSelf, flowStart, heldGroup, joinTwins, isCreationPage, latestPlace, matchScene, normalizePlace, opensNextDay, placeIn, sameLine, sceneTime, speakerNames, splitLines, stateTime, storyDay, timeOfDay, timesIn, weatherOf, wornOn, fightGroupKind } from '/shared/vn.js'
-import { cutOut, spriteFrame, isFigure } from '/shared/cutout.js'
+import { cutOut, endsAtThigh, headShare, isFigure, HALF_FROM, TO_THIGH } from '/shared/cutout.js'
 import { baseStyle, groupByStyle, hasStyles, inStyle, styleFor, styleName, stylesOf, stylesOn, styledGroups } from '/shared/art-styles.js'
 import { picturesOnLines } from '/shared/draw.js'
 import { EXPRESSIONS, PACK_PICTURE, heroOf, lineEffects, packFaces, stageAt } from '/shared/stage.js'
@@ -69,6 +69,10 @@ const RULES_OFFER_KEY = 'cicatavern.vnRulesOffer'
 const READ_KEY = 'cicatavern.vnRead'
 const READ_CHATS = 40
 const READ_REPLIES = 300
+// 提前合成: how many of the lines after the one read aloud are synthesised meanwhile.
+const READ_AHEAD = { 0: t`关`, 1: t`1 句`, 2: t`2 句`, 3: t`3 句` }
+// 同时合成: how many requests at once, the line being read included.
+const READ_AT_ONCE = { 1: t`关`, 2: t`2 句`, 3: t`3 句` }
 const SPEEDS = { slow: 25, normal: 45, fast: 90, instant: 0 }
 const SPEED_LABEL = { slow: t`慢`, normal: t`中`, fast: t`快`, instant: t`瞬间` }
 // A place with no background, a speaker with no 立绘: draw one at once, offer to, or leave it.
@@ -189,6 +193,7 @@ async function asPng(file) {
  * @param deps.live - () → the open chat's job while a turn is written ({ kind, text, echo }), or null.
  * @param deps.statusFor - (chat, node) → the status bar element for the latest reply, or null.
  * @param deps.readBeat - (nodeId, text, done, speaker, bindMouth) reads one line aloud, in its speaker's voice; done() once it has been read.
+ * @param deps.readAhead - ([{ text, speaker }], { count, parallel, mouth }) synthesises the first `count` of these next lines ahead; [] gives up what was.
  * @param deps.fillQuick - (box, 'voice'|'image') fills the ▾ menu with the settings the transcript shares.
  * @param deps.mediaFlags - () → { read, image } as the transcript has them, or null before they load.
  * @param deps.openMedia - (section) opens 配图与朗读 there.
@@ -200,7 +205,7 @@ export function initVn(deps) {
   const stage = document.querySelector('.stage')
   const root = $('vn')
   const toggle = $('vn-toggle')
-  const prefs = { speed: 'normal', newScene: 'auto', newSprite: 'auto', sceneShape: 'auto', ...recall(PREFS_KEY, {}) }
+  const prefs = { speed: 'normal', newScene: 'auto', newSprite: 'auto', sceneShape: 'auto', readAhead: '1', readAtOnce: '1', ...recall(PREFS_KEY, {}) }
   const panelMode = (chat = getChat()) => (Object.hasOwn(PANEL_MODES, prefs.panels) ? prefs.panels : builtinPreset(chat) ? 'show' : 'status')
   /** The shape the next background is drawn in (SCENE_SHAPES). */
   const sceneShape = () => (prefs.sceneShape === 'portrait' || prefs.sceneShape === 'landscape' ? prefs.sceneShape : window.innerHeight > window.innerWidth ? 'portrait' : 'landscape')
@@ -212,12 +217,13 @@ export function initVn(deps) {
     on: false, chatId: null, cardId: null, key: null, node: null, steps: [], trailing: [], options: [], available: 0,
     index: -1, seen: -1, phase: 'idle', streaming: false, pending: false, auto: false, follow: false,
     typing: 0, autoTimer: 0, names: [], roster: new Map(), self: new Map(), readId: null, reading: false,
-    readTo: -1, skipping: false, holding: false, skipTimer: 0, changeAt: Infinity,
+    readTo: -1, skipping: false, holding: false, skipTimer: 0, changeAt: Infinity, ahead: '',
   }
 
   // ─── The layers, back to front ──────────────────────────────────────
   const bg = el('div', { class: 'vn-bg' })
   const tint = el('div', { class: 'vn-tint' })
+  let sceneWeather = ''
   const actors = el('div', { class: 'vn-actors' })
   // 配图在剧情里出现: the line's picture over the background, the people stepping aside (drawStepPicture).
   const stepPicture = el('div', { class: 'vn-step-picture', 'aria-hidden': 'true' })
@@ -659,6 +665,7 @@ export function initVn(deps) {
         setReading(false)
         deps.stopReading?.()
       }
+      readAhead()
     }
   }
 
@@ -1129,10 +1136,20 @@ export function initVn(deps) {
       input.addEventListener('change', () => onChange(input.checked))
       return el('label', { class: 'vn-pop-switch' }, [el('span', {}, [text, el('small', { text: hint })]), input])
     }
+    const aheadChanged = () => {
+      renderPopOwn()
+      readAhead()
+    }
     popOwn.replaceChildren(...(popKind === 'voice'
       ? [
           switchRow(t`逐句朗读`, prefs.read, on => setQuick('read', on), t`每显示一句读一句`),
           switchRow(t`自动翻页`, state.auto, on => setAuto(on), t`读完一句接着下一句（A）`),
+          artMode('readAhead', t`提前合成后面的：`, aheadChanged, READ_AHEAD),
+          el('p', { class: 'hint', text: t`读这一句时先把后面的合成好，句子之间少等；后面的句子很短时会多备几句。用云端音色时，提前合成了但没听到的句子也会计费。` }),
+          ...(prefs.readAhead === '0' ? [] : [
+            artMode('readAtOnce', t`同时合成：`, aheadChanged, READ_AT_ONCE),
+            el('p', { class: 'hint', text: t`句子之间还是要等，再打开同时合成。有的服务限制同时合成的数量，常报错就关掉。` }),
+          ]),
         ]
       : [
           switchRow(t`新回复自动配图`, prefs.image, on => setQuick('image', on), t`画好后在左上角点开看`),
@@ -1215,16 +1232,18 @@ export function initVn(deps) {
     else set.delete(cardId)
     remember(MODE_KEY, [...set])
     render(getChat())
+    deps.modeChanged?.()
   }
-  toggle?.addEventListener('click', () => {
+  toggle?.addEventListener('click', guard(async () => {
     remember(TRIED_KEY, true)
     toggle.classList.remove('fresh')
     const chat = getChat()
     if (!chat) return
     if (isOn(chat.cardId)) return exitMode()
+    if (chat.book && deps.beforeBook && (!(await deps.beforeBook(chat)) || getChat()?.id !== chat.id)) return
     setOn(chat.cardId, true)
     offerPreset(chat).then(() => offerRules(chat))
-  })
+  }))
 
   /**
    * Out of the mode (退出, the switch): what is still being drawn for it stops (its errors with it), and the
@@ -1651,6 +1670,7 @@ export function initVn(deps) {
     drawWait(writing ? job : null)
     drawFast()
     page.follow()
+    readAhead()
   }
 
   /** While a turn is written: what the model is doing, for how long, and what the player's action came to. */
@@ -1915,7 +1935,7 @@ export function initVn(deps) {
     drawFast()
     if (state.index >= state.changeAt) reachEnd()
     // The story moved on to another place or time: the sign, the background and the day follow.
-    if (step.where?.place && (step.where.place !== state.stepWhere?.place || step.where.time !== state.stepWhere?.time)) {
+    if (step.where?.place && (step.where.place !== state.stepWhere?.place || step.where.time !== state.stepWhere?.time || step.where.weather !== state.stepWhere?.weather)) {
       state.stepWhere = step.where
       const chat = getChat()
       if (chat) drawScene(chat, state.streaming ? live()?.text ?? null : null)
@@ -1925,7 +1945,7 @@ export function initVn(deps) {
       state.day.at = { day: state.day.at.day + 1, date: null }
       turnDay(state.day.at.day, state.stepWhere ?? latestPlace(getChat()?.path))
     }
-    root.classList.toggle('memory', step.type === 'line' && Boolean(step.memory) && prefs.effects !== false)
+    paintMemory(step)
     if (step.type === 'panel') {
       plate.hidden = true
       box.dataset.kind = 'narration'
@@ -1981,7 +2001,24 @@ export function initVn(deps) {
     deps.readingSound(on)
   }
 
+  /** The lines after the one read aloud, as far as they are written, are synthesised meanwhile; none of them while nothing is read. */
+  function readAhead() {
+    const going = prefs.read && state.readId && !state.skipping && prefs.readAhead !== '0'
+    const lines = going ? state.steps.slice(state.index + 1, state.available).filter(step => step.type === 'line').map(({ text, speaker }) => ({ text, speaker })) : []
+    const options = { count: Number(prefs.readAhead), parallel: Number(prefs.readAtOnce), mouth: prefs.mouth !== false && prefs.live !== false }
+    // Asked again only for other lines: a reply being written comes by here at every frame.
+    const asked = lines.length ? JSON.stringify([lines, options]) : ''
+    if (asked === state.ahead) return
+    state.ahead = asked
+    deps.readAhead?.(lines, options)
+  }
+
   function readStep() {
+    readLine()
+    readAhead()
+  }
+
+  function readLine() {
     const step = state.steps[state.index]
     if (!prefs.read || !deps.readBeat || step?.type !== 'line' || state.skipping) return
     const id = `${state.key}#${state.index}`
@@ -2305,7 +2342,13 @@ export function initVn(deps) {
     const gate = deps.pendingGate()
     // 自动 reads on through a roll, after a moment to see what it is.
     if (gate?.kind === 'check' && state.auto) state.autoTimer = setTimeout(() => state.auto && state.phase === 'ended' && deps.pendingGate() && throwDie(), GATE_WAIT)
-    const tools = [el('span', { class: 'vn-turn-hint', text: t`轮到你了` }), endPage(), ...deps.queueChips()]
+    // Only its thinking came: said here, where the text would be; what gets the text out of it comes before 重新生成, which costs a turn again.
+    const thoughtOnly = Boolean(node?.thoughtOnly)
+    const tools = [el('span', { class: 'vn-turn-hint', text: thoughtOnly ? t`这一轮只有思考，没有正文` : t`轮到你了` }), endPage(), ...deps.queueChips()]
+    if (thoughtOnly) tools.push(control(t`从思考里取正文`, t`到对话里挑出思考里的正文，不用再调用模型`, () => {
+      setOn(getChat()?.cardId, false)
+      deps.editNode?.(node.id)
+    }))
     if (node && node.siblingCount > 1) {
       const swipe = (delta, label) => control(label, '', () => selectNode(node.siblingIds[node.siblingIndex + delta]))
       const back = swipe(-1, '‹')
@@ -2322,7 +2365,7 @@ export function initVn(deps) {
     }
     // 重写选项, as under the reply in the transcript: not over a card's own options.
     const own = node && /<choices>/i.test(display(getChat(), node, true).raw ?? '')
-    if (node && node.id !== 'root' && !node.compaction && !gate && getChat()?.asksChoices && (own || !currentChoices().length)) {
+    if (node && node.id !== 'root' && !node.compaction && !thoughtOnly && !node.closed && !gate && getChat()?.asksChoices && (own || !currentChoices().length)) {
       const label = own ? t`换一组选项` : t`补写选项`
       const redo = control(label, t`只重写这一轮结尾的四个行动选项，正文不动`, async () => {
         await rewriteChoices(node.id)
@@ -2876,8 +2919,9 @@ export function initVn(deps) {
       if (live?.place) where = live
     }
     root.dataset.time = timeOfDay(where?.time) ?? ''
-    root.dataset.weather = weatherOf(where?.weather) ?? ''
-    deps.sceneSound(root.dataset.weather, where?.place ?? '')
+    sceneWeather = weatherOf(where?.weather) ?? ''
+    paintWeather()
+    deps.sceneSound(sceneWeather, where?.place ?? '')
     const parts = where ? [where.time, where.place, where.weather].filter(Boolean) : []
     sign.replaceChildren(...(parts.length ? [timeBox(el, parts)] : []))
     sign.hidden = !parts.length
@@ -3222,8 +3266,11 @@ export function initVn(deps) {
         drawChip()
       }))
     }
+    // Over the list, and come or gone it would push what is being looked at down or up.
+    const kept = library?.open && library.scrollTop ? scrollOf(library) : null
     libraryStatus.replaceChildren(...parts)
     libraryStatus.hidden = !parts.length
+    if (kept) scrollBack(library, kept)
   }
 
   // ─── Scenes: a background per place, drawn once per card ──────────
@@ -3317,7 +3364,10 @@ export function initVn(deps) {
       flash.classList.remove('on')
       void picture.offsetWidth
       picture.className = cgMotion(group.motion, at, pictures.length)
-      if (picture.classList.contains('cg-climax')) flash.classList.add('on')
+      if (picture.classList.contains('cg-climax')) {
+        if (effectOn('flash')) flash.classList.add('on')
+        if (!effectOn('shake')) picture.classList.remove('cg-climax')
+      }
       count.textContent = pictures.length > 1 ? `${group.name} · ${at + 1} / ${pictures.length}` : group.name
       // 自动: each picture a while, then on.
       clearTimeout(timer)
@@ -3480,16 +3530,18 @@ export function initVn(deps) {
 
   // ─── 立绘: the ones in the scene, cut out of a plain background ──────
   // lists: { entryId: 立绘 }; faces: { entryId: { smile: … } } (表情差分); none: names with no picture at all;
+  // frames: a cut-out's address → how it was cut, and its head's share (cutPicture); thighs: → it from the thighs up.
   // why: a picture's address → why it could not be cut out (cutOut's why, or 'load').
   // pictures: `${cardId}:${name}` → the picture last shown of them (and the player's), for 撞色's figure; hero: who it was.
   // pendingActor: the speaker's 演出效果 for the line just come ({ step, actor }), played by the drawing of the stage that
   // reaches that line (one drawn while pictures load may be overtaken by the next).
-  const cast = { lists: new Map(), faces: new Map(), outfits: new Map(), closets: new Map(), art: new Map(), styleSeen: new Map(), loading: new Map(), cuts: new Map(), frames: new Map(), lives: new Map(), why: new Map(), token: 0, missing: null, none: new Map(), pictures: new Map(), hero: null, pendingActor: null }
+  const cast = { lists: new Map(), faces: new Map(), outfits: new Map(), closets: new Map(), art: new Map(), styleSeen: new Map(), loading: new Map(), cuts: new Map(), frames: new Map(), thighs: new Map(), lives: new Map(), why: new Map(), token: 0, missing: null, none: new Map(), pictures: new Map(), hero: null, pendingActor: null }
 
   // 立绘微动 made here (plans/33): the 「微动」 button and its dialog (web/live-maker.js), its runs in the pictures' queue.
   let liveMaker = null
   // 微动细节 opened: kept open when the library is drawn again.
   let livePartsOpen = false
+  let effectsOpen = false
   function liveMade() {
     if (!liveMaker) {
       liveMaker = initLiveMaker({
@@ -3654,7 +3706,8 @@ export function initVn(deps) {
   }
 
   /**
-   * A picture with its plain background cut out → an object URL, or null when its background is not plain. `figure`:
+   * A picture with its plain background cut out → an object URL, or null when its background is not plain: the whole
+   * figure, as the windows show it (how it stands on the stage: stood). `figure`:
    * null too when what is left is no one person (a card's picture that is a title, see-through around its letters).
    */
   function cutPicture(url, { figure = false } = {}) {
@@ -3682,15 +3735,15 @@ export function initVn(deps) {
         }
         if (figure && !isFigure(image)) return null
         context.putImageData(image, 0, 0)
-        // Just the figure, so it stands on the bottom edge (a whole one from the thighs up, like the rest).
-        const { x, y, width: w, height: h } = spriteFrame(image, result.box)
+        // Just the figure, so it stands on the bottom edge.
+        const { x, y, width: w, height: h } = result.box
         const out = Object.assign(document.createElement('canvas'), { width: w, height: h })
         out.getContext('2d').drawImage(canvas, x, y, w, h, 0, 0, w, h)
         const png = await new Promise(resolve => out.toBlob(resolve, 'image/png'))
         if (!png) return null
         const src = URL.createObjectURL(png)
         // How it was cut, so 立绘微动's extra pictures (made for the whole file) are cut the same way.
-        cast.frames.set(src, { width, height, x, y, w, h })
+        cast.frames.set(src, { width, height, x, y, w, h, head: headShare(image, result.box) })
         return src
       })().catch(error => {
         // A canvas that fails (a phone out of memory): not this time; the next look tries again.
@@ -3702,6 +3755,38 @@ export function initVn(deps) {
     return cast.cuts.get(url)
   }
 
+  /** A cut-out from the thighs up → its object URL; the whole one when that fails (a phone out of memory), tried again next time. */
+  function toThigh(src) {
+    if (!cast.thighs.has(src)) {
+      cast.thighs.set(src, (async () => {
+        const frame = cast.frames.get(src)
+        const h = Math.round(frame.h * TO_THIGH)
+        const bitmap = await createImageBitmap(await fetch(src).then(res => res.blob()))
+        const out = Object.assign(document.createElement('canvas'), { width: frame.w, height: h })
+        out.getContext('2d').drawImage(bitmap, 0, 0)
+        bitmap.close()
+        const png = await new Promise(resolve => out.toBlob(resolve, 'image/png'))
+        if (!png) throw new Error('no picture')
+        const cut = URL.createObjectURL(png)
+        cast.frames.set(cut, { ...frame, h })
+        return cut
+      })().catch(error => {
+        console.warn('framing failed', error)
+        cast.thighs.delete(src)
+        return src
+      }))
+    }
+    return cast.thighs.get(src)
+  }
+
+  /** Someone's cut-out as it stands on the stage, by their 取景 (shared/cutout.js endsAtThigh). */
+  async function stood(cardId, entry, src, style) {
+    const { head } = cast.frames.get(src)
+    const whole = memberOf(cardId, entry)?.whole
+    const usual = whole === undefined && head < HALF_FROM ? await spriteFor(cardId, entry, style) : null
+    return endsAtThigh(head, { whole, usual: usual ? cast.frames.get(usual.src).head : 0 }) ? toThigh(src) : src
+  }
+
   /** Why someone's drawn or uploaded 立绘 is not used (cut out in cutPicture first), '' when it is or there is none. */
   function spriteTrouble(cardId, entryId) {
     const sprite = entryId ? cast.lists.get(cardId)?.[entryId] : null
@@ -3709,7 +3794,7 @@ export function initVn(deps) {
     return why ? WHY_UNUSABLE[why] ?? WHY_UNUSABLE.load : ''
   }
 
-  /** The 立绘 that would show for someone: { src, kind } or null. */
+  /** The 立绘 that would show for someone, the whole figure: { src, kind } or null. */
   async function spriteFor(cardId, entry, style = styleNow(cardId, entry?.id)) {
     const list = await spritesOf(cardId)
     for (const source of spriteSources(cardId, entry, list, style)) {
@@ -3763,7 +3848,7 @@ export function initVn(deps) {
     }
   }
 
-  /** Someone's picture with an expression, in what they wear now (picturesFor), else their 立绘. → object URL or null. */
+  /** Someone's picture with an expression, in what they wear now (picturesFor), else their 立绘, as they stand on the stage. → object URL or null. */
   async function actorPicture(cardId, entry, expression) {
     await spritesOf(cardId)
     // 卡的画风: each picture in the style this one shows in, where it has one.
@@ -3771,11 +3856,11 @@ export function initVn(deps) {
     for (const choice of entry.id ? picturesFor(cardId, entry, expression) : []) {
       const record = inStyle(choice.record, style)
       const src = await cutPicture(`/api/sprites/${cardId}/${record.file}`)
-      if (src) return withLive(cardId, src, liveOf(choice.kind, record, inStyle(choice.base, style)))
+      if (src) return withLive(cardId, await stood(cardId, entry, src, style), liveOf(choice.kind, record, inStyle(choice.base, style)))
     }
     const own = entry.id ? inStyle(cast.lists.get(cardId)?.[entry.id], style) : null
     const found = await spriteFor(cardId, entry, style)
-    return found ? withLive(cardId, found.src, found.kind === 'sprite' ? liveOf('sprite', own) : null) : null
+    return found ? withLive(cardId, await stood(cardId, entry, found.src, style), found.kind === 'sprite' ? liveOf('sprite', own) : null) : null
   }
 
   /** A stage picture with the addresses of its 立绘微动 extra pictures noted (cast.lives), for setPicture. */
@@ -4136,11 +4221,64 @@ export function initVn(deps) {
     node.remove()
   }
 
-  /** Once, as a line arrives: the picture shakes or flashes, the speaker hops or trembles. */
-  function effectsOn() {
-    return prefs.effects !== false && !reducedMotion()
+  // The saved master switch never rewrites the individual choices. Older preferences omit the parts.
+  function effectOn(key) {
+    return prefs.effects !== false && prefs.effectParts?.[key] !== false
   }
 
+  function paintWeather() {
+    // Thunderstorms share the rain overlay, not the separate flash on a line of dialogue.
+    root.dataset.weather = effectOn(sceneWeather === 'storm' ? 'rain' : sceneWeather) ? sceneWeather : ''
+  }
+
+  function paintMemory(step) {
+    root.classList.toggle('memory', step?.type === 'line' && Boolean(step.memory) && effectOn('memory'))
+  }
+
+  function saveEffects() {
+    remember(PREFS_KEY, prefs)
+    // Refresh only the layers, without advancing the story, restarting sounds or replaying a line.
+    paintWeather()
+    paintMemory(state.steps[state.index])
+    if (!effectOn('flash')) flash.classList.remove('on')
+    if (!effectOn('shake')) root.classList.remove('vn-shake')
+    for (const actor of onStage.values()) {
+      if (!effectOn('jump')) actor.box.classList.remove('jump')
+      if (!effectOn('tremble')) actor.box.classList.remove('tremble')
+    }
+  }
+
+  function effectRows(toggleRow) {
+    const part = (key, label) => {
+      const input = el('input', { type: 'checkbox', class: 'switch', checked: prefs.effectParts?.[key] !== false, 'data-effect': key })
+      input.addEventListener('change', () => {
+        prefs.effectParts = { ...prefs.effectParts, [key]: input.checked }
+        saveEffects()
+      })
+      return el('label', { class: 'vn-pop-switch' }, [label, input])
+    }
+    const group = (name, rows) => el('fieldset', { disabled: prefs.effects === false }, [el('legend', { text: name }), ...rows])
+    const box = el('details', { class: 'vn-effects' }, [
+      el('summary', { text: t`演出细节：画面、立绘和天气` }),
+      group(t`画面与立绘`, [
+        part('flash', t`画面闪白`), part('shake', t`震屏`), part('jump', t`立绘跳动`),
+        part('tremble', t`立绘发抖`), part('memory', t`回忆滤镜`),
+      ]),
+      group(t`天气特效`, [
+        part('rain', t`雨幕（含雷雨）`), part('snow', t`飘雪`), part('fog', t`雾气`), part('cloudy', t`阴天滤镜`),
+      ]),
+    ])
+    box.open = effectsOpen
+    box.addEventListener('toggle', () => { effectsOpen = box.open })
+    const master = toggleRow(t`演出效果`, t`画面、立绘和天气的总开关。关掉后保留各项选择，不影响天气文字、环境音或立绘微动。`, prefs.effects !== false, on => {
+      prefs.effects = on
+      for (const group of box.querySelectorAll('fieldset')) group.disabled = !on
+      saveEffects()
+    })
+    return [master, box]
+  }
+
+  /** Once, as a line arrives: the picture shakes or flashes, the speaker hops or trembles. */
   function replay(node, name) {
     node.classList.remove(name)
     void node.offsetWidth
@@ -4150,7 +4288,7 @@ export function initVn(deps) {
 
   /** 闪白 or 震屏: the whole picture. */
   function playScreen(screen) {
-    if (!screen || !effectsOn()) return
+    if (!screen || !effectOn(screen) || reducedMotion()) return
     if (screen === 'shake') replay(root, 'vn-shake')
     if (screen === 'flash') replay(flash, 'on')
   }
@@ -4158,7 +4296,7 @@ export function initVn(deps) {
   /** 跳一下 or 发抖: the one speaking, when they stand on the stage. */
   function playActor(name, actor) {
     const speaker = name && onStage.get(name)
-    if (actor && speaker && effectsOn()) replay(speaker.box, actor)
+    if (actor && speaker && effectOn(actor) && !reducedMotion()) replay(speaker.box, actor)
   }
 
   /** Nobody on stage (a card's panel, waiting for the first line, leaving the mode). */
@@ -4182,7 +4320,7 @@ export function initVn(deps) {
     cast.missing = member?.looks ? { cardId, entry } : null
     const key = `sprite:${entry.id}`
     if (cast.missing && prefs.newSprite === 'auto' && !art.failed.has(key) && !art.tried.has(key) && !art.preparing.has(cardId)) {
-      toldOnce('toldSprite', t`说话的角色没有能用的立绘时，会按名单里的长相画一张半身立绘。不想自动画，可以在「立绘」里改成「先问」或「不画」。`)
+      toldOnce('toldSprite', t`说话的角色没有能用的立绘时，会按名单里的长相画一张立绘。不想自动画，可以在「立绘」里改成「先问」或「不画」。`)
       art.tried.add(key)
       drawSprite(cardId, entry)
     }
@@ -4704,6 +4842,7 @@ export function initVn(deps) {
     // Drawn again in place (a picture finished, a button pressed): the list stays where it was scrolled to.
     const view = `${cardId}:${libraryTab}`
     const scrolled = library.dataset.view === view ? scrollOf(library) : null
+    const held = library.contains(document.activeElement) ? document.activeElement.dataset.keep : ''
     library.replaceChildren(
       el('form', { method: 'dialog', class: 'dialog-x' }, [el('button', { class: 'btn small', text: t`关闭` })]),
       el('div', { class: 'vn-library-top' }, [el('h2', { text: libraryTab === 'sprites' ? t`立绘` : libraryTab === 'cgs' ? t`卡的 CG` : t`场景` }), tabs]),
@@ -4711,7 +4850,9 @@ export function initVn(deps) {
       ...body,
     )
     library.dataset.view = view
+    if (held) library.querySelector(`[data-keep="${CSS.escape(held)}"]`)?.focus({ preventScroll: true })
     if (scrolled) scrollBack(library, scrolled)
+    else library.scrollTop = 0
     flashDrawn(library)
   }
 
@@ -4721,22 +4862,30 @@ export function initVn(deps) {
   const keysOf = node => String(node.dataset.art ?? '').split('\n')
   /** Where the library and its lists are scrolled to: each list by the first thing in sight (its offset from the top). */
   function scrollOf(box) {
+    const edge = box.getBoundingClientRect().top
     const lists = [...box.querySelectorAll('.vn-library-grid')].map(list => {
-      const top = list.getBoundingClientRect().top
+      const whole = list.scrollHeight <= list.clientHeight
+      // A list that is whole goes by with the window (立绘): what is in sight is told by the window's edge.
+      const top = whole ? Math.max(edge, list.getBoundingClientRect().top) : list.getBoundingClientRect().top
       const first = [...list.querySelectorAll(':scope > [data-art]')].find(node => node.getBoundingClientRect().bottom > top + 1)
-      return { top: list.scrollTop, anchor: first ? keysOf(first)[0] : '', offset: first ? first.getBoundingClientRect().top - top : 0 }
+      return { top: list.scrollTop, anchor: first ? keysOf(first)[0] : '', offset: first ? first.getBoundingClientRect().top - (whole ? edge : top) : 0, whole }
     })
     return { top: box.scrollTop, lists }
   }
   function scrollBack(box, kept) {
+    box.scrollTop = kept.top
     const lists = [...box.querySelectorAll('.vn-library-grid')]
     lists.forEach((list, i) => {
       const was = kept.lists[i]
       if (!was) return
       const anchor = was.anchor && [...list.querySelectorAll(':scope > [data-art]')].find(node => keysOf(node)[0] === was.anchor)
+      if (was.whole) {
+        // Not from its top: there the words above it stay where they were.
+        if (anchor && kept.top) box.scrollTop += anchor.getBoundingClientRect().top - box.getBoundingClientRect().top - was.offset
+        return
+      }
       list.scrollTop = anchor ? list.scrollTop + anchor.getBoundingClientRect().top - list.getBoundingClientRect().top - was.offset : was.top
     })
-    box.scrollTop = kept.top
   }
   // Jobs finished since the library was last drawn: what they drew lights up once it is drawn again.
   const justDrawn = new Set()
@@ -5196,7 +5345,7 @@ export function initVn(deps) {
       return el('label', { class: 'vn-pop-switch' }, [el('span', {}, [text, el('small', { text: hint })]), input])
     }
     const head = el('div', { class: 'vn-library-head' }, [
-      el('p', { text: t`场景里说话的人站在台上（电脑最多三个，手机两个），说话的亮、其余的暗下去，换地点时退场。名单里白底的人设图会自动抠出来用；背景不是纯色的（或者没有人设图），可以按名单里的长相画一张半身立绘。` }),
+      el('p', { text: t`场景里说话的人站在台上（电脑最多三个，手机两个），说话的亮、其余的暗下去，换地点时退场。名单里白底的人设图会自动抠出来用；背景不是纯色的（或者没有人设图），可以按名单里的长相画一张立绘。` }),
       el('p', { class: 'muted small', text: formatOn(chat)
         ? t`表情：按模型在每句对白前标的【名字|表情】换；没标的按引号前后的叙述换（笑了笑→微笑、红了脸→害羞……），认不出就保持上一个。下面每个人可以画一套表情，在立绘上只改脸。`
         : t`表情：每句按引号前后的叙述换（笑了笑→微笑、红了脸→害羞、皱眉→生气……），认不出就保持上一个。下面每个人可以画一套表情，在立绘上只改脸。` }),
@@ -5237,10 +5386,7 @@ export function initVn(deps) {
           return b
         })),
       ]),
-      toggleRow(t`演出效果`, t`闪电、巨响时画面闪白、震动，吓一跳时立绘跳一下，回忆的段落泛黄`, prefs.effects !== false, on => {
-        prefs.effects = on
-        remember(PREFS_KEY, prefs)
-      }),
+      ...effectRows(toggleRow),
       toggleRow(t`立绘微动`, t`立绘轻轻呼吸；卡给立绘带了深度图、闭眼图时还会眨眼、发丝衣带轻摆、跟着鼠标或手机的倾斜有一点立体感。系统开了减弱动态效果时不动，电量低时只留呼吸`, prefs.live !== false, on => {
         prefs.live = on
         remember(PREFS_KEY, prefs)
@@ -5336,6 +5482,25 @@ export function initVn(deps) {
         el('span', { class: 'muted small', text: shown.people[member.id] ? t`单独换的` : t`跟着整张卡` }),
       ])
     }
+    // 取景: how much of someone stands on the stage, and is drawn from now on; kept in the 名册, so it goes with the card.
+    const FRAMINGS = [[undefined, t`自动`], [true, t`全身`], [false, t`半身`]]
+    const setFraming = guard(async (ids, whole) => {
+      const { roster: changed } = await api(`/api/cards/${cardId}/framing`, { method: 'PUT', body: { ids, whole: whole ?? null } })
+      // Kept by name for the fights and the venue's pages: worked out again.
+      for (const key of [...cast.pictures.keys()]) if (key.startsWith(`${cardId}:`)) cast.pictures.delete(key)
+      takeRoster(cardId, changed, state.self.get(cardId) ?? '')
+      deps.onRoster?.(cardId, changed)
+    })
+    const framingButtons = (who, now, choose) => FRAMINGS.map(([whole, label]) => el('button', { type: 'button', class: 'vn-style-option', 'aria-pressed': String(now(whole)), 'data-keep': `framing:${who}:${whole}`, onclick: () => now(whole) || choose(whole) }, [label]))
+    const framingSwitch = member => el('div', { class: 'vn-style-switch', role: 'group', 'aria-label': t`${member.name}在台上的取景` }, [
+      el('span', { class: 'muted small', text: t`取景` }),
+      ...framingButtons(member.id, whole => member.whole === whole, whole => setFraming([member.id], whole)),
+    ])
+    const framingAll = el('div', { class: 'row vn-library-mode vn-framing-all', role: 'group', 'aria-label': t`所有人的台上取景` }, [
+      el('span', { class: 'muted small', text: t`所有人的台上取景：` }),
+      ...framingButtons('', whole => members.every(member => member.whole === whole), whole => setFraming(members.map(member => member.id), whole)),
+      el('p', { class: 'muted small', text: t`自动：半身图照原样，全身图多半只留大腿以上，和别人站得一样大。全身：从头到脚都显示，以后重画、画新衣服也画全身。半身：只留大腿以上。这个窗口里总是显示整张图；选好的跟着卡走。` }),
+    ])
     const mouthSwitch = member => {
       const style = stageOf(cardId).mouthStyles?.[member.id] ?? 'natural'
       const row = el('div', { class: 'vn-style-switch', role: 'group', 'aria-label': t`${member.name}的口型幅度` }, [
@@ -5407,6 +5572,7 @@ export function initVn(deps) {
         thumb,
         caption,
         styled ? styleSwitch(member) : null,
+        framingSwitch(member),
         !ticking && (drawn ?? own)?.live?.mouth ? mouthSwitch(member) : null,
         el('div', { class: 'row' }, tools),
         slot ? null : oldRow(cardId, keptItems(cardId, kept[`sprite:${member.id}`]), t`旧立绘`, view => spriteTaken(cardId, view)),
@@ -5415,7 +5581,7 @@ export function initVn(deps) {
         outfitRow(cardId, entry, member, Boolean(drawn || member.ref || member.looks), kept, slot),
       ])
     }))
-    return [head, ticking?.bar(), grid].filter(Boolean)
+    return [head, framingAll, ticking?.bar(), grid].filter(Boolean)
   }
 
   /** 从人设图抠出: when its background can be cut out (as the stage would), the 人设图 becomes the 立绘. */
@@ -5984,7 +6150,9 @@ export function initVn(deps) {
     const rounds = []
     let turn = 0
     for (const node of chat?.path ?? []) {
-      if (node.role === 'user') rounds.push({ turn: ++turn, user: node, reply: null })
+      // A book's chapters read before come without their text: they are in its 目录.
+      if (node.away) turn += node.role === 'user' ? 1 : 0
+      else if (node.role === 'user') rounds.push({ turn: ++turn, user: node, reply: null })
       else if (node.role === 'assistant' && rounds.at(-1) && !rounds.at(-1).reply) rounds.at(-1).reply = node
       else if (node.role === 'assistant') rounds.push({ turn, user: null, reply: node })
     }
@@ -6324,6 +6492,8 @@ export function initVn(deps) {
     clearStage()
     if (state.reading) deps.stopReading?.()
     setReading(false)
+    state.readId = null
+    readAhead()
     deps.quietSound()
     root.classList.remove('bare', 'memory', 'picturing')
     stepPicture.dataset.src = ''
@@ -6460,5 +6630,5 @@ export function initVn(deps) {
     }
   }
 
-  return { openCloset, stateOf, openArtProgress: openProgress, showSim, closeCompose: () => compose(false), chapterArt, artAuto: cardId => ({ scenes: prefs.newScene === 'auto' && scenes.own.get(cardId)?.scope !== 'all', sprites: prefs.newSprite === 'auto' }), enter: cardId => setOn(cardId, true), artIdle: cardId => !art.jobs.has(cardId) && !art.queue.get(cardId)?.length, cgsOf, cgsShown, artStyleChanged, cgSrc, render, streamed, isOn, turnFlags, marks, makeReady, prepareArt, picturesChanged, refreshEnd, compose: openCompose, drawFoe, drawSkill, pictureFor, loadPictures, fightFigures, castPicture, castFigure, livesOn, cgsChanged, wearChanged, closeTop, keepOut: article => frames.keepOut(article) }
+  return { openCloset, stateOf, openArtProgress: openProgress, showSim, closeCompose: () => compose(false), chapterArt, artAuto: cardId => ({ scenes: prefs.newScene === 'auto' && scenes.own.get(cardId)?.scope !== 'all', sprites: prefs.newSprite === 'auto' }), enter: cardId => setOn(cardId, true), exit: cardId => setOn(cardId, false), artIdle: cardId => !art.jobs.has(cardId) && !art.queue.get(cardId)?.length, cgsOf, cgsShown, artStyleChanged, cgSrc, render, streamed, isOn, turnFlags, marks, makeReady, prepareArt, picturesChanged, refreshEnd, compose: openCompose, drawFoe, drawSkill, pictureFor, loadPictures, fightFigures, castPicture, castFigure, livesOn, cgsChanged, wearChanged, closeTop, keepOut: article => frames.keepOut(article) }
 }

@@ -53,7 +53,7 @@ const VOICE = (() => {
 const STORY = '【江离|平静】“你来晚了，桥都要拆了。”\n\n雨刚停，桥下有船摇过去，橹声一下一下。\n\n【裴昭|平静】“路上有事，耽搁了半个时辰。”'
 
 /** The page on that story in the visual novel, 朗读 on; 江离 has a 口型图 unless `mouth` is false, 裴昭 never. */
-async function stage(t, { mouth = true, prefs = {} } = {}) {
+async function stage(t, { mouth = true, prefs = {}, story = STORY } = {}) {
   const dataRoot = await mkdtemp(path.join(tmpdir(), 'vn-mouth-'))
   const app = createApp({ dataRoot, proxy: 'off', edition: 'release' })
   const listening = await app.listen({ port: 0 })
@@ -74,7 +74,7 @@ async function stage(t, { mouth = true, prefs = {} } = {}) {
   await app.store.saveProviders([provider])
   const voice = `openai:${provider.id}:nova`
   await app.store.saveSettings({ privacyNotice: 1, model: `${provider.id}/writer`, webFonts: false, media: cleanMedia({ ttsProvider: provider.id, ttsVoices: 'nova', defaultVoice: voice }) })
-  const data = { name: '断桥', description: '两个人在桥上重逢。', personality: '', scenario: '', mes_example: '', tags: [], creator: '', creator_notes: '', first_mes: STORY }
+  const data = { name: '断桥', description: '两个人在桥上重逢。', personality: '', scenario: '', mes_example: '', tags: [], creator: '', creator_notes: '', first_mes: story }
   const card = await call('/api/cards/import', 'POST', { filename: 'x.json', data: Buffer.from(JSON.stringify({ spec: 'chara_card_v2', spec_version: '2.0', data })).toString('base64') })
   const { roster } = await call(`/api/cards/${card.id}/media`, 'PUT', { narratorVoice: voice, roster: [{ name: '江离', kind: 'girl', looks: 'black hair' }, { name: '裴昭', kind: 'boy', looks: 'black hair' }] })
   for (const [i, colour] of [[40, 90, 200], [200, 60, 40]].entries()) await call(`/api/cards/${card.id}/sprites/${roster[i].id}`, 'PUT', { image: figure(colour) })
@@ -113,7 +113,7 @@ async function stage(t, { mouth = true, prefs = {} } = {}) {
   const key = k => page.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', bubbles: true, cancelable: true }))`)
   const says = words => page.until(`document.querySelector('.vn-text:not(.vn-ruler)').textContent.includes('${words}')`)
   for (let i = 0; i < 5; i++) await key('ArrowLeft')
-  await says('你来晚了')
+  await says(story === STORY ? '你来晚了' : '桥下有船')
   // A page nobody has touched may not play a sound.
   await page.cdp('Runtime.evaluate', { expression: 'true', userGesture: true })
   return { page, key, says }
@@ -145,7 +145,17 @@ test('说话时动嘴 off: read aloud all the same, the mouth stays shut', { ski
   const { page } = await stage(t, { prefs: { mouth: false } })
   await page.until('window.__frames > 3')
   await read(page)
-  await page.until(`__spoken.length === 1 && ${reading} === 'playing'`, 20000)
+  await page.until(`__spoken.length > 0 && ${reading} === 'playing'`, 20000)
   await page.until(`${reading} === ''`)
   assert.equal(await page.evaluate('__mouth.length'), 0)
+})
+
+test('a line made ahead while the one before is read (提前合成) moves the mouth all the same', { skip: !browserPath() && 'no Chrome or Edge here', timeout: 180000 }, async t => {
+  const { page, key, says } = await stage(t, { story: STORY.split('\n\n').slice(1).concat(STORY.split('\n\n')[0]).filter(line => !line.includes('裴昭')).join('\n\n') })
+  await read(page)
+  await page.until(`__spoken.length === 2 && ${reading} === ''`, 20000)
+  await key('ArrowRight')
+  await says('你来晚了')
+  await page.until('__mouth.length > 5', 20000)
+  assert.equal(await page.evaluate('__spoken.length'), 2, 'asked for once')
 })

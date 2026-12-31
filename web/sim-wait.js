@@ -1,3 +1,4 @@
+// @ts-check
 // While a turn is being written the board is shut (what is done on it then would belong to no day): a curtain over it
 // that says what the model is doing, for how long, and how much there is of it, so nobody takes it for a page that hangs.
 import { t } from '/i18n.js'

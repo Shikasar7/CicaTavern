@@ -4,11 +4,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createApp } from '../server/http.mjs'
 import { normalizeProvider } from '../server/providers.mjs'
+import { normalizeBook } from '../server/worldbook.mjs'
+import { browserPath, openPage } from './browser-page.mjs'
 import { dateOf, humanizedDate, readSillyTavernChat, writeSillyTavernChat } from '../server/st-chat.mjs'
 
 const lines = rows => rows.map(row => JSON.stringify(row)).join('\n')
@@ -39,6 +41,19 @@ test('reading: names from the header, hidden messages left out, two in a row as 
   assert.deepEqual([newer.userName, newer.characterName], ['小舟', '沈念念'])
   assert.throws(() => readSillyTavernChat('not json'), /SillyTavern/)
   assert.throws(() => readSillyTavernChat(lines([header])), /没有对话消息/)
+})
+
+test('reading: the thinking beside a reply comes with its version, two replies made one keep both', () => {
+  const chat = readSillyTavernChat(lines([
+    header,
+    reply('开场。', { extra: {} }),
+    said('我回头。', { extra: { reasoning: '不是模型的' } }),
+    reply('她笑了。', { swipes: ['她哭了。', '她笑了。', '她走了。'], swipe_id: 1, extra: { reasoning: '选中的' }, swipe_info: [{ extra: { reasoning: '第一版的' } }, { extra: { reasoning: '旧的' } }, { extra: { reasoning: 3 } }] }),
+    reply('又说。', { extra: { reasoning: '接着想' } }),
+  ]))
+  assert.deepEqual(chat.messages.map(m => m.versions.map(v => v.reasoning)), [[undefined], [undefined], ['选中的\n\n接着想']])
+  const swipes = readSillyTavernChat(lines([header, said('嗯'), reply('乙', { swipes: ['甲', '乙'], swipe_id: 1, extra: { reasoning: '二' }, swipe_info: [{ extra: { reasoning: '一' } }, {}] })])).messages[1]
+  assert.deepEqual(swipes.versions.map(v => v.reasoning), ['一', '二'])
 })
 
 test('dates: SillyTavern\'s own format, ISO, epoch ms', () => {
@@ -81,7 +96,7 @@ async function tavern(t) {
   }
   const card = { spec: 'chara_card_v2', data: { name: '沈念念', description: '小师妹', first_mes: '卡里的开场。', character_book: { entries: [{ keys: ['[InitVar]'], content: '{"好感": 0, "地点": "山门"}', enabled: false, comment: '[InitVar]' }] } } }
   const { id } = (await call('/api/cards/import', { filename: 'card.json', data: Buffer.from(JSON.stringify(card)).toString('base64') })).body
-  return { asked, call, cardId: id, app }
+  return { base, asked, call, cardId: id, app }
 }
 
 test('importing: every turn on one path, the other swipes beside it, variables kept or replayed, the last unanswered line handed back', async t => {
@@ -110,6 +125,7 @@ test('importing: every turn on one path, the other swipes beside it, variables k
   assert.equal(view.path[2].siblingCount, 2)
   assert.equal(view.path[2].siblingIndex, 1)
   assert.deepEqual(view.path[2].state, { 好感: 5, 地点: '山门' })
+  assert.equal(view.path[2].reasoning, '先想想')
   // No variables saved: the update block plays as it would have.
   assert.deepEqual(view.path[4].state, { 好感: 5, 地点: '后山' })
   assert.equal(view.path.every(n => n.imported), true)
@@ -188,6 +204,7 @@ test('writing: a file as SillyTavern writes it, that reads back as the same mess
   const back = readSillyTavernChat(text)
   assert.deepEqual([back.userName, back.characterName, back.chatVars], ['小舟', '沈念念', { 回合: 3 }])
   assert.deepEqual(back.messages.map(m => [m.role, m.selected, Boolean(m.hidden), m.versions.map(v => [v.text, v.state])]), messages.map(m => [m.role, m.selected, Boolean(m.hidden), m.versions.map(v => [v.text, v.state && Object.keys(v.state).length ? v.state : null])]))
+  assert.deepEqual(back.messages[2].versions.map(v => v.reasoning), [undefined, '先想想'])
 })
 
 test('reading what SillyTavern wrote: a /hide round comes in hidden, a lone hidden line or a note stays out, the chat\'s variables come along', () => {
@@ -250,6 +267,7 @@ test('exporting a chat: the file SillyTavern imports, and importing it back give
     [false, false, '<UpdateVariable><JSONPatch>[{"op":"replace","path":"/地点","value":"后山"}]</JSONPatch></UpdateVariable>她跟上来。'],
   ])
   assert.deepEqual([rows[3].swipe_id, rows[3].swipes], [1, ['她哭了。', '她笑了。', '她走了。']])
+  assert.equal(rows[3].extra.reasoning, '先想想')
   assert.deepEqual(rows[3].variables.map(set => set.stat_data), [{ 好感: 1, 地点: '山门' }, { 好感: 5, 地点: '山门' }, { 好感: -1, 地点: '山门' }])
   // The card's own book, as this app names it and as SillyTavern does: MVU leaves its [InitVar] alone.
   const card = await app.store.getCard(cardId)
@@ -286,6 +304,116 @@ test('exporting: other branches and deleted messages stay out, a deleted version
   // Two replies in a row there: SillyTavern keeps them so; brought back here, they are one turn.
   const back = readSillyTavernChat(rows.map(row => JSON.stringify(row)).join('\n'))
   assert.deepEqual(back.messages.map(m => m.versions[m.selected].text), ['开场。', '第一句。', '甲。\n\n丁。'])
+})
+
+/** A lorebook a card's script makes in the chat, as its frame asks for it. */
+async function ownBook(base, chatId, name, entries) {
+  for (const body of [{ action: 'create', name }, ...(entries.length ? [{ action: 'replace', name, entries }] : [])]) {
+    const res = await fetch(`${base}/api/chats/${chatId}/worldbook`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify(body) })
+    assert.equal(res.status, 200, name)
+  }
+}
+
+test('exporting: a chat\'s own lorebooks go along as SillyTavern\'s lorebook files, the bound one named in the chat; without any the file is as it was', async t => {
+  const { base, call, cardId, app } = await tavern(t)
+  const view = (await call('/api/chats/import-sillytavern', { cardId, filename: 'x.jsonl', text: lines([{ ...header, chat_metadata: { variables: { 回合: 3 } } }, reply('开场。'), said('第一句。'), reply('她笑了。')]) })).body
+  const plain = (await call(`/api/chats/${view.id}/sillytavern`)).body
+  assert.deepEqual(Object.keys(plain).sort(), ['filename', 'text'])
+  assert.deepEqual(JSON.parse(plain.text.split('\n')[0]).chat_metadata, { variables: { 回合: 3 } })
+  // One with nothing in it is nothing to take along.
+  await ownBook(base, view.id, '空的', [])
+  const empty = (await call(`/api/chats/${view.id}/sillytavern`)).body
+  assert.deepEqual([Object.keys(empty).sort(), empty.text.split('\n')[0]], [['filename', 'text'], plain.text.split('\n')[0]])
+
+  await ownBook(base, view.id, '记忆', [{ name: '伞', content: '她把伞忘在渡口。', strategy: { type: 'constant' } }, { name: '灯', content: '灯是红的。', strategy: { type: 'selective', keys: ['灯'] } }])
+  await ownBook(base, view.id, '关系', [{ name: '师兄', content: '还在生气。', strategy: { type: 'constant' } }])
+  const { worlds, text, filename } = (await call(`/api/chats/${view.id}/sillytavern`)).body
+  assert.deepEqual([filename, worlds.map(world => [world.name, world.filename])], [plain.filename, [['记忆', '记忆.json'], ['关系', '关系.json']]])
+  const file = JSON.parse(worlds[0].text)
+  // As SillyTavern's own import takes it (worldinfo.js /import: `entries` in it), its entries in its names.
+  assert.deepEqual(Object.values(file.entries).map(e => [e.uid, e.comment, e.key, e.content, e.constant, e.disable]), [[0, '伞', [], '她把伞忘在渡口。', true, false], [1, '灯', ['灯'], '灯是红的。', false, false]])
+  assert.equal(normalizeBook(file, 'x', { standalone: true }).entries.length, 2)
+  // SillyTavern's chat lorebook: chat_metadata.world_info. The first, till the script bound one.
+  const [head, ...rows] = text.split('\n')
+  assert.deepEqual(JSON.parse(head).chat_metadata, { variables: { 回合: 3 }, world_info: '记忆' })
+  assert.equal(rows.length, plain.text.split('\n').length - 1)
+  const chat = await app.store.getChat(view.id)
+  chat.boundBook = '关系'
+  await app.store.saveChat(chat)
+  assert.equal(JSON.parse((await call(`/api/chats/${view.id}/sillytavern`)).body.text.split('\n')[0]).chat_metadata.world_info, '关系')
+  // A name no file can have: SillyTavern calls the book by its file's name, so the chat does too.
+  await ownBook(base, view.id, '甲|乙：录', [{ name: '灯', content: '灯灭了。', strategy: { type: 'constant' } }])
+  const named = await app.store.getChat(view.id)
+  named.boundBook = '甲|乙：录'
+  await app.store.saveChat(named)
+  const odd = (await call(`/api/chats/${view.id}/sillytavern`)).body
+  assert.deepEqual([JSON.parse(odd.text.split('\n')[0]).chat_metadata.world_info, odd.worlds.at(-1).filename], ['甲 乙：录', '甲 乙：录.json'])
+  // Brought back in here, it is the same chat.
+  assert.equal((await call('/api/chats/import-sillytavern', { cardId, filename, text })).body.path.length, 3)
+})
+
+test('导出对话 on the page: the chat file, and its own lorebook beside it, said so (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here', timeout: 120000 }, async t => {
+  const { base, call, cardId, app } = await tavern(t)
+  await app.store.saveSettings({ privacyNotice: 1 })
+  const view = (await call('/api/chats/import-sillytavern', { cardId, filename: '雨夜.jsonl', text: lines([header, reply('开场。'), said('第一句。'), reply('她笑了。')]) })).body
+  const page = await openPage('about:blank', { width: 1280, height: 860 })
+  t.after(() => page.close())
+  // What the page saves, kept in place of a download.
+  await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: "window.saved = []; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (!this.download) return click.call(this); const name = this.download; fetch(this.href).then(answer => answer.text()).then(text => saved.push([name, text])) }" })
+  await page.cdp('Page.navigate', { url: `${base}/#chat=${view.id}` })
+  await page.until("document.querySelector('#transcript .msg')")
+  const save = async files => {
+    await page.evaluate('saved.length = 0')
+    await page.clickWhen("[...document.querySelectorAll('#chat-list li')].find(li => li.textContent.includes('雨夜'))?.querySelector('[title^=\"导出这段对话\"]')")
+    await page.clickWhen("[...document.querySelectorAll('[role^=menuitem]')].find(one => one.textContent.includes('SillyTavern 对话记录'))")
+    await page.until(`saved.length === ${files}`)
+    return page.evaluate('saved')
+  }
+  const toast = "(document.querySelector('.toast:not([hidden])')?.textContent ?? '')"
+  assert.deepEqual((await save(1)).map(([name]) => name), ['雨夜.jsonl'])
+  assert.match(await page.evaluate(toast), /已导出「雨夜.jsonl」/)
+  await ownBook(base, view.id, '记忆', [{ name: '伞', content: '她把伞忘在渡口。', strategy: { type: 'constant' } }])
+  const files = Object.fromEntries(await save(2))
+  assert.deepEqual(Object.keys(files).sort(), ['记忆.json', '雨夜.jsonl'].sort())
+  assert.equal(JSON.parse(files['记忆.json']).entries[0].content, '她把伞忘在渡口。')
+  assert.match(await page.evaluate(toast), /对话记录旁边还存了「记忆\.json」.*「世界信息」/)
+  if (process.env.SHOTS) await writeFile(path.join(process.env.SHOTS, 'st-export.png'), await page.screenshot())
+})
+
+test('导出对话 in CicaTavern.app: one save panel after another, each file said to be saved only when it is (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here', timeout: 120000 }, async t => {
+  const { base, call, cardId, app } = await tavern(t)
+  await app.store.saveSettings({ privacyNotice: 1 })
+  const view = (await call('/api/chats/import-sillytavern', { cardId, filename: '雨夜.jsonl', text: lines([header, reply('开场。'), said('第一句。'), reply('她笑了。')]) })).body
+  for (const name of ['记忆', '关系', '地图']) await ownBook(base, view.id, name, [{ name: '伞', content: `${name}里的一条。`, strategy: { type: 'constant' } }])
+  const page = await openPage('about:blank', { width: 1280, height: 860 })
+  t.after(() => page.close())
+  // The app's shell (launcher/mac/main.swift): a download opens its panel, and how it went is told without saying of which.
+  await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: "window.cicatavernNative = Object.freeze({ saves: true, pageZoom: true, quit: true }); window.panels = []; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (!this.download) return click.call(this); panels.push(this.download) }" })
+  await page.cdp('Page.navigate', { url: `${base}/#chat=${view.id}` })
+  await page.until("document.querySelector('#transcript .msg')")
+  await page.clickWhen("[...document.querySelectorAll('#chat-list li')].find(li => li.textContent.includes('雨夜'))?.querySelector('[title^=\"导出这段对话\"]')")
+  await page.clickWhen("[...document.querySelectorAll('[role^=menuitem]')].find(one => one.textContent.includes('SillyTavern 对话记录'))")
+  const toast = "(document.querySelector('.toast:not([hidden])')?.textContent ?? '')"
+  // The panels opened so far, once there are `count`: no more of them come while the last one is open.
+  const panels = async count => {
+    await page.until(`panels.length >= ${count}`)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    return page.evaluate('panels')
+  }
+  const answer = state => page.evaluate(`dispatchEvent(new CustomEvent('cicatavern-save', { detail: { state: '${state}' } }))`)
+  assert.deepEqual(await panels(1), ['雨夜.jsonl'])
+  assert.doesNotMatch(await page.evaluate(toast), /已导出|还存了/)
+  await answer('saved')
+  assert.deepEqual(await panels(2), ['雨夜.jsonl', '记忆.json'])
+  assert.match(await page.evaluate(toast), /已导出「雨夜.jsonl」/)
+  await answer('saved')
+  assert.deepEqual((await panels(3)).slice(2), ['关系.json'])
+  assert.match(await page.evaluate(toast), /还存了「记忆\.json」/)
+  // One cancelled: the next still comes, and it is not named among the saved ones.
+  await answer('cancelled')
+  assert.deepEqual((await panels(4)).slice(3), ['地图.json'])
+  await answer('saved')
+  await page.until(`${toast}.includes('还存了「记忆.json、地图.json」')`)
 })
 
 test('a hidden round followed by a reply that is not hidden (a group chat, or lines deleted): the round stays hidden, the reply its own (the release check on 7dbcef5)', () => {

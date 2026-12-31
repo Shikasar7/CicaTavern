@@ -113,7 +113,7 @@ html[data-look="ink"] .vn-choice:has(.choice-risk.fight), html[data-look="ink"] 
 html[data-look="ink"] .vn-choice-n { position: absolute; left: 8px; top: 50%; margin-top: -11px; width: 12px; height: auto; background: none; color: var(--bone-soft); font: 14px var(--look-kai); }
 html[data-look="ink"] .vn-choice { position: relative; }
 html[data-look="ink"] .vn-choice .choice-risk { padding: 0; border: 0; border-radius: 0; background: none; font: 16px/1.3 var(--look-kai); }
-html[data-look="ink"] .vn-choice .choice-risk.safe:not(.fight) { color: var(--malachite); letter-spacing: .1em; }
+html[data-look="ink"] .vn-choice .choice-risk.safe:not(.fight, .vn-choice-short) { color: var(--malachite); letter-spacing: .1em; }
 html[data-look="ink"] .vn-menu:not(.brief) .vn-choice .vn-choice-tag:is(:not(.safe), .fight) { flex: 1 0 100%; display: flex; align-items: center; justify-content: flex-start; gap: 8px; margin: 0; color: #8f2a1f; }
 html[data-look="ink"] .vn-choice .choice-risk.fight { color: #6e1a12; }
 html[data-look="ink"] .vn-seal { display: inline-grid; place-items: center; flex: none; width: 21px; height: 21px; border-radius: 2px; background: var(--cinnabar); color: #f2e8d3; font: 13px/1 var(--look-brush); font-style: normal; filter: url(#ink-rough-fine); }
@@ -1247,11 +1247,11 @@ html[data-look="plain"][data-look-tone="light"] .battle-float.hurt.edge-weak { c
 html[data-look="plain"][data-look-tone="light"] .battle-level.edge-strong small:not(.battle-cost) { color: #b0413a; }
 
 /* 古风: 克制 a red seal stamped on at a tilt, double-ruled; 抵抗 the same seal in faint ink. */
-html[data-look="ink"] .foe-edge { padding: 3px 8px 1px; border-radius: 2px; font: 400 18px/1.2 var(--look-brush); letter-spacing: .04em; animation: ink-seal .42s cubic-bezier(.3, 1.6, .5, 1) both; }
+html[data-look="ink"] .foe-edge { padding: 3px 8px 1px; border-radius: 2px; font: 400 18px/1.2 var(--look-brush); letter-spacing: .04em; animation: ink-edge .42s cubic-bezier(.3, 1.6, .5, 1) both; }
 html[data-look="ink"] .foe-edge::before { content: none; }
 html[data-look="ink"] .foe-edge.strong { background: var(--cinnabar); color: var(--paper); box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--cinnabar), 0 3px 10px rgb(90 30 20 / .3); transform: translateX(-50%) rotate(-5deg); }
 html[data-look="ink"] .foe-edge.weak { background: rgb(var(--night-c) / .88); color: var(--bone-soft); box-shadow: inset 0 0 0 1.5px var(--bone-faint); transform: translateX(-50%) rotate(3deg); }
-@keyframes ink-seal { from { opacity: 0; transform: translateX(-50%) rotate(-12deg) scale(1.9); } 60% { opacity: 1; } }
+@keyframes ink-edge { from { opacity: 0; transform: translateX(-50%) rotate(-12deg) scale(1.9); } 60% { opacity: 1; } }
 html[data-look="ink"] .battle-edge { padding: 1px 5px 0; border-radius: 2px; font: 400 16px/1.25 var(--look-brush); letter-spacing: 0; vertical-align: 3px; }
 html[data-look="ink"] .battle-edge.strong { background: var(--cinnabar); color: var(--paper); box-shadow: 0 0 0 1.5px var(--paper), 0 0 0 2.5px var(--cinnabar); transform: rotate(-3deg); }
 html[data-look="ink"] .battle-edge.weak { background: none; color: var(--bone-soft); box-shadow: inset 0 0 0 1.5px var(--bone-faint); }

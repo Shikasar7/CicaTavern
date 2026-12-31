@@ -1,3 +1,4 @@
+// @ts-check
 // 材料 (creator-kit/tutorial/04a-模拟经营.md): what a card's `materials` are: brought back from a 悬赏 or a day on the road, for
 // the forge, for a beast of the house, for what a dish of the dearest sort wants beside its crop. They are kept in the store
 // with the goods (stock.js), only no guest buys them, no 菜单 has them and they never go off. Pure: no DOM, no clock.

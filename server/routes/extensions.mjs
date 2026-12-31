@@ -1,3 +1,4 @@
+// @ts-check
 // 扩展 (server/extensions.mjs) over HTTP. The files themselves, /extensions/<id>/<print>/…, are served in http.mjs.
 export function extensionRoutes(extensions) {
   const device = url => url.searchParams.get('device') ?? ''

@@ -1,3 +1,4 @@
+// @ts-check
 // 导入角色卡 with a zip that is no pack of this app's (card-pack.mjs takes those):
 //   .charx      card.json at the top with its pictures listed in it (data.assets): the card, its picture, its 表情
 //               and backgrounds go in at once.
@@ -17,6 +18,27 @@ import { cleanCardMedia } from './media.mjs'
 import { httpError } from './store.mjs'
 import { msg } from './i18n.mjs'
 
+/** @import { FileJson, StCard } from '../types/card.d.ts' */
+/** A zip opened for reading (openZip). @typedef {{ names: string[], has: (name: string) => boolean, file: (name: string, max: number) => Promise<Buffer | null> }} Zip */
+/** Expression → a picture's path in the zip. @typedef {Record<string, string>} Faces */
+/** Someone's own 表情 or 动作. @typedef {{ name: string, kind: 'face' | 'pose', path: string }} PackedMood */
+/** @typedef {{ name: string, path: string }} Named */
+/** Lists by a name, each asked for once it is there. @typedef {{ get(name: string): string[] } & Map<string, string[]>} Lists */
+/** @typedef {{ name: string, note?: string, pictures: string[] }} PackedGroup */
+/** What a .charx brought (readCharx). @typedef {Awaited<ReturnType<typeof readCharx>>} Charx */
+/**
+ * What an 整合包 has (surveyBundle); every path is one in the zip.
+ * @typedef {object} BundleSurvey
+ * @property {Named[]} cards
+ * @property {(Named & { entries: number })[]} books
+ * @property {(Named & { count: number })[]} regex
+ * @property {Named[]} presets
+ * @property {{ key: string, name: string, portrait: string, faces: Faces, left: string[], from: string }[]} people - portrait '' for none.
+ * @property {PackedGroup[]} groups
+ * @property {{ folder: string, pictures: string[], suggest: 'cgs' | 'scenes' | 'skip' }[]} folders
+ * @property {string[]} others
+ */
+
 const inflateRaw = promisify(zlib.inflateRaw)
 export const MAX_BUNDLE_ENTRIES = 6000
 const MAX_JSON = 32 * 1024 * 1024
@@ -28,12 +50,13 @@ const PICTURE = /\.(png|jpe?g|webp)$/i
 // RisuAI's spelling, the right one, and the older one.
 const EMBEDDED = ['embeded://', 'embedded://', '__asset:']
 const SKIP = /(^|\/)(__MACOSX|\.[^/]*)(\/|$)/
+/** @param {unknown} value @returns {FileJson} */
 const record = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : {})
-const clip = (value, max) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '')
-const baseName = file => file.split('/').pop().replace(/\.[^.]+$/, '')
-const folderOf = file => (file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '')
+const clip = (/** @type {unknown} */ value, /** @type {number} */ max) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '')
+const baseName = (/** @type {string} */ file) => /** @type {string} */ (file.split('/').pop()).replace(/\.[^.]+$/, '')
+const folderOf = (/** @type {string} */ file) => (file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '')
 
-/** A zip opened for reading: its files by name, and `file(name, max)` → Buffer | null (too big, encrypted, unreadable). */
+/** A zip opened for reading: its files by name, and `file(name, max)` → Buffer | null (too big, encrypted, unreadable). @param {Buffer} buffer @returns {Zip} */
 export function openZip(buffer) {
   let entries
   try {
@@ -43,7 +66,7 @@ export function openZip(buffer) {
   }
   if (entries.length > MAX_BUNDLE_ENTRIES) throw httpError(400, msg`这个 zip 里的文件太多`)
   const byName = new Map(entries.filter(entry => !SKIP.test(entry.name)).map(entry => [entry.name, entry]))
-  const file = async (name, max) => {
+  const file = async (/** @type {string} */ name, /** @type {number} */ max) => {
     const entry = byName.get(name)
     if (!entry || entry.encrypted || entry.size > max || entry.compressed > max) return null
     try {
@@ -56,6 +79,7 @@ export function openZip(buffer) {
   return { names: [...byName.keys()], has: name => byName.has(name), file }
 }
 
+/** A file of the zip as JSON, whatever it holds; null when it is none. @param {Zip} zip @param {string} name @returns {Promise<any>} */
 const jsonOf = async (zip, name, max = MAX_JSON) => {
   const data = await zip.file(name, max)
   if (!data) return null
@@ -66,13 +90,13 @@ const jsonOf = async (zip, name, max = MAX_JSON) => {
   }
 }
 
-/** A picture's bytes when they are a PNG, JPG or WebP within the size, else null. */
+/** A picture's bytes when they are a PNG, JPG or WebP within the size, else null. @param {Zip} zip @param {string} name */
 async function pictureOf(zip, name, max = MAX_PICTURE) {
   const data = await zip.file(name, max)
   return data && imageKind(data) ? data : null
 }
 
-/** 'charx' when the zip is a CharX (card.json at the top, a card in it), else 'bundle'. */
+/** 'charx' when the zip is a CharX (card.json at the top, a card in it), else 'bundle'. @param {Zip} zip */
 export async function zipKind(zip) {
   if (!zip.has('card.json')) return 'bundle'
   const card = await jsonOf(zip, 'card.json', MAX_CARD_FILE)
@@ -81,7 +105,7 @@ export async function zipKind(zip) {
 
 // ─── .charx ─────────────────────────────────────────────────────────────
 
-/** An asset's path in the zip, from its uri, or '' when it is not in the zip (a link, the card's default). */
+/** An asset's path in the zip, from its uri, or '' when it is not in the zip (a link, the card's default). @param {unknown} uri */
 function assetPath(uri) {
   const value = String(uri ?? '').trim()
   const prefix = EMBEDDED.find(item => value.toLowerCase().startsWith(item))
@@ -93,15 +117,19 @@ function assetPath(uri) {
  * [{ name, path }], left: [names], iconPath }. The card's picture (the icon named main, else the first) goes into the card's PNG when it is one, else
  * its path in the zip is iconPath (web/card-pack.js makes it a PNG and sets it); 表情 named the
  * SillyTavern or RisuAI way take the expression they mean (the plainest of several for one); the rest is listed.
+ * @param {Zip} zip
+ * @param {typeof import('./cards.mjs').writeCardPng} writeCardPng
  */
 export async function readCharx(zip, writeCardPng) {
   const raw = await jsonOf(zip, 'card.json', MAX_CARD_FILE)
   if (!raw || typeof raw.spec !== 'string') throw httpError(400, msg`这个 .charx 里没有角色卡`)
-  const assets = (Array.isArray(raw.data?.assets) ? raw.data.assets : []).map(asset => ({ ...record(asset), path: assetPath(asset?.uri) })).filter(asset => asset.path && zip.has(asset.path))
+  /** @type {(FileJson & { path: string })[]} */
+  const assets = (Array.isArray(raw.data?.assets) ? raw.data.assets : []).map((/** @type {any} */ asset) => ({ ...record(asset), path: assetPath(asset?.uri) })).filter((/** @type {{ path: string }} */ asset) => asset.path && zip.has(asset.path))
   const icons = assets.filter(asset => asset.type === 'icon' && PICTURE.test(asset.path))
   const icon = icons.find(asset => String(asset.name).toLowerCase() === 'main') ?? icons[0]
   const iconData = icon ? await pictureOf(zip, icon.path, MAX_CARD_FILE) : null
   let card = { filename: 'card.json', buffer: Buffer.from(JSON.stringify(raw), 'utf8') }
+  /** @type {string[]} */
   const left = []
   // A picture that is no PNG (WebP, JPG): the page turns it into one from the file it still has (iconPath).
   let iconPath = ''
@@ -109,10 +137,12 @@ export async function readCharx(zip, writeCardPng) {
   else if (iconData) iconPath = icon.path
   // 表情: by the asset's name (joy, 喜悦…), as a SillyTavern pack is read by its file names.
   // The 表情 and 动作 this app put in under names of their own (MOOD_FIELD) come back as those, never as one of the eight.
-  const isEmotion = asset => ['emotion', 'expression'].includes(asset.type) && PICTURE.test(asset.path)
+  const isEmotion = (/** @type {FileJson & { path: string }} */ asset) => ['emotion', 'expression'].includes(asset.type) && PICTURE.test(asset.path)
+  /** @type {PackedMood[]} */
   const moods = assets.filter(asset => isEmotion(asset) && asset[MOOD_FIELD]).map(asset => ({ name: clip(asset.name, 40), kind: asset[MOOD_FIELD] === 'pose' ? 'pose' : 'face', path: asset.path }))
   const emotions = assets.filter(asset => isEmotion(asset) && !asset[MOOD_FIELD])
   const named = emotions.map(asset => `${clip(asset.name, 40) || baseName(asset.path)}.${asset.path.split('.').pop()}`)
+  /** @type {Faces} */
   const faces = {}
   for (const pack of packFaces(named)) {
     for (const [expression, file] of Object.entries(pack.faces)) if (!faces[expression]) faces[expression] = emotions[named.indexOf(file)].path
@@ -121,7 +151,7 @@ export async function readCharx(zip, writeCardPng) {
   for (const asset of emotions) if (!used.has(asset.path)) left.push(clip(asset.name, 40) || baseName(asset.path))
   const backgrounds = assets.filter(asset => asset.type === 'background' && PICTURE.test(asset.path)).map(asset => ({ name: clip(asset.name, 40) || baseName(asset.path), path: asset.path }))
   // The card's CG as this app exports them (CG_FIELD), in their groups and order; other pictures are left out.
-  const groups = new Map()
+  const groups = /** @type {Lists} */ (new Map())
   for (const asset of assets) {
     const group = clip(asset[CG_FIELD], 40)
     if (!group || !PICTURE.test(asset.path)) continue
@@ -140,6 +170,7 @@ export async function readCharx(zip, writeCardPng) {
 
 // The expressions as SillyTavern's labels (its expression extension and a CharX's emotion assets read these), each the
 // first of its list in PACK_NAMES that SillyTavern knows: read back here, they take the same expression.
+/** @type {Record<string, string>} */
 export const ST_LABELS = { neutral: 'neutral', smile: 'approval', happy: 'joy', shy: 'embarrassment', angry: 'anger', sad: 'sadness', surprised: 'surprise', thinking: 'curiosity' }
 // A CharX's asset of the card's CG: an ordinary 'other' picture elsewhere (SillyTavern keeps those with the card's
 // images), with the group it belongs to for this app to read back.
@@ -149,10 +180,12 @@ export const MOOD_FIELD = 'x_cicatavern_mood'
 
 /**
  * Someone's own 表情 and 动作 in their usual clothes, for charxFiles: [{ name, kind, data }] of those with a picture.
- * @param view - scenes.sprites' (its `closet`).
- * @param read - (file) → the picture's bytes, or nothing when it is gone.
+ * @param {any} view - scenes.sprites' (its `closet`).
+ * @param {string} entryId
+ * @param {(file: string) => Promise<Buffer | null | undefined>} read - (file) → the picture's bytes, or nothing when it is gone.
  */
 export async function moodPictures(view, entryId, read) {
+  /** @type {{ name: string, kind: 'face' | 'pose', data: Buffer }[]} */
   const out = []
   for (const mood of view?.closet?.moods?.[entryId] ?? []) {
     const file = view.closet.own?.[entryId]?.[mood.id]?.file
@@ -167,14 +200,17 @@ export async function moodPictures(view, entryId, read) {
  * import it: the card's picture as its icon, the card's own character's 立绘 and expressions as emotions (by
  * SillyTavern's labels; the 表情 and 动作 of the player's own by their names, MOOD_FIELD saying so), the scenes as
  * backgrounds, the card's CG as other pictures (CG_FIELD says whose group).
- * @param pictures - { icon: Buffer | null, faces: { expression: Buffer }, moods: [{ name, kind, data }] (moodPictures),
+ * @param {StCard} written
+ * @param {{ icon?: Buffer | null, faces?: Record<string, Buffer>, moods?: { name: string, kind: string, data: Buffer }[], backgrounds?: { name: string, data: Buffer }[], cgs?: { group: string, data: Buffer }[] }} pictures - { icon: Buffer | null, faces: { expression: Buffer }, moods: [{ name, kind, data }] (moodPictures),
  *   backgrounds: [{ name, data }], cgs: [{ group, data }] }
  * → [{ name, data }] for zipParts, and what went in: { faces (moods with them), backgrounds, cgs }.
  */
 export function charxFiles(written, { icon = null, faces = {}, moods = [], backgrounds = [], cgs = [] }) {
+  /** @type {{ name: string, data: Buffer }[]} */
   const files = []
+  /** @type {FileJson[]} */
   const assets = []
-  const add = (type, folder, base, data, extra = {}) => {
+  const add = (/** @type {string} */ type, /** @type {string} */ folder, /** @type {string} */ base, /** @type {Buffer} */ data, /** @type {{ name?: string, fields?: Record<string, string> }} */ extra = {}) => {
     const ext = imageKind(data)
     if (!ext) return
     const name = `assets/${folder}/${base}.${ext}`
@@ -197,38 +233,44 @@ export function charxFiles(written, { icon = null, faces = {}, moods = [], backg
 
 // ─── 整合包 ─────────────────────────────────────────────────────────────
 
-const isBook = json => record(json).entries && typeof json.entries === 'object' && !json.spec && !json.data
-const isRegex = json => (Array.isArray(json) ? json.length > 0 && json.every(item => typeof record(item).findRegex === 'string') : typeof record(json).findRegex === 'string')
-const isPreset = json => Array.isArray(record(json).prompts) && (Array.isArray(json.prompt_order) || 'temperature' in json || 'openai_max_context' in json)
-const isCardJson = json => {
+const isBook = (/** @type {any} */ json) => record(json).entries && typeof json.entries === 'object' && !json.spec && !json.data
+const isRegex = (/** @type {any} */ json) => (Array.isArray(json) ? json.length > 0 && json.every(item => typeof record(item).findRegex === 'string') : typeof record(json).findRegex === 'string')
+const isPreset = (/** @type {any} */ json) => Array.isArray(record(json).prompts) && (Array.isArray(json.prompt_order) || 'temperature' in json || 'openai_max_context' in json)
+const isCardJson = (/** @type {any} */ json) => {
   const data = record(json).data ?? json
   return typeof record(data).name === 'string' && (typeof json.spec === 'string' || 'first_mes' in record(data) || 'description' in record(data)) && !isBook(json)
 }
 
 /** A mood as compared: mood-joy, emotion_joy and Joy are joy. */
-const moodWord = mood => String(mood ?? '').toLowerCase().replace(/^(mood|emotion|expression|face)[-_]/, '').trim()
+const moodWord = (/** @type {unknown} */ mood) => String(mood ?? '').toLowerCase().replace(/^(mood|emotion|expression|face)[-_]/, '').trim()
 
 /**
  * Pictures a JSON in the zip lists with who they are: { people: [{ name, portrait, faces: { expression: path },
  * left }], groups: [{ name, pictures: [path] }], paths: Set } (empty when it lists none). Read by shape only: an
  * object with a path to a picture in the zip and a name is someone's picture, with a mood or expression too it is
  * one of their faces; an object with a list of such is a group of CG.
+ * @param {unknown} json
+ * @param {Zip} zip
  */
 function listedPictures(json, zip) {
+  /** @type {Map<string, { name: string, portrait: string, words: Faces }>} */
   const people = new Map()
+  /** @type {PackedGroup[]} */
   const groups = []
+  /** @type {Set<string>} */
   const paths = new Set()
-  const pathOf = item => {
+  const pathOf = (/** @type {unknown} */ item) => {
     for (const key of ['zipPath', 'path', 'file', 'src']) {
       const value = record(item)[key]
       if (typeof value === 'string' && PICTURE.test(value) && zip.has(value.replace(/^\.?\//, ''))) return value.replace(/^\.?\//, '')
     }
     return ''
   }
-  const person = name => {
+  const person = (/** @type {string} */ name) => {
     if (!people.has(name)) people.set(name, { name, portrait: '', words: {} })
-    return people.get(name)
+    return /** @type {{ name: string, portrait: string, words: Faces }} */ (people.get(name))
   }
+  /** @type {(value: any, key?: string) => void} */
   const walk = (value, key = '') => {
     if (Array.isArray(value)) return value.forEach(item => walk(item, key))
     if (!value || typeof value !== 'object') return
@@ -257,6 +299,7 @@ function listedPictures(json, zip) {
   // Each expression takes the mood its SillyTavern list names first (anger before disgust); a calm face is the
   // portrait when there is none (the 立绘 stays the player's to give: a square face is no half-body picture).
   const out = [...people.values()].map(entry => {
+    /** @type {Faces} */
     const faces = {}
     for (const [expression, names] of Object.entries(PACK_NAMES)) {
       const word = names.find(name => entry.words[name])
@@ -269,7 +312,7 @@ function listedPictures(json, zip) {
   return { people: out, groups, paths }
 }
 
-/** A folder's pictures go to scenes or CG by its name, else nowhere until ticked. */
+/** A folder's pictures go to scenes or CG by its name, else nowhere until ticked. @param {string} folder @returns {'cgs' | 'scenes' | 'skip'} */
 function folderSuggest(folder) {
   const last = normalizePlace(folder.split('/').pop())
   const top = normalizePlace(folder.split('/')[0])
@@ -282,8 +325,10 @@ function folderSuggest(folder) {
  * What an 整合包 has, for the window to tick (no file kept): { cards: [{ path, name }], books: [{ path, name,
  * entries }], regex: [{ path, name, count }], presets: [{ path, name }], people: [{ key, name, portrait, faces,
  * left, from }], groups: [{ name, pictures }], folders: [{ folder, pictures, suggest }], others: [path] }.
+ * @param {Zip} zip
  */
 export async function surveyBundle(zip) {
+  /** @type {BundleSurvey} */
   const out = { cards: [], books: [], regex: [], presets: [], people: [], groups: [], folders: [], others: [] }
   const claimed = new Set()
   const pictures = zip.names.filter(name => PICTURE.test(name))
@@ -328,12 +373,12 @@ export async function surveyBundle(zip) {
   const free = pictures.filter(name => !claimed.has(name))
   for (const pack of packFaces(free)) {
     if (Object.keys(pack.faces).length < 3) continue
-    const name = pack.folder.split('/').pop()
+    const name = /** @type {string} */ (pack.folder.split('/').pop())
     out.people.push({ key: `folder:${pack.folder}`, name, portrait: '', faces: pack.faces, left: [], from: pack.folder || '' })
     Object.values(pack.faces).forEach(path => claimed.add(path))
   }
   // The other pictures, by folder.
-  const folders = new Map()
+  const folders = /** @type {Lists} */ (new Map())
   for (const name of pictures) {
     if (claimed.has(name)) continue
     const folder = folderOf(name)
@@ -345,28 +390,35 @@ export async function surveyBundle(zip) {
   return out
 }
 
-const dataUrl = data => `data:image/${imageKind(data) === 'jpg' ? 'jpeg' : imageKind(data)};base64,${data.toString('base64')}`
+const dataUrl = (/** @type {Buffer} */ data) => `data:image/${imageKind(data) === 'jpg' ? 'jpeg' : imageKind(data)};base64,${data.toString('base64')}`
 
 /**
  * Bringing a zip's pictures and files onto cards: a CharX's 表情 and backgrounds, an 整合包 as ticked.
- * @param deps.importCard - (body, pack) → the saved card's summary (http.mjs, as 导入角色卡 does it).
- * @param deps.importBook / importPreset - (json, name) → the saved worldbook / preset ({ id, name }).
+ * @param {object} deps
+ * @param {ReturnType<typeof import('./store.mjs').createStore>} deps.store
+ * @param {ReturnType<typeof import('./media.mjs').createMedia>} deps.media
+ * @param {ReturnType<typeof import('./scenes.mjs').createScenes>} deps.scenes
+ * @param {ReturnType<typeof import('./card-cgs.mjs').createCardCgs>} deps.cardCgs
+ * @param {ReturnType<typeof import('./regex.mjs').createRegex>} deps.regex
+ * @param {(body: { replace?: string }, pack: { card: { filename: string, buffer: Buffer } }) => Promise<{ id: string, name: string, updated?: string }>} deps.importCard - (body, pack) → the saved card's summary (http.mjs, as 导入角色卡 does it).
+ * @param {(json: unknown, name: string) => Promise<{ id: string, name: string }>} deps.importBook - (json, name) → the saved worldbook ({ id, name }).
+ * @param {(json: unknown, name: string) => Promise<{ id: string, name: string }>} deps.importPreset - (json, name) → the saved preset ({ id, name }).
  */
 export function createBundles({ store, media, scenes, cardCgs, regex, importCard, importBook, importPreset }) {
-  /** The cast entries for these names on the card, added where it has none: name → entry id. */
+  /** The cast entries for these names on the card, added where it has none: name → entry id. @param {string} cardId @param {string[]} wanted */
   async function castFor(cardId, wanted) {
     const card = await store.getCard(cardId)
     let roster = cleanCardMedia(card.media).roster
-    const byName = name => roster.find(entry => [entry.name, ...String(entry.aliases ?? '').split(/[,，、/|]+/)].map(n => n.trim()).includes(name))
+    const byName = (/** @type {string} */ name) => roster.find(entry => [entry.name, ...String(entry.aliases ?? '').split(/[,，、/|]+/)].map(n => n.trim()).includes(name))
     const fresh = [...new Set(wanted.filter(name => name && !byName(name)))]
     if (fresh.length) {
       await media.saveCardMedia(cardId, { ...card.media, roster: [...roster, ...fresh.map(name => ({ name }))] })
       roster = cleanCardMedia((await store.getCard(cardId)).media).roster
     }
-    return new Map(wanted.map(name => [name, byName(name)?.id ?? null]))
+    return new Map(wanted.map(name => /** @type {const} */ ([name, byName(name)?.id ?? null])))
   }
 
-  /** Someone's pictures: the portrait as their 人设图, faces as expressions (a neutral face as their 立绘). → pictures kept. */
+  /** Someone's pictures: the portrait as their 人设图, faces as expressions (a neutral face as their 立绘). → pictures kept. @param {string} cardId @param {string} entryId @param {{ portrait?: string, faces?: Faces }} pictures @param {Zip} zip */
   async function putFaces(cardId, entryId, { portrait = '', faces = {} }, zip) {
     let kept = 0
     if (portrait) {
@@ -387,7 +439,7 @@ export function createBundles({ store, media, scenes, cardCgs, regex, importCard
     return kept
   }
 
-  /** 表情 and 动作 of someone's own, by the names they went out under (MOOD_FIELD); one they have already gets the picture. → pictures kept. */
+  /** 表情 and 动作 of someone's own, by the names they went out under (MOOD_FIELD); one they have already gets the picture. → pictures kept. @param {string} cardId @param {string} entryId @param {PackedMood[]} moods @param {Zip} zip */
   async function putMoods(cardId, entryId, moods, zip) {
     let kept = 0
     for (const { name, kind, path } of moods) {
@@ -405,7 +457,7 @@ export function createBundles({ store, media, scenes, cardCgs, regex, importCard
     return kept
   }
 
-  /** Pictures as scenes, each named after its file. */
+  /** Pictures as scenes, each named after its file. @param {string} cardId @param {Named[]} items @param {Zip} zip */
   async function putScenes(cardId, items, zip) {
     let kept = 0
     for (const { name, path } of items) {
@@ -421,7 +473,7 @@ export function createBundles({ store, media, scenes, cardCgs, regex, importCard
     return kept
   }
 
-  /** Groups of CG, one group at a time (never the whole pack in memory). */
+  /** Groups of CG, one group at a time (never the whole pack in memory). @param {string} cardId @param {PackedGroup[]} groups @param {Zip} zip */
   async function putCgs(cardId, groups, zip) {
     const result = { groups: 0, pictures: 0 }
     for (const group of groups) {
@@ -437,7 +489,7 @@ export function createBundles({ store, media, scenes, cardCgs, regex, importCard
     return result
   }
 
-  /** A CharX's 表情 (on the card's own cast entry) and backgrounds, after its card is in. */
+  /** A CharX's 表情 (on the card's own cast entry) and backgrounds, after its card is in. @param {string} cardId @param {{ zip: Zip, charx: Charx }} pack */
   async function restoreCharx(cardId, pack) {
     const { faces, moods = [], backgrounds, cgs = [], left, iconPath } = pack.charx
     const arrived = { sprites: 0, scenes: 0, cgs: 0, left: [...left], ...(iconPath ? { iconPath } : {}) }
@@ -453,16 +505,22 @@ export function createBundles({ store, media, scenes, cardCgs, regex, importCard
 
   /**
    * An 整合包 as ticked:
-   * @param choices.cards - [{ path, replace }]: the cards to import (replace: the card to update in place, or '').
-   * @param choices.target - the id of a card already here for what comes without a card; else the first card imported.
-   * @param choices.books / regex / presets - the paths ticked; `link` false: the worldbooks stay off the card.
-   * @param choices.people - { key: 'new' | entry id | '' }: whose pictures each listed person or 表情 folder is.
-   * @param choices.cgs - whether the listed groups of CG come along.
-   * @param choices.folders - { folder: 'scenes' | 'cgs' | '' }.
+   * @param {{ zip: Zip, survey: BundleSurvey }} pack
+   * @param {object} choices - from the page, checked as they are read.
+   * @param {unknown} [choices.cards] - [{ path, replace }]: the cards to import (replace: the card to update in place, or '').
+   * @param {unknown} [choices.target] - the id of a card already here for what comes without a card; else the first card imported.
+   * @param {unknown} [choices.books] - the paths ticked, as in `regex` and `presets`.
+   * @param {unknown} [choices.regex]
+   * @param {unknown} [choices.presets]
+   * @param {unknown} [choices.link] - `link` false: the worldbooks stay off the card.
+   * @param {unknown} [choices.people] - { key: 'new' | entry id | '' }: whose pictures each listed person or 表情 folder is.
+   * @param {unknown} [choices.cgs] - whether the listed groups of CG come along.
+   * @param {unknown} [choices.folders] - { folder: 'scenes' | 'cgs' | '' }.
    * → { cards: [{ id, name, updated? }], target, books, regex, presets, people, pictures, cgs: { groups, pictures }, scenes }.
    */
   async function take(pack, choices) {
     const { zip, survey } = pack
+    /** @type {{ cards: { id: string, name: string, updated?: string }[], target: string | null, books: number, regex: number, presets: number, people: number, pictures: number, cgs: { groups: number, pictures: number }, scenes: number }} */
     const out = { cards: [], target: null, books: 0, regex: 0, presets: 0, people: 0, pictures: 0, cgs: { groups: 0, pictures: 0 }, scenes: 0 }
     const picked = (Array.isArray(choices.cards) ? choices.cards : []).filter(item => survey.cards.some(card => card.path === item?.path))
     for (const item of picked) {
@@ -474,6 +532,7 @@ export function createBundles({ store, media, scenes, cardCgs, regex, importCard
     const target = out.cards[0]?.id ?? (typeof choices.target === 'string' && choices.target ? choices.target : null)
     if (target) await store.getCard(target)
     out.target = target
+    /** @template {{ path: string }} Item @param {Item[]} list @param {unknown} paths */
     const ticked = (list, paths) => list.filter(item => Array.isArray(paths) && paths.includes(item.path))
     for (const item of ticked(survey.books, choices.books)) {
       const json = await jsonOf(zip, item.path)

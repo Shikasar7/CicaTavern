@@ -1,3 +1,4 @@
+// @ts-check
 // How a provider's reply ended, when it did not end as one should: kept back partway by the model's content check,
 // the stream closed without saying it was over, or said to be over in the middle of a sentence. All three are
 // upstream's doing (the model, or the provider or relay in between): this app takes in all that comes.

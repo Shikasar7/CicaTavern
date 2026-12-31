@@ -1,3 +1,4 @@
+// @ts-check
 // 装备 (docs/2026-12-15_模拟经营重设计 第 12 节): what people of the venue carry. Two places each: a 家伙, which adds to
 // what they can do, and a 饰物, with an effect of its own. The card names the things and their grade; what a grade comes to
 // is here, so no card can write one that is too much. There is one of each. `sim.gear` = { own: [ids], worn: { name:
@@ -139,7 +140,7 @@ export function wearGear(sim, book, who, slot, id = '') {
   return true
 }
 
-/** The best grade to be had for money today (where a card has a forge the best but one is not: it is made, or won): more as the venue is better known and the year goes on. */
+/** The best grade to be had for money today (where a card has a forge the best but one is not: it is made, or won): more as the venue is better known and the year goes on. @param {any} sim @param {any} [book] */
 export const gradeFor = (sim, book = null) => ((sim.day >= 28 || (sim.fameLevel ?? 1) >= 6) && !book?.blueprints ? 3 : sim.day >= 8 || (sim.fameLevel ?? 1) >= 3 ? 2 : 1)
 
 /** What is for sale this time round (the same for SHELF_DAYS, kept as it was once something is bought): [{ item, price, sold }]. */

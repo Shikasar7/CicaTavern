@@ -21,6 +21,8 @@ import { APPEARANCE_DEFAULTS, GLASS_ACCENTS, GLASS_WALLS, PALETTE_KEYS, READING_
 
 const MODES = ['auto', 'light', 'dark']
 const MODE_LABEL = { auto: t`跟随系统`, light: t`浅色`, dark: t`深色` }
+// The colours 默认 had when 琉璃 was put on (this device).
+const PLAIN_KEY = 'cicatavern.plainStyle'
 const STYLE_LABEL = { lamp: t`灯下`, sakura: t`樱粉`, bamboo: t`竹青`, paper: t`旧纸`, night: t`星夜`, glass: t`琉璃`, custom: t`自定义` }
 const styleName = look => (look.style === 'theme' ? look.theme.name : STYLE_LABEL[look.style])
 // What each of the twelve colours paints (细调颜色, and what is hard to read).
@@ -1152,25 +1154,39 @@ export function initTheme({ api, el, toast, guard, getSettings, setSettings, onR
     }))
 
     const fresh = news().fresh
-    const styleButton = (style, swatch) => {
+    const glassy = current.style === 'glass'
+    const custom = current.custom
+    const swatchOf = style => (style === 'custom' ? [[custom.light.bg, custom.light.accent], [custom.dark.bg, custom.dark.accent]] : SWATCH[style])
+    // 默认 goes back to the colours it had; none remembered on this device (or a 自定义 gone since): 灯下.
+    // One of 我的主题 worn is neither of the two.
+    const plain = style => (style === 'custom' ? Boolean(custom) : style !== 'glass' && STYLES.includes(style))
+    const plainStyle = [current.style, localStorage.getItem(PLAIN_KEY)].find(plain) ?? STYLES[0]
+    const styleButton = (style, swatch, { label = STYLE_LABEL[style], pressed = style === current.style } = {}) => {
       const half = ([page, accent]) => el('span', { style: `background:${page}` }, [el('i', { style: `background:${accent}` })])
       const isNew = fresh && style === THEME_NEWS
-      const b = el('button', { type: 'button', class: 'theme-style', 'aria-pressed': String(style === current.style), 'aria-label': isNew ? t`${STYLE_LABEL[style]}（新）` : null }, [
+      const b = el('button', { type: 'button', class: 'theme-style', 'aria-pressed': String(pressed), 'aria-label': isNew ? t`${label}（新）` : null }, [
         // 琉璃's is a small piece of itself: its lights, light and dark, under a drop of glass.
         style === 'glass' ? el('span', { class: 'theme-swatch glass' }, [el('i')]) : el('span', { class: 'theme-swatch' }, swatch.map(half)),
-        el('span', { text: STYLE_LABEL[style] }),
+        el('span', { text: label }),
         isNew ? el('span', { class: 'theme-new', html: NEW_INK }) : null,
       ])
       b.addEventListener('click', guard(async () => {
+        const was = wearing?.style ?? look().style
+        if (style === 'glass' && plain(was)) try { localStorage.setItem(PLAIN_KEY, was) } catch {}
         await save({ style })
         render()
       }))
       return b
     }
-    const custom = current.custom
+    // Two themes, each with choices of its own under it (the user, 2026-12-25): 琉璃 is more than a set of colours, and
+    // was taken for one among them.
+    const kinds = el('div', { class: 'theme-styles theme-kinds' }, [
+      styleButton(plainStyle, swatchOf(plainStyle), { label: t`默认`, pressed: plain(current.style) }),
+      styleButton('glass', null),
+    ])
     const styles = el('div', { class: 'theme-styles' }, [
-      ...STYLES.map(style => styleButton(style, SWATCH[style])),
-      custom ? styleButton('custom', [[custom.light.bg, custom.light.accent], [custom.dark.bg, custom.dark.accent]]) : null,
+      ...STYLES.filter(style => style !== 'glass').map(style => styleButton(style, SWATCH[style])),
+      custom ? styleButton('custom', swatchOf('custom')) : null,
     ])
     const colorTools = el('div', { class: 'row theme-color-tools' }, [
       el('button', { type: 'button', class: 'btn small', text: t`对话修改`, title: t`说说想要什么样的界面，向导配好浅色和深色两套，可以先预览`, onclick: () => talkAbout() }),
@@ -1224,17 +1240,18 @@ export function initTheme({ api, el, toast, guard, getSettings, setSettings, onR
       el('label', { class: 'theme-opacity' }, [t`透明度`, opacity, opacityValue]),
       el('p', { class: 'hint', text: current.backdrop ? t`透明度越低，图越淡，字越好认。` : t`选一张图放在界面后面，存在酒馆的数据文件夹里。` }),
     ])
-    const glassy = current.style === 'glass'
-
     // Rows a device does not have (正文宽度 on a phone) come as null: left out, not written out as text.
     dialog.replaceChildren(...[
       el('button', { type: 'submit', class: 'btn small dialog-x', value: 'close', text: t`关闭` }),
       el('h2', { text: t`主题` }),
       el('div', { class: 'theme-row' }, [el('span', { class: 'theme-label', text: t`明暗` }), seg]),
-      el('div', { class: 'theme-row top' }, [el('span', { class: 'theme-label', text: t`配色` }), el('div', { class: 'theme-colors' }, [styles, colorTools, tuning && current.custom ? tuner(current) : null])]),
-      ...(glassy ? glassRows(current, picture, () => file.click()) : []),
+      el('div', { class: 'theme-row top' }, [el('span', { class: 'theme-label', text: t`主题` }), el('div', { class: 'theme-colors' }, [kinds])]),
+      ...(glassy ? glassRows(current, picture, () => file.click()) : [
+        el('div', { class: 'theme-row top' }, [el('span', { class: 'theme-label', text: t`配色` }), el('div', { class: 'theme-colors' }, [styles, colorTools, tuning && current.custom ? tuner(current) : null])]),
+        el('div', { class: 'theme-row top' }, [el('span', { class: 'theme-label', text: t`我的配色` }), myPalettes()]),
+        el('div', { class: 'theme-row top' }, [el('span', { class: 'theme-label', text: t`背景图` }), picture]),
+      ]),
       el('div', { class: 'theme-row top' }, [el('span', { class: 'theme-label', text: t`我的主题` }), myThemes()]),
-      el('div', { class: 'theme-row top' }, [el('span', { class: 'theme-label', text: t`我的配色` }), myPalettes()]),
       fontRow(currentReading()),
       sizeRow(currentReading()),
       leadingRow(currentReading()),
@@ -1250,8 +1267,6 @@ export function initTheme({ api, el, toast, guard, getSettings, setSettings, onR
       cutInRow(),
       qteRow(),
       file,
-      // 琉璃 has it among its walls.
-      glassy ? null : el('div', { class: 'theme-row top' }, [el('span', { class: 'theme-label', text: t`背景图` }), picture]),
     ].filter(Boolean))
   }
 

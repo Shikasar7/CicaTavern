@@ -2,10 +2,10 @@
 title: 创作向导做的卡
 summary: 向导做的卡里有什么、哪些能手改、和草稿的关系，怎么接着改和投稿
 since: 3.0.0
-checked: 4.0.0
+checked: 4.0.1
 help: [forge-start, forge-advanced, forge-bricks, forge-bricks-story, forge-stages-events, forge-status-bar, forge-polish, forge-save, forge-export-st, forge-front, card-check, card-check-bricks, card-edit, card-edit-talk, card-export, card-update-version, workshop-publish, forge-novel]
 sources: [server/forge/write.mjs, server/forge/prompts.mjs, server/forge/configure.mjs, server/forge/bricks.mjs, server/forge/status.mjs, server/forge/creation.mjs, server/forge/st-export.mjs, server/forge/index.mjs, server/forge/check-model.mjs, server/workshop/checks.mjs, server/workshop/publish.mjs]
-fingerprint: 8bd111f1c659
+fingerprint: 4da9c0950233
 ---
 
 # 创作向导做的卡

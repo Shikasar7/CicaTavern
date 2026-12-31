@@ -1,8 +1,9 @@
 # Windows release: the package built from this repository's source on a
 # GitHub-hosted runner, so a signature can vouch for exactly this source.
 #
-#   1. Official Node.js, checked against the SHASUMS256.txt nodejs.org publishes.
-#   2. npm ci, npm test.
+#   1. The whole suite in six parts, each on a runner of its own (test/windows-ci.mjs): the package is made only when
+#      all of them pass. A part that failed can be run again by itself (Re-run failed jobs).
+#   2. Official Node.js, checked against the SHASUMS256.txt nodejs.org publishes; npm ci.
 #   3. CicaTavern.exe compiled from launcher/ with MSVC.
 #   4. With SignPath set up (the SIGNPATH_API_TOKEN secret and the SIGNPATH_*
 #      repository variables): the exe goes to SignPath and waits for the
@@ -33,9 +34,56 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  windows:
+  test:
+    name: test ${{ matrix.part }}/6
     runs-on: windows-latest
-    # Tests, packing and signing take well under this; a hung step fails the run instead of waiting six hours.
+    # A hung browser test or install fails the run instead of holding a runner for six hours.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.22.0'
+      - name: Version matches the tag
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$TAG" ]; then echo "package.json says $version, the tag is $TAG"; exit 1; fi
+      - name: Install and test
+        shell: bash
+        run: |
+          npm ci
+          # Older tags know no parts: the first runner has all of it.
+          if grep -q -e '--part' test/windows-ci.mjs 2>/dev/null; then
+            node test/windows-ci.mjs --part ${{ matrix.part }}/6 --times "times-${{ matrix.part }}.json"
+          elif [ "${{ matrix.part }}" != 1 ]; then
+            echo "Tested by part 1"
+          elif [ -f test/windows-ci.mjs ]; then
+            node test/windows-ci.mjs
+          else
+            node --test --test-concurrency=3 --test-reporter=spec 'test/*.test.mjs'
+          fi
+      - name: Keep how long each file took
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: times-${{ matrix.part }}
+          path: times-*.json
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    # Packing and signing take well under this; a hung step fails the run instead of waiting six hours.
     timeout-minutes: 90
     env:
       SIGNING: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
@@ -66,17 +114,11 @@ jobs:
           echo "$dir" >> "$GITHUB_PATH"
           rm "$zip" SHASUMS256.txt
 
-      - name: Install and test
+      - name: Install
         shell: bash
         run: |
           node --version
           npm ci
-          # Same bounded suite as the preflight. Older tags do not contain the runner.
-          if [[ -f test/windows-ci.mjs ]]; then
-            node test/windows-ci.mjs
-          else
-            node --test --test-concurrency=3 --test-reporter=spec 'test/*.test.mjs'
-          fi
 
       - name: Build CicaTavern.exe
         shell: bash

@@ -1,13 +1,17 @@
 // Message display: the card's display regex, variable macros, and HTML
-// (status bars, beautified update blocks) in sandboxed iframes. The frames get
-// `allow-scripts` but never `allow-same-origin`, so card code runs in an
-// opaque origin: it cannot read this page, its storage, or call the local API.
+// (status bars, beautified update blocks) in sandboxed iframes. Card code runs
+// in an opaque origin: it cannot read this page, its storage, or call the local
+// API. A frame that runs scripts has `allow-same-origin` only when its address
+// is a `data:` one, whose origin is nobody's (frame-world.js).
 import { applyScripts, fencedBlocks, fenceSource, HTML_LIKE, PLACEMENT } from './shared/regex.js'
 import { replaceVariableMacros, UPDATE_BLOCK } from './shared/vars.js'
 import { risuBlocks } from './shared/risu.js'
 import { CHOICES_BLOCK, REASONING, SELF_CHECK_BLOCK, TIME_BOX_BLOCK } from './shared/basic.js'
-import { frameKeys, frameLoaded, frameMade, frameShim, libraryTags, replaceViewportHeight } from './compat.js'
+import { frameCode, frameContext, frameHolds, frameKeys, frameLoaded, frameMade, frameShim, libraryTags, replaceViewportHeight, retellHeld, setWorldBroke } from './compat.js'
 import { mayUseIndexedDb } from './frame-idb.js'
+import { reachHostHtml } from './shared/host-window.js'
+import { frameWorld, loadingAddress, pageAnswer, PAUSE, START } from './frame-world.js'
+import { worldNeed } from './shared/frame-world.js'
 import { readTheme, themeSheet } from './frame-theme.js'
 
 const PLACEHOLDER = /<StatusPlaceHolderImpl\s*\/>/i
@@ -712,6 +716,11 @@ export function inertParts(source) {
 
 // A frame with its scripts off → the card's page it shows, kept to fill it again at each load (htmlFrame).
 const inertSources = new WeakMap()
+// A frame loaded as one world with its pages → { key, page, code, context, given }: what its loading page is given (`page`,
+// `code`, `context`: frame-world.js become) when it asks with that `key`.
+const framePages = new WeakMap()
+/** The page a frame was made with, as text. */
+export const framePage = frame => framePages.get(frame)?.page ?? frame.srcdoc
 
 // A document's own URL and query, by its prototype (an element named URL in the page cannot stand in); plain where there
 // is no DOM (the tests).
@@ -797,11 +806,19 @@ function fillInert(frame) {
   return true
 }
 
+// A scripts' window (web/card-scripts.js) keeps its size whatever is in it: what a script puts on its page and is taller scrolls.
+const SCRIPT_SCROLL = '<style>html{overflow:hidden auto}body{overflow:visible}</style>'
+
+const frameUiOf = (body, context) => (context?.frameUi && !context.scriptFrame && !context.owner && FRAME_UI_MARK.test(body) ? context.frameUi : null)
+/** Which of the stand-in's code a page takes (compat.js frameCode). */
+const codeOptions = (body, context) => ({ indexedDb: Boolean(context.scriptFrame || frameUiOf(body, context)) || mayUseIndexedDb(body), mirror: Boolean(context.mirrorAnchors?.length), regex: Boolean(context.regexes), audio: Boolean(context.audio) })
+
 /**
  * `context`: what the Tavern Helper stand-in needs (see compat.js); without it the frame gets plain HTML. `key`: the
  * frame's own (htmlFrame), said in what its page posts, so the page can tell its frame's page from one it went on to.
+ * `beside`: takes the stand-in's code and context, for a page they are given beside (frame-world.js).
  */
-function frameDocument(body, id, context, key = '') {
+function frameDocument(body, id, context, key = '', beside = null) {
   const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36)
   const policy = framePolicy(context, nonce)
   const scriptsOff = Boolean(policy && context.scriptsOff)
@@ -814,18 +831,22 @@ function frameDocument(body, id, context, key = '') {
   }
   const color = pageInk()
   const theme = pageTheme()
-  if (context) context = { ...context, theme }
+  if (context) context = { ...context, theme, ...(context.world ? { secure: Boolean(window.isSecureContext && crypto.subtle) } : {}) }
   // Tavern Helper's frame name: TH-message--<floor>--<n>.
   // 卡片界面代码 (@frame-ui in the card's world book): loaded by address into a message frame of that card whose HTML
   // names it, after the libraries it uses and before the frame's own scripts. The browser keeps one copy for them all.
-  const ui = context?.frameUi && !context.scriptFrame && !context.owner && FRAME_UI_MARK.test(body) ? context.frameUi : null
+  const ui = frameUiOf(body, context)
   // A card's scripts' window (web/card-scripts.js): their code, all of it, says which libraries and stand-ins it needs;
   // it is in the page as data, not as itself.
   const code = context?.scriptCode ?? body
   if (context) context = { ...context, frameUi: ui ? { src: ui.src } : null, scriptCode: undefined }
   const uiTag = ui ? `<script crossorigin="anonymous" src="${ui.src.replace(/"/g, '&quot;')}"><\/script>` : ''
-  const compat = context ? frameShim({ ...context, frame: id, key, frameName: `TH-message--${context.messageId}--${id.replace(/\D/g, '')}` }, { indexedDb: Boolean(context.scriptFrame || ui) || mayUseIndexedDb(body) }) + libraryTags(code, Boolean(context.scriptFrame), ui?.libs ?? []) + uiTag : ''
-  if (context) body = replaceViewportHeight(body)
+  const libraries = context ? libraryTags(code, Boolean(context.scriptFrame), ui?.libs ?? []) + uiTag : ''
+  const told = context && { ...context, frame: id, key, frameName: `TH-message--${context.messageId}--${id.replace(/\D/g, '')}` }
+  if (told && beside) Object.assign(beside, { code: frameCode({ ...codeOptions(body, context), world: true }), context: frameContext(told) })
+  const compat = told ? (beside ? START : frameShim(told, codeOptions(body, context))) + libraries : ''
+  // And its ways to SillyTavern's window that cannot be stood in for by name (window.top: shared/host-window.js).
+  if (context) body = reachHostHtml(replaceViewportHeight(body))
   // Measure the content, not the document: the document is never shorter than the frame, so a
   // block that collapses (a folded thinking panel, a re-render at a cached height) left a gap.
   // The frame says how tall it is; past FRAME_MAX (the most the page gives it) it scrolls inside itself
@@ -847,7 +868,12 @@ function frameDocument(body, id, context, key = '') {
   // status bars do) is still its own page: the frame loads again with no new hello, so close says hello for it (and the
   // goodbye, which open erased, is listened for again). A page it goes on to has none of this: still emptied.
   const hello = scriptsOff ? '' : `<script${scriptsOff ? ` nonce="${nonce}"` : ''}>(()=>{const p=parent,d=document,c=d.close,say=m=>p.postMessage(Object.assign({agentTavernFrame:${JSON.stringify(id)},agentTavernKey:${JSON.stringify(key)}},m),'*'),bye=()=>say({bye:1});say({hello:1});addEventListener('pagehide',bye,true);d.close=function(){const r=c.apply(this,arguments);say({hello:1});addEventListener('pagehide',bye,true);return r};addEventListener('message',e=>{const k=e.source===p&&e.data&&e.data.agentTavernInk;if(typeof k==='string'&&/^[#\\w(),.%\\s/-]{1,80}$/.test(k)){const s=d.querySelector('style[data-at-ink]');if(s)s.textContent='html,body{color:'+k+'}'}})})()<\/script>`
-  const head = `${guard}${hello}<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_blank"><style>html,body{margin:0;padding:0;background:transparent;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;overflow:hidden}</style>${context?.fullPage ? '<style>html{height:100%;overflow:auto}body{min-height:100%;overflow:visible}</style>' : ''}<style data-at-ink>${inkRule(color)}</style><style data-at-theme>${themeSheet(theme)}</style>${compat}`
+  // Its addresses are read against this app's, as a page made from srcdoc has them; a card's page that says its own base keeps it.
+  const base = context?.world && !/<base\b[^>]*\shref/i.test(body) ? `<base href="${location.origin}/" target="_blank">` : '<base target="_blank">'
+  // A page that is written in waits a moment before its own scripts run (frame-world.js PAUSE): at a library's file, or
+  // at one made for it. One with no code of its own need not.
+  const pause = context?.world && !/<script[^>]*\ssrc=/.test(libraries) && mayUseIndexedDb(body) ? PAUSE : ''
+  const head = `${guard}${pause}${hello}<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${base}<style>html,body{margin:0;padding:0;background:transparent;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;overflow:hidden}</style>${context?.fullPage ? '<style>html{height:100%;overflow:auto}body{min-height:100%;overflow:visible}</style>' : context?.scriptFrame ? SCRIPT_SCROLL : ''}<style data-at-ink>${inkRule(color)}</style><style data-at-theme>${themeSheet(theme)}</style>${compat}`
   // A full document only when it opens with <html> (after a doctype or comments): one written inside a script's
   // string (a card's export that opens a window) is not where the stand-in goes.
   const opening = FULL_DOCUMENT.exec(body)
@@ -857,8 +883,9 @@ function frameDocument(body, id, context, key = '') {
   // reads otherwise (`<html x=">">`, `<!-->`) put its scripts before the policy (plans/19-工坊代码审查 第一节 7). The
   // browser makes the <html> and <head> ours start, and takes the card's <html>'s attributes onto it. Only a doctype at
   // the very start stays first (the page's mode): the browser ends one at the first >, as this does.
+  // A page from srcdoc is in standards mode whatever its doctype, or with none; one that is written in is so by ours.
   const doctype = LEADING_DOCTYPE.exec(body)?.[0] ?? ''
-  const whole = `${doctype}${head}${body.slice(doctype.length)}`
+  const whole = `${context?.world ? '<!doctype html>' : doctype}${head}${body.slice(doctype.length)}`
   return /<\/body>/i.test(whole) ? whole.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${report}</body>`) : `${whole}${report}`
 }
 
@@ -878,8 +905,12 @@ export function htmlFrame(body, context = null) {
     const message = !rest.scriptFrame && !rest.owner && !rest.plugin
     context = !trustedFrames || !message || trustedFrames.has(body) ? rest : { ...rest, scriptsOff: true, hosts: Array.isArray(rest.hosts) ? rest.hosts : [] }
   }
+  // What Tavern Helper answers at once, for a frame whose code may ask (compat.js frameHolds): made with it, told its changes.
+  const held = context.scriptsOff ? {} : frameHolds(context.scriptCode ?? body, context)
+  context = { ...context, ...held }
   const id = `f${++frameCounter}`
   const frame = document.createElement('iframe')
+  for (const name of Object.keys(held)) frame.dataset[name] = ''
   if (framesById.size > 400) for (const [key, kept] of framesById) if (!kept.isConnected) framesById.delete(key)
   framesById.set(id, frame)
   frame.className = 'card-frame'
@@ -901,7 +932,7 @@ export function htmlFrame(body, context = null) {
   // features (a refresh, a prerender); it is read and measured from here instead (allow-same-origin: with no script in
   // it, that lets this page in, not it out). Links open in a window of their own as before.
   const off = Boolean(context?.scriptsOff && framePolicy(context, 'x'))
-  frame.setAttribute('sandbox', off ? 'allow-same-origin allow-popups allow-popups-to-escape-sandbox' : 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox')
+  frame.setAttribute('sandbox', off ? 'allow-same-origin allow-popups allow-popups-to-escape-sandbox' : SCRIPTED)
   frame.setAttribute('referrerpolicy', 'no-referrer')
   frame.setAttribute('loading', 'lazy')
   frame.style.height = `${heights.get(frame.dataset.key) ?? 80}px`
@@ -912,38 +943,129 @@ export function htmlFrame(body, context = null) {
   frameMade(frame)
   // Scripts off: nothing in it listens, so it is told nothing and asks for nothing (compat.js frameListens).
   if (off) frame.dataset.scriptsOff = ''
-  // A theme switched while the frame was loading came before anything in it listened.
-  const madeWith = { color: pageInk(), theme: pageTheme() }
-  frame.addEventListener('load', () => {
-    if (madeWith.color !== pageInk() || madeWith.theme !== pageTheme()) retellTheme(frame)
-  }, { once: true })
-  frame.srcdoc = frameDocument(body, id, context, key)
   if (off) {
+    keepTheme(frame, 'load')
+    frame.srcdoc = frameDocument(body, id, context, key)
     inertSources.set(frame, body)
     frame.addEventListener('load', () => {
       if (fillInert(frame)) measureInert(frame)
     })
     return frame
   }
+  // One whose page makes pages it is to be one world with is loaded so, where this browser does it (tried at the first such
+  // frame, which waits for that); every other as ever, at once.
+  const need = needOf(body, context)
+  frameWays.set(frame, { need, world: false })
+  if (need !== 'reaches') loadFrame(frame, body, id, context)
+  else if (frameWorld.why === 'untried') frameWorld.settled().then(() => loadFrame(frame, body, id, context))
+  else loadFrame(frame, body, id, context)
+  return frame
+}
+
+const SCRIPTED = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'
+
+/** A theme switched while the frame was loading came before anything in it listened. `loaded`: the event of its page's load. */
+function keepTheme(frame, loaded) {
+  const madeWith = { color: pageInk(), theme: pageTheme() }
+  frame.addEventListener(loaded, () => {
+    if (madeWith.color !== pageInk() || madeWith.theme !== pageTheme()) retellTheme(frame)
+  }, { once: true })
+}
+
+// How each frame that runs scripts is loaded, for 错误日志: { need (worldNeed's `why`), world, broke }.
+const frameWays = new WeakMap()
+export const waysOfFrames = () => [...document.querySelectorAll('iframe.card-frame')].map(frame => frameWays.get(frame)).filter(Boolean)
+const needs = new Map() // code → what it needs, for the pages drawn over and over
+/** What a frame's code needs (shared/frame-world.js worldNeed): its page's, its scripts', and its 卡片界面代码's as the server says. */
+function needOf(body, context) {
+  const code = String(context.scriptCode ?? body)
+  if (!needs.has(code)) {
+    if (needs.size > 100) needs.clear()
+    needs.set(code, worldNeed(code).why)
+  }
+  const own = needs.get(code)
+  const ui = frameUiOf(body, context)?.need
+  return own === 'secure' || ui === 'secure' ? 'secure' : own === 'none' || (own === 'apart' && ui === 'reaches') ? ui ?? own : own
+}
+
+// Loads and hellos per frame (htmlFrame).
+const frameLoads = new WeakMap()
+
+// A frame loaded as one world with its pages is given these long to ask for its page, and then to be it.
+const ASKS_MS = 3000
+const COMES_UP_MS = 6000
+
+/** The page put into its frame: as one world with those it makes, or as ever. */
+function loadFrame(frame, body, id, context) {
+  const world = frameWays.get(frame).need === 'reaches' && frameWorld.on
+  frameWays.get(frame).world = world
+  // `pageload`: the load of its own page, not of the page it is loaded by (framePages; `given`, since it last asked).
+  frame.addEventListener('load', () => {
+    const own = framePages.get(frame)
+    if (own && !own.given) {
+      // The first time only: later it may be a page the frame was sent on to, which asks for nothing (below).
+      if (!own.up) setTimeout(() => own.asked || loadApart(frame), ASKS_MS)
+      return
+    }
+    if (own) own.given = false
+    frame.dispatchEvent(new Event('pageload'))
+  })
+  keepTheme(frame, 'pageload')
+  // And what it was made with to answer at once (compat.js frameHolds).
+  if (context.regexes || context.audio) frame.addEventListener('pageload', () => retellHeld(frame, context), { once: true })
+  if (world) {
+    // It keeps the origin of its address, as that is nobody's: the loading page's, never srcdoc.
+    frame.setAttribute('sandbox', `${SCRIPTED} allow-same-origin`)
+    const own = { key: randomKey(), apart: () => putApart() }
+    own.page = frameDocument(body, id, { ...context, world: true }, frameKeys.get(frame), own)
+    framePages.set(frame, own)
+    frame.src = loadingAddress(id, own.key)
+  } else frame.srcdoc = frameDocument(body, id, context, frameKeys.get(frame))
+  // As ever after all, once: a page that did not come up is not left blank, nor tried again and again.
+  function putApart() {
+    framePages.delete(frame)
+    frameWays.set(frame, { need: 'reaches', world: false, broke: true })
+    frameKeys.set(frame, randomKey())
+    frameLoads.set(frame, { loads: 0, hellos: 0 })
+    for (const mark of ['loaded', 'leaving']) delete frame.dataset[mark]
+    // First: with it, a page from srcdoc would have this app's origin.
+    frame.setAttribute('sandbox', SCRIPTED)
+    frame.removeAttribute('src')
+    frame.srcdoc = frameDocument(body, id, context, frameKeys.get(frame))
+  }
   // Each load of its own page says hello first (frameDocument); one that does not is a page it was sent on to: no longer
   // told anything, and emptied (plans/19-工坊代码审查 第一节 8). Checked a while after the load, as the hello may come
   // after it: on a slow machine a page that rewrote itself (document.write) says it well past 300 ms, and was emptied.
-  // A page sent elsewhere has no key meanwhile, so the bridge answers it nothing while it waits.
+  // A page sent elsewhere has no key meanwhile, so the bridge answers it nothing while it waits. The loading page's own
+  // load counts too: its asking is its hello (listenForFrameHeights).
   frameLoads.set(frame, { loads: 0, hellos: 0 })
   frame.addEventListener('load', () => {
     const count = frameLoads.get(frame)
     if (!count || 'away' in frame.dataset) return
     count.loads++
     setTimeout(() => {
-      if (count.loads <= count.hellos || 'away' in frame.dataset) return
+      if (count.loads <= count.hellos || 'away' in frame.dataset || count !== frameLoads.get(frame)) return
+      // Not come up yet: that is not gone elsewhere (loadApart sees to it).
+      if (framePages.has(frame) && !framePages.get(frame).up) return
       frame.dataset.away = ''
       delete frame.dataset.loaded
       frameKeys.delete(frame)
+      framePages.delete(frame)
+      // First: with it, the page below would have this app's origin.
+      frame.setAttribute('sandbox', SCRIPTED)
       frame.srcdoc = '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'">'
     }, 2000)
   })
-  return frame
 }
+
+/** A frame that did not come up as one world with its pages, or whose page stayed out of reach: as ever, and so from now on. */
+function loadApart(frame) {
+  const own = framePages.get(frame)
+  if (!own || !frame.isConnected) return
+  frameWorld.broke()
+  own.apart()
+}
+setWorldBroke(loadApart)
 
 // Getters from the prototypes, as a page's own element named body or children cannot stand in for them (第五次复核 S4).
 const getter = (proto, name) => Object.getOwnPropertyDescriptor(proto, name)?.get
@@ -981,8 +1103,6 @@ function measureInert(frame) {
   for (const el of childrenOf(b)) ro.observe(el)
 }
 
-// Loads and hellos per frame (htmlFrame).
-const frameLoads = new WeakMap()
 
 function randomKey() {
   const bytes = new Uint8Array(16)
@@ -1183,7 +1303,7 @@ export function frameText(frame, wait = 800) {
     }
   }
   return new Promise(resolve => {
-    const timer = setTimeout(() => answer(readableText(new DOMParser().parseFromString(frame.srcdoc, 'text/html').body)), wait)
+    const timer = setTimeout(() => answer(readableText(new DOMParser().parseFromString(framePage(frame), 'text/html').body)), wait)
     const answer = text => {
       clearTimeout(timer)
       textAsked.delete(id)
@@ -1200,6 +1320,17 @@ let onBlocked = null
 export function listenForFrameHeights(blocked = null) {
   onBlocked = blocked
   window.addEventListener('message', event => {
+    // A frame's loading page asks for its page (frame-world.js): the first time, and each time the frame loads anew.
+    if (typeof event.data?.agentTavernPage === 'string') {
+      const frame = framesById.get(event.data.agentTavernPage)
+      const own = frame && framePages.get(frame)
+      if (!own || event.source !== frame.contentWindow || event.data.agentTavernKey !== own.key) return
+      frameLoads.get(frame).hellos++
+      own.given = true
+      own.asked = true
+      if (!own.up) setTimeout(() => own.up || loadApart(frame), COMES_UP_MS)
+      return event.source.postMessage(pageAnswer({ page: own.page, code: own.code, context: own.context }), '*')
+    }
     const id = event.data?.agentTavernFrame
     if (typeof id !== 'string') return
     const frame = framesById.get(id)
@@ -1216,6 +1347,7 @@ export function listenForFrameHeights(blocked = null) {
       delete frame.dataset.leaving
       const count = frameLoads.get(frame)
       if (count) count.hellos++
+      if (framePages.has(frame)) framePages.get(frame).up = true
       return
     }
     // Loaded: the frames told of changes (compat.js broadcast*) are the ones that can hear.

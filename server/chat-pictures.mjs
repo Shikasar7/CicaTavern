@@ -1,3 +1,4 @@
+// @ts-check
 // 聊天发图 (plans/73 第二版): the pictures a player's message carries, for the model to look at.
 //
 // They are on the message as node.pictures = [{ file, w, h, bytes }], apart from the pictures drawn for a reply
@@ -14,18 +15,23 @@ import { msg } from './i18n.mjs'
 import { MAX_PICTURES, picturesOn } from '../web/shared/chat-pictures.js'
 
 export { activePictures, MAX_PICTURES, picturesOn, sentPictures } from '../web/shared/chat-pictures.js'
+
+/** @import { Chat, SentPicture } from '../types/chat.d.ts' */
+/** A picture of a request, by its file, before it is read. @typedef {{ file: string, chat: string }} PictureRef */
+/** The same read, `data` base64. @typedef {{ type: string, data: string }} PictureData */
+
 export const MAX_PICTURE_BYTES = 3 * 1024 * 1024
 const FILE = /^[\w-]{1,64}\.(png|jpg|jpeg|webp)$/
 
-const mediaDir = (store, chatId) => path.join(store.dirs.root, 'media', chatId)
+const mediaDir = (/** @type {any} */ store, /** @type {string} */ chatId) => path.join(store.dirs.root, 'media', chatId)
 
-/** Every picture file the messages show: the ones drawn for replies and the player's. Old ones (抽图历史) are draw-history.mjs's. */
+/** Every picture file the messages show: the ones drawn for replies and the player's. Old ones (抽图历史) are draw-history.mjs's. @param {Chat} chat @returns {string[]} */
 export function chatPictureFiles(chat) {
   const files = Object.values(chat.nodes ?? {}).flatMap(node => [...(node?.media?.images ?? []), ...picturesOn(node)].map(picture => picture?.file))
   return [...new Set(files)].filter(file => FILE.test(file ?? ''))
 }
 
-/** A JPEG's { w, h }, or null when it is not one (the page sends nothing else: it draws every picture again as JPEG). */
+/** A JPEG's { w, h }, or null when it is not one (the page sends nothing else: it draws every picture again as JPEG). @param {Buffer} buffer */
 export function jpegSize(buffer) {
   if (buffer.length < 4 || buffer.readUInt16BE(0) !== 0xffd8) return null
   for (let at = 2; at + 9 <= buffer.length;) {
@@ -51,12 +57,16 @@ export function jpegSize(buffer) {
  * The pictures sent with a message, each `{ data }` (base64 JPEG) or `{ file }`, one this chat already has (编辑重发).
  * All are checked first, then the new ones written: a turn that goes on has its files. One written for a turn that then
  * fails stays, and is used when the turn is sent again; deleting the chat takes it.
- * @returns what goes on the message: [{ file, w, h, bytes }].
+ * @param {any} store
+ * @param {Chat} chat
+ * @param {unknown} list
+ * @returns {Promise<SentPicture[]>} what goes on the message: [{ file, w, h, bytes }].
  */
 export async function takePictures(store, chat, list) {
   const sent = Array.isArray(list) ? list : []
   if (sent.length > MAX_PICTURES) throw httpError(400, msg`一条消息最多带 ${MAX_PICTURES} 张图片`)
   const dir = mediaDir(store, chat.id)
+  /** @type {{ picture: SentPicture, buffer?: Buffer }[]} */
   const taken = []
   for (const item of sent) {
     if (typeof item?.file === 'string') {
@@ -87,7 +97,7 @@ export async function takePictures(store, chat, list) {
   return pictures.map(({ picture }) => picture)
 }
 
-/** After the chat is saved: the files of pictures no longer on some message go, unless another message has the same one. */
+/** After the chat is saved: the files of pictures no longer on some message go, unless another message has the same one. @param {any} store @param {Chat} chat @param {string[]} files */
 export async function removeUnusedPictures(store, chat, files) {
   const used = new Set(chatPictureFiles(chat))
   for (const file of new Set(files)) {
@@ -95,7 +105,7 @@ export async function removeUnusedPictures(store, chat, files) {
   }
 }
 
-/** 以后不发给模型, or sent again: one picture of a message, by its file. */
+/** 以后不发给模型, or sent again: one picture of a message, by its file. @param {Chat} chat @param {string} nodeId @param {string} file @param {boolean} off */
 export function setPictureOff(chat, nodeId, file, off) {
   const picture = picturesOn(chat.nodes?.[nodeId]).find(one => one.file === file)
   if (!picture) throw httpError(404, msg`没有这张图`)
@@ -103,7 +113,7 @@ export function setPictureOff(chat, nodeId, file, off) {
   else delete picture.off
 }
 
-/** Whether every one of `files` is on this device (a chat synced or restored without them has only their names). */
+/** Whether every one of `files` is on this device (a chat synced or restored without them has only their names). @param {any} store @param {string} chatId @param {string[]} files */
 export async function picturesHere(store, chatId, files) {
   const found = await Promise.all(files.map(file => stat(path.join(mediaDir(store, chatId), file)).then(info => info.isFile(), () => false)))
   return found.every(Boolean)
@@ -118,15 +128,19 @@ const BLANK_INPUT = /<玩家输入>\n\s*<\/玩家输入>/
 // What a message of pictures alone says: some APIs refuse one without words. In the request only, never kept.
 const ASK = '请结合当前对话回应上面的图片。'
 /** What stands for pictures the model does not get. */
-const unseen = count => (count > 1 ? `（这里有 ${count} 张图片，现在看不到了）` : '（这里有一张图片，现在看不到了）')
+const unseen = (/** @type {number} */ count) => (count > 1 ? `（这里有 ${count} 张图片，现在看不到了）` : '（这里有一张图片，现在看不到了）')
 /** The same for a message quoted as text (an archive's last turns). */
-export const pictureNote = node => (picturesOn(node).length ? `（发了 ${picturesOn(node).length} 张图片）` : '')
+export const pictureNote = (/** @type {any} */ node) => (picturesOn(node).length ? `（发了 ${picturesOn(node).length} 张图片）` : '')
 
-const above = (line, text) => (String(text).trim() ? `${line}\n\n${text}` : line)
+const above = (/** @type {string} */ line, /** @type {unknown} */ text) => (String(text).trim() ? `${line}\n\n${text}` : line)
 
 /**
  * A player's message as a request has it: { content, pictures? }.
- * @param content - its prompt; `node`: { text, pictures }, what the player wrote and sent; `files`: those that go
+ * @param {string} chatId
+ * @param {string} content - its prompt
+ * @param {{ text?: string, pictures?: SentPicture[] }} node - what the player wrote and sent
+ * @param {string[]} files - those that go
+ * @returns {{ content: string, pictures?: PictureRef[] }}
  */
 export function pictureMessage(chatId, content, node, files) {
   const own = picturesOn(node)
@@ -141,7 +155,7 @@ export function pictureMessage(chatId, content, node, files) {
   }
 }
 
-/** The pictures of messages being made one, in order: { pictures } to spread into it, or {}. */
+/** The pictures of messages being made one, in order: { pictures } to spread into it, or {}. @param {({ pictures?: any[] } | null | undefined)[]} messages */
 export function joinedPictures(...messages) {
   const pictures = messages.flatMap(message => message?.pictures ?? [])
   return pictures.length ? { pictures } : {}
@@ -150,7 +164,11 @@ export function joinedPictures(...messages) {
 /**
  * A request's messages with their pictures read: { type, data (base64) } each. Where the model cannot look at pictures
  * (`sees` false), or a file is not here, a line says there was one.
- * @returns { messages, sent, left }: how many pictures go and how many do not; the messages themselves when none has any
+ * @template {{ pictures?: PictureRef[], content?: any }} M
+ * @param {any} store
+ * @param {M[]} messages
+ * @param {{ sees?: boolean }} [options]
+ * @returns {Promise<{ messages: (Omit<M, 'pictures'> & { pictures?: any[] })[], sent: number, left: number }>} how many pictures go and how many do not; the messages themselves when none has any
  */
 export async function loadPictures(store, messages, { sees = true } = {}) {
   if (!messages?.some(message => message.pictures?.length)) return { messages, sent: 0, left: 0 }
@@ -167,7 +185,7 @@ export async function loadPictures(store, messages, { sees = true } = {}) {
     sent += loaded.length
     left += read.length - loaded.length
     // A plugin may have made the words a list of text parts.
-    const words = Array.isArray(message.content) ? message.content.map(part => part?.text ?? '').join('\n\n') : message.content
+    const words = Array.isArray(message.content) ? message.content.map((/** @type {any} */ part) => part?.text ?? '').join('\n\n') : message.content
     return { ...message, content: loaded.length < read.length ? above(unseen(read.length - loaded.length), words) : words, ...(loaded.length ? { pictures: loaded } : {}) }
   }))
   return { messages: out, sent, left }

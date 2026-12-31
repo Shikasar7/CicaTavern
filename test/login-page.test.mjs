@@ -5,7 +5,8 @@ import { loginPage } from '../server/access.mjs'
 
 /** Runs the login page's own script against a form and a fetch of the test's. */
 async function submit({ typed = '', hash = '', reply }) {
-  const script = /<script>([\s\S]*)<\/script>/.exec(loginPage('Test'))[1]
+  // The one that logs in: another before it keeps the page out of frames.
+  const script = [...loginPage('Test').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(found => found[1]).find(code => code.includes("addEventListener('submit'"))
   const sent = []
   const moved = []
   const form = {

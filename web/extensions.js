@@ -1,4 +1,5 @@
-// 扩展 in the page (plans/86 第 3 节; server/extensions.mjs): code the player installed from a local file, run in this
+// @ts-check
+// 扩展 in the page (plans/86 第 3 节; server/extensions.mjs): code the player installed from a file or the workshop, run in this
 // very page after the app has started. This file loads each, gives it `ctx` (the part that stays the same from version
 // to version; everything else in the page is there to be used too, but may change), takes back what it registered when
 // it is switched off, and sees to it that one that breaks the page does not keep the player out (安全模式).
@@ -53,7 +54,8 @@ export function sayNextTime(text) {
 /**
  * @param deps - { api, el, toast, guard, getChat(), getCard(), getSettings(), redraw() (the messages drawn anew, none kept
  *   from before), menusChanged(), reportError(kind, error), version, edition, registerCommand? (the page's command
- *   registry: slash-commands.js register), aboutToRun? (before the code of one runs), manage() (opens the window) }
+ *   registry: slash-commands.js register), aboutToRun? (before the code of one runs), manage() (opens the window), goBack(id)
+ *   (one's 退回 window) }
  */
 export function initExtensions(deps) {
   const { api, el, toast, guard } = deps
@@ -171,7 +173,7 @@ export function initExtensions(deps) {
         return off
       },
       ui,
-      api: (path, { method, body } = {}) => api(String(path), { method: method ?? (body === undefined ? 'GET' : 'POST'), body }),
+      api: (path, /** @type {{ method?: string, body?: unknown }} */ { method, body } = {}) => api(String(path), { method: method ?? (body === undefined ? 'GET' : 'POST'), body }),
       storage,
       chat: () => chatNow(),
       card: () => copyOf(deps.getCard()),
@@ -363,6 +365,7 @@ export function initExtensions(deps) {
   /**
    * A window of the app's own look. `body`: words or an element. `buttons`: [{ text, value, primary }].
    * → the value of the button pressed; null when closed any other way.
+   * @param {{ title?: string, body?: string | Node, buttons?: { text: string, value?: unknown, primary?: boolean }[], wide?: boolean }} [options]
    */
   function openDialog({ title = '', body = '', buttons = [{ text: t`知道了`, value: true, primary: true }], wide = false } = {}) {
     return new Promise(resolve => {
@@ -518,10 +521,12 @@ export function initExtensions(deps) {
 
   async function run() {
     look()
+    shut.clear()
     const begun = await api('/api/extensions/start', { method: 'POST', body: { device } })
     startedAt = begun.at ?? 0
     if (begun.stopped) {
       const { why, latest } = begun.stopped
+      if (begun.locked.length) sayLocked(begun.locked)
       showBar({ restarts: t`两分钟里打开了三次，这次先没带扩展。`, reloads: t`页面接连自己重新打开，这次先没带扩展。` }[why] ?? t`上次带扩展启动没成功，这次先没带。`, [
         { text: t`全部再试`, primary: true, run: () => tryAgain() },
         ...(latest ? [{ text: t`只停用「${latest.name}」`, run: () => tryAgain(latest.id) }] : []),
@@ -529,7 +534,9 @@ export function initExtensions(deps) {
       ])
       return
     }
-    for (const item of begun.load) await load(item)
+    if (begun.locked.length) sayLocked(begun.locked)
+    // One locked while those before it were loading is not begun (follow).
+    for (const item of begun.load) if (!shut.has(item.id)) await load(item)
     if (startedAt) watch()
     if (begun.outdated.length) {
       const list = begun.outdated.map(one => t`「${one.name}」`).join('')
@@ -545,10 +552,63 @@ export function initExtensions(deps) {
     }
   }
 
+  /**
+   * Named malicious by the workshop (server: locked), said once on each device. `ran`: the ids that were running in this
+   * page, and have been stopped: what they did to the page by themselves goes when it is loaded again.
+   */
+  async function sayLocked(list, ran = []) {
+    const here = list.some(({ id }) => ran.includes(id))
+    const answer = await openDialog({
+      title: list.length === 1 ? t`扩展「${list[0].name}」被标为恶意，已经停用` : t`${list.length} 个扩展被标为恶意，已经停用`,
+      body: el('div', { class: 'extension-locked' }, [
+        ...list.map(({ name, note }) => el('p', { text: note ? t`「${name}」：${note}` : t`「${name}」：工坊没有写原因。` })),
+        el('ul', {}, [
+          el('li', { text: t`它可能已经读到你的 API 密钥。建议到供应商的网站上换掉密钥，再把新的填进「模型供应商」。` }),
+          el('li', { text: t`它在每台设备上都停用了，不能再打开。` }),
+          el('li', { text: t`它可能改过你的对话、角色卡或设置。可以退回到装它之前，那之后写的剧情会丢掉。` }),
+          here ? el('li', { text: t`它在这个页面里改过的东西，刷新以后才会消失。` }) : null,
+        ].filter(Boolean)),
+      ]),
+      buttons: [
+        ...(list.length === 1 ? [{ text: t`退回…`, value: 'back' }] : []),
+        ...(here ? [{ text: t`知道了`, value: 'ok' }, { text: t`刷新页面`, value: 'reload', primary: true }] : [{ text: t`知道了`, value: 'ok', primary: true }]),
+      ],
+    })
+    await api('/api/extensions/device', { method: 'PUT', body: { device, told: list.map(({ id }) => id) } }).catch(() => {})
+    if (answer === 'reload') location.reload()
+    if (answer === 'back') await deps.goBack(list[0].id)
+  }
+  let following = null
+  const shut = new Set() // ids that may not run, as last heard: for a start under way
+  /**
+   * What runs here made what the server says it should be, after something changed elsewhere (a 下架 read, an update or
+   * an uninstall in the workshop, another page): one locked, held or gone is stopped at once; one updated runs as its
+   * new version. What is only switched on elsewhere waits for its own start.
+   */
+  function follow() {
+    following = following ?? (async () => {
+      const { items } = await api(`/api/extensions?device=${encodeURIComponent(device)}`)
+      const ran = []
+      shut.clear()
+      for (const item of items) if (!item.runs) shut.add(item.id)
+      for (const one of [...running.values()]) {
+        const item = items.find(other => other.id === one.id)
+        if (!item?.runs) {
+          stop(one.id)
+          ran.push(one.id)
+        } else if (item.load.main !== one.main) await start(item)
+      }
+      const locked = items.filter(item => item.locked && !item.told)
+      // Not waited for: another locked while this is still open is stopped all the same.
+      if (locked.length && !document.querySelector('.extension-locked')) sayLocked(locked.map(({ id, name, locked: { note } }) => ({ id, name, note })), ran).catch(() => {})
+    })().catch(() => {}).finally(() => { following = null }) // The server away: asked again when it is back (app.js noteAllChanged).
+    return following
+  }
+
   /** One switched on, installed or updated while the page is open: run now, noted like a start. */
   async function start(item) {
     stop(item?.id)
-    if (!item?.on) return
+    if (!item?.runs) return
     if (!startedAt) look()
     const { at } = await api('/api/extensions/device', { method: 'PUT', body: { device, note: [item.id] } })
     // A start was stopped and still waits for the player's word: this one with it.
@@ -580,7 +640,7 @@ export function initExtensions(deps) {
       }
       await run()
     },
-    start, stop, tryAgain, openDialog, openSettings,
+    start, stop, follow, tryAgain, openDialog, openSettings,
     /** Whether they are left out of this page by its address: switching one on is only for the next time. */
     leftOut: () => new URLSearchParams(location.search).get('extensions') === 'off',
     running: id => running.has(id),

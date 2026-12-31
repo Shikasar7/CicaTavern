@@ -1,3 +1,4 @@
+// @ts-check
 // Tavern Helper (酒馆助手 4.x) as cards' scripts see it, in one place: the events SillyTavern, MVU and Tavern Helper fire,
 // and every script function by module. The page's frames (web/compat.js), the server's sandbox (server/card-scripts.mjs)
 // and 检查这张卡's reading of a card's scripts (server/helper-scripts.mjs) all go by this, so one list says what there is.
@@ -88,17 +89,18 @@ const HOST_EVENTS = new Set([...Object.values(TAVERN_EVENTS), ...Object.values(I
 export const isHostEvent = type => HOST_EVENTS.has(type)
 
 // The versions the stand-ins say they are (getTavernVersion, getTavernHelperVersion): scripts look for a newest enough one.
-export const STANDS_FOR = Object.freeze({ tavern: '1.13.5', helper: '4.8.0' })
+export const STANDS_FOR = Object.freeze({ tavern: '1.13.5', helper: '4.8.19' })
 
-// Every script function of Tavern Helper 4.8, by its module (JS-Slash-Runner @types/function), and the event helpers.
+// Every script function of Tavern Helper as of that version (its @types/function; one it gets later is not here, so the
+// version said goes up only with this list), by its module (JS-Slash-Runner @types/function), and the event helpers.
 export const TH_FUNCTIONS = Object.freeze({
   audio: ['playAudio', 'pauseAudio', 'getAudioList', 'replaceAudioList', 'appendAudioList', 'getAudioSettings', 'setAudioSettings', 'getCurrentAudio'],
-  character: ['getCharData', 'getCharAvatarPath', 'getChatHistoryBrief', 'getChatHistoryDetail', 'getCharacter', 'getCharacterNames', 'getCurrentCharacterName', 'createCharacter', 'createOrReplaceCharacter', 'replaceCharacter', 'updateCharacterWith', 'deleteCharacter'],
+  character: ['getCharData', 'getCharAvatarPath', 'getChatHistoryBrief', 'getChatHistoryDetail', 'getCharacter', 'getCharacterNames', 'getCharacterIds', 'getCurrentCharacterName', 'getCurrentCharacterId', 'createCharacter', 'createOrReplaceCharacter', 'replaceCharacter', 'updateCharacterWith', 'deleteCharacter'],
   chat_message: ['getChatMessages', 'setChatMessages', 'setChatMessage', 'createChatMessages', 'deleteChatMessages', 'rotateChatMessages'],
   displayed_message: ['formatAsDisplayedMessage', 'retrieveDisplayedMessage', 'refreshOneMessage'],
   event: ['eventOn', 'eventOnce', 'eventMakeFirst', 'eventMakeLast', 'eventOnButton', 'eventEmit', 'eventEmitAndWait', 'eventRemoveListener', 'eventClearEvent', 'eventClearListener', 'eventClearAll'],
   extension: ['isAdmin', 'getExtensionType', 'getExtensionInstallationInfo', 'installExtension', 'uninstallExtension', 'reinstallExtension', 'updateExtension'],
-  generate: ['generate', 'generateRaw', 'stopGenerationById', 'stopAllGeneration'],
+  generate: ['generate', 'generateRaw', 'getModelList', 'getProxyPresetNames', 'stopGenerationById', 'stopAllGeneration'],
   global: ['initializeGlobal', 'waitGlobalInitialized'],
   import_raw: ['importRawCharacter', 'importRawChat', 'importRawPreset', 'importRawWorldbook', 'importRawTavernRegex'],
   inject: ['injectPrompts', 'uninjectPrompts'],
@@ -233,6 +235,7 @@ export const MISSING = Object.freeze({
   server: words(`
     getChatHistoryBrief getChatHistoryDetail createCharacter createOrReplaceCharacter replaceCharacter updateCharacterWith deleteCharacter retrieveDisplayedMessage
     installExtension uninstallExtension reinstallExtension updateExtension
+    getModelList
     importRawCharacter importRawChat importRawPreset importRawWorldbook importRawTavernRegex
     getLorebookSettings setLorebookSettings setCurrentCharLorebooks deleteLorebook
     createPersona createOrReplacePersona replacePersona updatePersonaWith deletePersona
@@ -258,6 +261,12 @@ export const NEW_IN_4 = Object.freeze({
     getAllEnabledScriptButtons getScriptTrees getFrontendVersion getTavernVersion rebindChatWorldbook getOrCreateChatWorldbook`),
 })
 
+/** And those that came in 4.0.1. */
+export const NEW_IN_401 = Object.freeze({
+  page: words('getModelList getProxyPresetNames'),
+  server: words('getCharacterIds getCurrentCharacterId getProxyPresetNames'),
+})
+
 /** The Tavern Helper functions `code` calls that do not work `where` ('page' or 'server'), each once. */
 export function missingCalls(code, where) {
   const missing = MISSING[where] ?? []
@@ -268,14 +277,18 @@ export function missingCalls(code, where) {
  * Whether the page runs a script, by what server/helper-scripts.mjs says of it: one of its own (kind 'custom'), and a
  * schema that is the card's whole program too (it draws on the page and follows the chat's events, as 魂穿古代当神豪's
  * does, or registers slash commands), its rules read on the server as well. One of the server's ('hooks') that registers
- * slash commands is in both: here for its commands, deaf to every event the server gives it (SERVER_HEARS).
+ * slash commands or writes the story archive (CicaTavern.compaction) is in both: here for those, deaf to every event the
+ * server gives it (SERVER_HEARS).
  */
-export const runsOnPage = item => item?.kind === 'custom' || (item?.kind === 'hooks' && Boolean(item.uses?.includes('commands'))) || (item?.kind === 'schema' && !item.remote && Boolean((item.uses?.includes('page') && item.uses.includes('events')) || item.uses?.includes('commands')))
+export const runsOnPage = item => {
+  const asked = Boolean(item?.uses?.includes('commands') || item?.uses?.includes('compaction'))
+  return item?.kind === 'custom' || (item?.kind === 'hooks' && asked) || (item?.kind === 'schema' && !item.remote && (asked || Boolean(item.uses?.includes('page') && item.uses.includes('events'))))
+}
 
 /**
  * Whether the page has to ask for a list's scripts because of this one. The lists are kept from when each was read in, the
  * scripts are read again when they run: one listed as the server's ('hooks') may be the page's too by now (it registers a slash
- * command: since plans/86).
+ * command: since plans/86; it writes the story archive: since plans/91).
  */
 export const mayRunOnPage = item => runsOnPage(item) || item?.kind === 'hooks'
 
@@ -289,6 +302,7 @@ export const mayRunOnPage = item => runsOnPage(item) || item?.kind === 'hooks'
 export const FRAME_OP_NEEDS = Object.freeze({
   chatHistory: 'history',
   state: 'vars', chatVars: 'vars', editMessage: 'messages', createMessages: 'messages', deleteMessages: 'messages', opening: 'messages',
+  compactSet: 'compact', compactAnswer: 'compact', compactRun: 'compact',
   worldbook: 'book', regex: 'book', inject: 'inject', audio: 'audio', generate: 'model', fetch: 'net', fetchAllow: 'net', send: 'send',
   pluginPanel: 'panel', pluginSettings: 'settings', pluginPage: 'page', pluginsList: 'plugins', pluginsEmit: 'plugins', pluginsHandle: 'plugins', pluginsAsk: 'plugins', pluginRead: 'system', vnState: 'system', voiceSpeak: 'audio', voiceStop: 'audio', reasoningTag: 'card', macroLike: 'inject', openSlab: 'game', spar: 'game', switchHero: 'game', simAct: 'game',
 })
@@ -299,12 +313,13 @@ export const REACH_NEEDS = Object.freeze({
   openCard: 'navigationSwitch', openChat: 'navigationSwitch', screen: 'appUi', updateCard: 'libraryEdit', renameChat: 'libraryEdit',
 })
 // The player's library (server/library-writes.mjs), by the name each call has there: CicaTavern's four groups and the Tavern
-// Helper functions that do the same, each with the ability it needs. Read, and written.
+// Helper functions that do the same, each with the ability it needs; and what SillyTavern's own functions ask for
+// (compat.js presetManager, loadWorldInfo…). Read, and written.
 const LIBRARY_CALLS = {
-  presets: ['list get', 'create update rename remove use', 'getPreset', 'createPreset createOrReplacePreset replacePreset deletePreset renamePreset loadPreset importRawPreset'],
+  presets: ['list get', 'create update rename remove use', 'getPreset getCompletionPresetByName', 'createPreset createOrReplacePreset replacePreset deletePreset renamePreset loadPreset importRawPreset savePreset'],
   personas: ['list get', 'create update remove use setDefault', 'getPersona', 'createPersona createOrReplacePersona replacePersona deletePersona'],
-  characters: ['list get', 'create update remove', 'getCharacter', 'createCharacter createOrReplaceCharacter replaceCharacter deleteCharacter importRawCharacter importRawChat'],
-  books: ['list get', 'create replace remove setGlobal setCard', '', 'deleteWorldbook rebindGlobalWorldbooks rebindCharWorldbooks importRawWorldbook'],
+  characters: ['list get', 'create update remove', 'getCharacter', 'createCharacter createOrReplaceCharacter replaceCharacter deleteCharacter importRawCharacter importRawChat writeExtensionField'],
+  books: ['list get', 'create replace remove setGlobal setCard', 'loadWorldInfo', 'deleteWorldbook rebindGlobalWorldbooks rebindCharWorldbooks importRawWorldbook saveWorldInfo'],
 }
 const libraryNames = (own, helper) => Object.entries(LIBRARY_CALLS).flatMap(([need, names]) => [
   ...words(names[own]).map(name => [`${need}.${name}`, need]), ...words(names[helper]).filter(Boolean).map(name => [name, need]),
@@ -313,7 +328,7 @@ const LIBRARY_NEEDS = Object.fromEntries([...libraryNames(0, 2), ...libraryNames
 export const LIBRARY_READS = Object.freeze(libraryNames(0, 2).map(([name]) => name))
 export const LIBRARY_WRITES = Object.freeze(libraryNames(1, 3).map(([name]) => name))
 // What the open chat itself goes by is read with no ability, as a frame is given it anyway.
-const OWN_READS = { getPreset: 'in_use', getPersona: 'current', getCharacter: 'current' }
+const OWN_READS = { getPreset: 'in_use', getCompletionPresetByName: 'in_use', getPersona: 'current', getCharacter: 'current' }
 
 // CicaTavern.model, .chat and the writing half of .memory (web/frame-api.js), by their names; and the library's.
 export const API_NEEDS = Object.freeze({

@@ -1,3 +1,4 @@
+// @ts-check
 import { msg } from './i18n.mjs'
 
 // Once a guide belongs to a local chat, the containing filename is the

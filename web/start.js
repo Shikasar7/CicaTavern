@@ -1,3 +1,4 @@
+// @ts-check
 // 三步开始: what the empty page says until a first story is under way: a model, a card, a chat. Each step is ticked by
 // what there is, not by what was clicked; with all three there it goes for good (web/app.js shows its own words then).
 import { t } from '/i18n.js'

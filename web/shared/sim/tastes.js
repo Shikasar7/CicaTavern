@@ -1,3 +1,4 @@
+// @ts-check
 // 识客 (creator-kit/tutorial/04a-模拟经营.md): a card that writes `tastes` has what each guest likes and cannot abide found out, not told:
 // by sitting down with them, by what they are served, by good ears at an `intel` post. And `vips`: once a season somebody
 // comes in without giving a name, with three things to be seen of them; served what such a one would want, they make it

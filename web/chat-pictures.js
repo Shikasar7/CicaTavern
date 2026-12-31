@@ -1,3 +1,4 @@
+// @ts-check
 // 聊天发图 (plans/73 第二版 §2, §4), the page's part: the pictures chosen for the next message, above the input box, the
 // ones a message was sent with, and one of them looked at large.
 //
@@ -60,7 +61,7 @@ export function initChatPictures({ el, toast, guard, getChat, canWrite, isBusy, 
 
   // ─── Above the input box ─────────────────────────────────────────
   function render() {
-    const button = $('picture-add')
+    const button = /** @type {HTMLButtonElement} */ ($('picture-add'))
     const blind = isBlind()
     button.hidden = !canWrite()
     button.disabled = isBusy()
@@ -112,7 +113,7 @@ export function initChatPictures({ el, toast, guard, getChat, canWrite, isBusy, 
     const count = el('span', { 'aria-live': 'polite' })
     const foot = el('footer', { class: 'picture-view-foot' })
     const step = by => { if (list[at + by]) show(at + by) }
-    const view = zoomView(frame, { onStep: step, canStep: by => Boolean(list[at + by]), onTap: ({ onPicture }) => { if (!onPicture) dialog.close() } })
+    const view = zoomView(frame, { onStep: step, canStep: /** @type {() => any} */ (by => Boolean(list[at + by])), onTap: ({ onPicture }) => { if (!onPicture) dialog.close() } })
     const turn = (by, mark, text, cls) => el('button', { type: 'button', class: `picture-view-turn ${cls}`, title: text, 'aria-label': text, text: mark, onclick: () => step(by) })
     const sides = [turn(-1, '‹', t`上一张`, 'prev'), turn(1, '›', t`下一张`, 'next')]
     const dialog = el('dialog', { class: 'picture-view', 'aria-label': t`看图片` }, [
@@ -214,7 +215,7 @@ export function initChatPictures({ el, toast, guard, getChat, canWrite, isBusy, 
   }
 
   // ─── Choosing, pasting, dropping ─────────────────────────────────
-  const pick = $('picture-file')
+  const pick = /** @type {HTMLInputElement} */ ($('picture-file'))
   $('picture-add').addEventListener('click', () => (isBlind() ? sayBlind() : pick.click()))
   pick.addEventListener('change', () => {
     const files = [...pick.files]
@@ -238,7 +239,7 @@ export function initChatPictures({ el, toast, guard, getChat, canWrite, isBusy, 
   }
   const over = on => document.querySelector('.app').classList.toggle('dropping-pictures', on)
   composer.addEventListener('dragover', event => { if (canWrite() && !isBusy()) over(carriesPictures(event)) })
-  composer.addEventListener('dragleave', event => { if (!composer.contains(event.relatedTarget)) over(false) })
+  composer.addEventListener('dragleave', event => { if (!composer.contains(/** @type {Node | null} */ (event.relatedTarget))) over(false) })
   composer.addEventListener('drop', event => {
     over(false)
     const files = [...(event.dataTransfer?.files ?? [])]

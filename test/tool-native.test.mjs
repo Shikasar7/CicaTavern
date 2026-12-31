@@ -91,6 +91,14 @@ test('Chat Completions: read, edited, answered; the calls go back as they came',
   assert.deepEqual(sent[3].messages.slice(6).map(message => message.role), ['assistant', 'user'])
 })
 
+test('only thinking comes in a turn with file tools: an error as before, no turn kept (plans/91 is for a story\'s turns)', async t => {
+  const { turn, call, chat } = await setup(t, 'openai-completions', () => whole({ content: '', reasoning_content: '我该读一下' }, 'stop'))
+  const { events, node } = await turn('看看')
+  assert.equal(node, undefined)
+  assert.match(events.at(-1).message, /没有返回正文/)
+  assert.equal((await call('GET', `/api/chats/${chat.id}`)).path.length, 1)
+})
+
 test('Chat Completions as a stream: a call in pieces, several in one reply, one not whole', async t => {
   const piece = (delta, finish = null) => ({ choices: [{ delta, finish_reason: finish }] })
   const { sent, turn } = await setup(t, 'openai-completions', (_, n) => (n === 1

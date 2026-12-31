@@ -93,6 +93,7 @@ test('the review script tells the backend which mod is for which card, what is b
     'a.png': { id: 'fan.more', type: 'mod', for: { id: 'someone.card', version: '>=1.0.0' } },
     'b.png': { id: 'fan.remix', type: 'card', terms: { basedOn: 'someone.card' } },
     'c.png': { id: 'someone.card', type: 'card', terms: { basedOn: null } },
+    'd.json': { id: 'fan.web', type: 'plugin', terms: { basedOn: 'https://example.com/post/1' } },
   }
   assert.deepEqual(creatorLinks(items), [{ itemId: 'fan.more', of: 'someone.card', kind: 'mod' }, { itemId: 'fan.remix', of: 'someone.card', kind: 'remix' }])
   const revoked = [{ id: 'x.bad', reason: 'malicious' }, { id: 'x.rules', reason: 'rules' }, { id: 'x.mine', reason: 'author' }, { id: 'x.rating', reason: 'rating' }, { id: 'x.old', reason: 'copied', versions: ['1.0.0'] }]

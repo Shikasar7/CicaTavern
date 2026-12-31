@@ -1,3 +1,4 @@
+// @ts-check
 // 建角页: the card opens on a form instead of a story. The player picks, writes or rolls, the page sends it as one message,
 // and that message brings in a rule that exists for this one turn: write these into the variables, then open the story.
 //
@@ -235,7 +236,11 @@ async function send(){
 }
 draw();`
 
-/** The form as one HTML block for a regex replacement. */
+/**
+ * The form as one HTML block for a regex replacement.
+ * @param {{ fields: any[] }} creation - the plan's.
+ * @param {{ title?: string, look?: { theme?: string, style?: string }, english?: boolean }} [options] - `look`: status.mjs barLook.
+ */
 export function creationHtml(creation, { title = '', look = {}, english = false } = {}) {
   const { mark, roll, rollAll, start, left, sent, blank, copy } = wordsOf(english)
   const spec = { title, mark, fields: creation.fields.map(({ path, looks, ...field }) => field), words: { roll, rollAll, start, left, sent, blank, copy } }

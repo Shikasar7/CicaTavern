@@ -46,8 +46,10 @@ test('importing one card file asks once about its pictures, and reaches the site
   })()`)
   const bring = (name, extra) => page.evaluate(`bring(${JSON.stringify(name + '.json')}, ${JSON.stringify(cardFile(name, extra))})`)
   const box = "document.querySelector('dialog.ws-assets-dialog[open]')"
-  const labels = () => page.evaluate(`[...${box}.querySelectorAll('button')].map(b => b.textContent)`)
-  const press = label => page.evaluate(`[...${box}.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`)
+  // A notification can follow the top dialog. Its dismiss button is not one of the download choices.
+  const choices = `[...${box}.querySelectorAll('footer button')]`
+  const labels = () => page.evaluate(`${choices}.map(b => b.textContent)`)
+  const press = label => page.evaluate(`${choices}.find(b => b.textContent === ${JSON.stringify(label)}).click()`)
   const imported = name => page.until(`fetch('/api/cards').then(r => r.json()).then(all => all.some(c => c.name === ${JSON.stringify(name)}))`)
 
   // A plain card: no question.
@@ -60,6 +62,9 @@ test('importing one card file asks once about its pictures, and reaches the site
   await bring('雪夜客栈', withVideo)
   await page.until(box)
   assert.deepEqual(await labels(), ['以后再说', '含动态 CG', '下载静图'])
+  await page.evaluate(`${box}.querySelector('#toast .toast-close')?.click()`)
+  assert.deepEqual(await labels(), ['以后再说', '含动态 CG', '下载静图'])
+  assert.deepEqual(await page.evaluate('posts'), [])
   assert.match(await page.evaluate(`${box}.textContent`), /assets\.example/)
   await press('以后再说')
   await page.until(`!${box}`)

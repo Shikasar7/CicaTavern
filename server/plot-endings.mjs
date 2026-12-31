@@ -1,3 +1,4 @@
+// @ts-check
 // 结局收集 (plans/22 十二·6): the endings reached on each of a card's plots, on this device. Kept beside the card
 // (cards/<id>/plot-endings.json), so a backup and a move to another device take them along; a card exported to
 // someone else does not.

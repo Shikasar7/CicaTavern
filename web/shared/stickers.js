@@ -1,3 +1,4 @@
+// @ts-check
 // 表情包 (plans/27): each cast member's own stickers, one picture per mood, kept with the card (server/stickers.mjs,
 // cards/<id>/stickers.json). A reply sends one with 【表情包|名字|情绪】 on a line of its own; the group chat draws it
 // (web/group-chat.js). What a pack holds, how a mood written by the model is matched to one of a pack's, and how a
@@ -33,6 +34,7 @@ export const EXTRA_MAX = 200
 export const SHOWN_MAX = 3
 
 // Words a model may write for a mood, by the default moods: the first of a pack's moods they point to.
+/** @type {[string, RegExp][]} */
 const NEAR = [ // i18n-ignore: words the model writes
   ['开心', /高兴|快乐|大笑|哈哈|笑|开心|欢/], // i18n-ignore: words the model writes
   ['卖萌', /萌|可爱|眨眼|wink|嘿嘿/i], // i18n-ignore: words the model writes

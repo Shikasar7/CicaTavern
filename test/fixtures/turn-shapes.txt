@@ -1,5 +1,8 @@
 choosing type
 compact_failed message,type
+compact_plugin_failed message,name,type
+compact_request id,nodeId,plugin,type
+compacted by,chars,turns,type
 compacted chars,turns,type
 compacting every,reason,threshold,type,used
 compacting reason,threshold,type,used

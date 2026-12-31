@@ -1,3 +1,4 @@
+// @ts-check
 // What the page draws around a reply on its own, in the app's look (no card
 // HTML, no frames): the built-in preset's time box and choices, and the status
 // bar (web/shared/status.js decides what goes in it).
@@ -159,6 +160,7 @@ const goodOf = (el, art, name) => {
 // 小手机: what the bar keeps off its face (web/shared/status.js phoneApps) is a row of icons under it; one opens as the
 // screen of a small phone standing in the bar. An icon is picked by what the app is called.
 const ICON = body => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`
+/** @type {[RegExp, string][]} */
 const APP_ICONS = [
   [/传闻|流言|风声|见闻|rumou?rs?|gossip/i, '<path d="M4 6h16v10H10l-4 3.5V16H4z"/><path d="M8 10h8M8 13h5"/>'],
   [/武学|武功|功法|招式|法术|心法|martial|spells?|arts/i, '<path d="M5 19 17.5 6.5c1-1 2.2-1.5 3.5-1.5 0 1.3-.5 2.5-1.5 3.5L7 21"/><path d="m4 16 4 4M3.5 20.5l2-2"/>'],
@@ -991,7 +993,7 @@ export function statusBar(el, whole, state, { previous = null, note = '', collap
   // 四时: the colours of the season, by day or by night, as 模拟经营's board has them (the sheet's .sim-look).
   if (spec.theme === 'seasons') {
     box.classList.add('sim-look')
-    box.dataset.look = `${art?.season ?? seasonIn(groups)}-${['dusk', 'night'].includes(skyOf(groups)) ? 'night' : 'day'}`
+    box.dataset.look = `${art?.season ?? seasonIn(groups)}-${['dusk', 'night'].includes(/** @type {string} */ (skyOf(groups))) ? 'night' : 'day'}`
   }
   if (spec.theme || spec.skin) followPointer(box)
   // Drawn live unless asked not to (a small picture of the look, where the theme's still fallback does).
@@ -1076,6 +1078,9 @@ export function statusBar(el, whole, state, { previous = null, note = '', collap
 /**
  * The choices under the latest reply. Tapping one adds it to the input box (several
  * can go together; tapped again, it comes out); its arrow sends it as it is.
+ * @param el
+ * @param {string[]} items
+ * @param {{ onFill: (text: string) => void, onSend: (text: string) => void, disabled?: boolean, noteOf?: (text: string) => { risk: string, text: string } | null }} options
  */
 export function choiceList(el, items, { onFill, onSend, disabled = false, noteOf = () => null }) {
   return el('div', { class: 'choices', role: 'group', 'aria-label': t`行动选项` }, items.map((text, i) => {

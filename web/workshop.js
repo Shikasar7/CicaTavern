@@ -83,7 +83,7 @@ const blobBase64 = blob => new Promise((resolve, reject) => {
   reader.readAsDataURL(blob)
 })
 
-const TYPE_NAMES = () => ({ card: t`角色卡`, preset: t`预设`, style: t`文风`, worldbook: t`世界书`, regex: t`正则集`, mod: t`mod`, palette: t`界面配色`, theme: t`主题`, look: t`状态栏外观`, genre: t`题材包`, plugin: t`插件` })
+const TYPE_NAMES = () => ({ card: t`角色卡`, preset: t`预设`, style: t`文风`, worldbook: t`世界书`, regex: t`正则集`, mod: t`mod`, palette: t`界面配色`, theme: t`主题`, look: t`状态栏外观`, genre: t`题材包`, plugin: t`插件`, extension: t`扩展` })
 // The visual novel's looks a 主题 may stand on (web/game-look.js lookNames).
 const LOOK_NAMES = () => ({ plain: t`简约`, ink: t`古风`, console: t`怀旧游戏机`, bold: t`撞色`, glass: t`琉璃` })
 /**
@@ -109,7 +109,9 @@ export function dropFile(row, take) {
 
 export const ZONE_NAMES = () => ({ sfw: t`一般向`, 'nsfw-all': t`NSFW 全性向`, 'nsfw-m': t`NSFW 男性向`, 'nsfw-f': t`NSFW 女性向`, abyss: t`深渊区` })
 const FILTER_KEY = 'agentTavernWorkshopKinds'
-const KIND_ORDER = ['card', 'mod', 'plugin', 'preset', 'regex', 'style', 'worldbook', 'theme', 'palette', 'look', 'genre']
+const KIND_ORDER = ['card', 'mod', 'plugin', 'extension', 'preset', 'regex', 'style', 'worldbook', 'theme', 'palette', 'look', 'genre']
+/** The kinds this app has: no 扩展 where it cannot install any (an iPhone's). `status`: the workshop's. */
+export const browseKinds = status => KIND_ORDER.filter(kind => kind !== 'extension' || status?.extensions)
 const ALL_ZONES = ['sfw', 'nsfw-all', 'nsfw-m', 'nsfw-f', 'abyss']
 /**
  * The 分区 the list offers (设计稿第十节 3): 一般向; the three NSFW ones with 成人内容 on; 深渊区 only with it open in 源 too
@@ -124,10 +126,11 @@ export function readWorkshopFilters(storage) {
   return { kinds: clean(saved?.kinds, KIND_ORDER), zones: clean(saved?.zones, ALL_ZONES) }
 }
 
-/** The choices kept, only those of the 分区 offered now (a 只看 NSFW kept while 成人内容 is off would show nothing). */
+/** The choices kept, only those of the 分区 and kinds offered now (a 只看 NSFW kept while 成人内容 is off would show nothing). */
 export function offeredChoices(choices, status) {
   const zones = browseZones(status)
-  return { ...choices, zones: Object.fromEntries(Object.entries(choices.zones ?? {}).filter(([zone]) => zones.includes(zone))) }
+  const kinds = Object.fromEntries(Object.entries(choices.kinds ?? {}).filter(([kind]) => kind !== 'extension' || status?.extensions))
+  return { ...choices, kinds, zones: Object.fromEntries(Object.entries(choices.zones ?? {}).filter(([zone]) => zones.includes(zone))) }
 }
 
 /**
@@ -166,6 +169,8 @@ export function filterWorkshopItems(items, { kinds, zones }) {
  */
 export function installedControls(item, found) {
   const none = { plugin: null, trust: null, closed: null, held: null }
+  // An extension: its switch on this device is its own window's (extensions-window.js switchOf).
+  if (item.type === 'extension') return found && !found.locked ? { ...none, extension: found } : item.locked ? { ...none, closed: t`因为被标为恶意，已在每台设备上停用，不能再打开。` } : none
   if (!found || item.status === 'missing' || !['plugin', 'regex', 'preset'].includes(item.type)) return none
   // Nobody reviewed it: from a third-party source (or a plugin its scan did not pass as reviewed).
   const unreviewed = item.thirdParty === true || (item.type === 'plugin' && found.unreviewed === true)
@@ -229,6 +234,9 @@ export function untrustMarked(items, trust, settled = null) {
 
 // What a mod is, said where one is first seen (plans/19 第八节 3).
 const PLUGIN_ABOUT = () => t`插件是别人写的小程序：在所有对话里运行，可以加按钮、右栏面板和自己的设置页。每个插件都写明了能做什么，应用只让它做写明的事。装上后先关着，到 设置 → 更多 → 插件 里看过再打开。`
+// Only where an extension is shown: nothing more is loaded at the start for those who have none.
+const extensionUses = () => import('/extension-uses.js')
+const EXTENSION_ABOUT = () => t`扩展直接改应用本身，能做的比插件多，也没有插件那样的隔离。这里的扩展都有人读过代码。`
 const MOD_ABOUT = () => t`mod 是给某张卡做的扩展：加人物、地点、事件、图片，也可以替换或关掉卡里原有的内容。装上后随时可以在「已安装」里关掉、调顺序或卸掉，卡会回到原来的样子。`
 const PART_NAMES = () => ({ roster: t`人物表`, sprites: t`立绘和表情`, scenes: t`场景图`, cgs: t`CG`, stickers: t`表情包`, rules: t`游戏规则`, foes: t`敌人图`, skills: t`技能图` })
 const FIELD_NAMES = () => ({ description: t`描述`, personality: t`性格`, scenario: t`场景`, systemPrompt: t`系统提示`, postHistory: t`历史后指令`, depthPrompt: t`角色备注`, firstMes: t`第一条开场` })
@@ -296,11 +304,12 @@ export function sortWorkshopItems(list, sort, lastComments = null) {
  * @param onInstalled - (types) after something was installed, updated or removed: the lists that show it read again.
  * @param onListed - (items, same) whenever what came from the workshop was read: the card list marks those cards, and the
  *   ones imported by hand that are a version the workshop reviewed (same: [{ cardId, id, name, version }]).
+ * @param extensions - () → the extensions' window (extensions-window.js), which installs one and has its switch.
  */
 /** The filters of 浏览 as they start (and as 重置 and 清除筛选 put them back). */
 const noFilters = () => ({ tag: '', rating: '', language: '', scripts: '', feature: '', installable: false, reviewed: false, source: '' })
 
-export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, onListed = () => {}, onDot = () => {}, saveFile = () => {}, publish = null, onReplaced = () => {}, localLists = async () => ({}), trust = null, onDownloads = () => {}, onAssetTask = () => {}, openBin = () => {}, sayDeleted = () => {} }) {
+export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, onListed = () => {}, onDot = () => {}, saveFile = () => {}, publish = null, onReplaced = () => {}, localLists = async () => ({}), trust = null, onDownloads = () => {}, onAssetTask = () => {}, openBin = () => {}, sayDeleted = () => {}, extensions = null }) {
   const dialog = document.getElementById('workshop-dialog')
   const state = {
     status: null,
@@ -365,6 +374,9 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     unread: t`这一版的脚本还没有人工读过，暂时不能安装`,
     'pack-scripts': t`带脚本的内容包还不能从工坊安装`,
     size: t`文件太大`,
+    'no-extensions': t`这个版本的应用不能装扩展`,
+    'third-party-extension': t`第三方源里的扩展没有人替你读过代码，不能从工坊安装。信得过作者的话，向他要 .cicaext 文件自己装`,
+    'needs-extension': t`它要用扩展「${block.item}」：先把那个扩展装上`,
     'mod-version': block.newer ? t`这个 mod 适用「${block.item}」${block.range}，你装的是 ${block.have}，先更新那张卡` : t`这个 mod 适用「${block.item}」${block.range}，你装的是 ${block.have}`,
     'mods-refused': t`「${block.item}」的作者不接受别人做的 mod`,
     'no-remix': t`「${block.item}」的许可不允许改编，别人不能给它做 mod`,
@@ -386,9 +398,10 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       el('p', { class: 'ws-intro-lede', text: t`别人做好、分享出来的角色卡和内容包都在这里。打开前先看一眼它会做什么。` }),
       el('ul', { class: 'ws-intro-points' }, [
         point('browse', t`能做什么`, t`浏览和搜索角色卡、预设、文风、世界书、正则集和插件，一键装上，有新版本时更新。`),
+        state.status?.extensions ? point('shield', t`扩展要多看一眼`, t`扩展直接改应用本身，能读你的所有聊天和密钥。每一版都有人读过代码才上架，用到什么写在它的详情页。`) : null,
         point('net', t`会连哪里`, t`同意之后才联网，走你设好的网络代理。浏览和安装不用登录；装好作品后会匿名记一次安装次数。`),
         point('shield', t`分级`, t`每个条目都标了全年龄、15+ 或 18+。这里只有全年龄和 15+；官方源的每个版本都经过人工审核。`),
-      ]),
+      ].filter(Boolean)),
       el('div', { class: 'ws-intro-settings' }, [
         toggle(show15, t`显示 15+ 内容`, t`有部分轻微暴力、恐怖等描写，但不露骨。`),
       ]),
@@ -559,13 +572,14 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     if (item.revoked) out.push(el('span', { class: 'ws-badge bad', text: t`已下架`, title: item.revoked.note || REVOKE_NAMES()[item.revoked.reason] }))
     else if (item.badge.modified) out.push(el('span', { class: 'ws-badge ok', text: long ? t`已审核的版本，本地有修改` : t`已审核 · 本地改过`, title: t`装的是审核过的版本，之后在本机改过` }))
     else if (item.badge.reviewed) out.push(el('span', { class: 'ws-badge ok', text: t`已审核`, title: t`这个版本经过人工审核：不是搬运、分级准确、符合收录规则。审核时没发现问题，不是担保。` }))
-    if (item.badge.scriptsRead) out.push(el('span', { class: 'ws-badge ok', text: t`脚本已读`, title: t`这一版的脚本经过人工阅读，做的事和列出的能力一致。` }))
+    if (item.badge.scriptsRead) out.push(el('span', { class: 'ws-badge ok', text: item.type === 'extension' ? t`代码已读` : t`脚本已读`, title: item.type === 'extension' ? t`这一版的代码经过人工阅读，确认它会用到列出的这些。` : t`这一版的脚本经过人工阅读，做的事和列出的能力一致。` }))
     if (item.rating !== 'all') out.push(el('span', { class: 'ws-badge rating', text: RATING_NAMES()[item.rating] }))
     for (const code of item.scripts?.uses ?? []) {
       const tag = USES()[code]?.[1]
       if (tag) out.push(el('span', { class: 'ws-badge warn', text: tag }))
     }
-    if (item.scripts && !item.scripts.uses.length) out.push(el('span', { class: 'ws-badge warn', text: t`带脚本` }))
+    if (item.type === 'extension') for (const [code, text] of [['keys', t`用到密钥`], ['net', t`联网`], ['data', t`整机数据`]]) if (item.access[code] !== undefined) out.push(el('span', { class: 'ws-badge warn', text }))
+    if (item.scripts && !item.scripts.uses.length && item.type !== 'extension') out.push(el('span', { class: 'ws-badge warn', text: t`带脚本` }))
     if (item.badge.thirdParty) out.unshift(el('span', { class: 'ws-badge muted', text: t`第三方 · 未审核`, title: t`来自第三方源「${item.sourceName}」，没有经过 CicaTavern 的审核，内容由这个源的维护者负责。` }))
     return el('span', { class: 'ws-badges' }, out)
   }
@@ -646,12 +660,13 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       ...sourceNotes(),
       phone() ? activeLine() : null,
       el('div', { class: 'ws-choices' }, [
-        choiceRow('kinds', t`种类`, KIND_ORDER, TYPE_NAMES(), choices.kinds),
+        choiceRow('kinds', t`种类`, browseKinds(state.status), TYPE_NAMES(), choices.kinds),
         choiceRow('zones', t`分区`, browseZones(state.status), ZONE_NAMES(), choices.zones),
       ]),
       onlyKind === 'theme' ? themePartRow() : null,
       onlyKind === 'mod' ? el('p', { class: 'muted small', text: MOD_ABOUT() }) : null,
       onlyKind === 'plugin' ? el('p', { class: 'muted small', text: PLUGIN_ABOUT() }) : null,
+      onlyKind === 'extension' ? el('p', { class: 'muted small', text: EXTENSION_ABOUT() }) : null,
       filterBar(),
       featured.length ? el('h3', { class: 'ws-section', text: t`推荐` }) : null,
       featured.length ? el('div', { class: 'ws-featured' }, featured.map(tile)) : null,
@@ -697,7 +712,23 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     }))
   }
 
+  /** An extension's 详情: what it uses, by its author's word and the review's reading; never that it can do nothing else. */
+  async function extensionBlock(item) {
+    const { usesList } = await extensionUses()
+    const { tested, source } = item.extension
+    return el('section', { class: 'ws-block' }, [
+      el('h3', { text: t`它会用到什么` }),
+      usesList(el, item),
+      el('p', { class: 'muted', text: t`审核时确认它会用到这些。应用没法强制限制扩展，出了问题可以退回到装它之前。` }),
+      facts([
+        [t`测过的版本`, tested ? t`作者在 CicaTavern ${tested} 上测过` : t`作者没写在哪一版上测过`],
+        source ? [t`源代码`, el('a', { href: source, target: '_blank', rel: 'noopener noreferrer', text: source })] : null,
+      ]),
+    ])
+  }
+
   function scriptsBlock(item) {
+    if (item.type === 'extension') return null
     // A preset, a 文风 or regex that goes into the prompt brings no code of its own, but what it tells the model shapes
     // what the model writes, a reply with a page in it too (第五次复核 Q1, the player's choice 2026-12-05): said as it is.
     // A regex set or a preset may build a page itself (a display regex): that is code for a page, held with its scripts off
@@ -919,8 +950,23 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       if (item.installed.status === 'update') return el('button', { type: 'button', class: 'btn primary', text: t`更新`, onclick: event => runUpdate(item.id, { button: event.currentTarget }) })
       return el('button', { type: 'button', class: 'btn', text: t`已安装 · 查看`, onclick: () => { state.tab = 'installed'; go(null) } })
     }
-    return el('button', { type: 'button', class: 'btn primary', text: t`安装…`, disabled: !item.installable, onclick: () => go({ kind: 'preview', id: item.id }) })
+    return el('button', { type: 'button', class: 'btn primary', text: t`安装…`, disabled: !item.installable, onclick: item.type === 'extension' ? () => installExtension(item.id) : () => go({ kind: 'preview', id: item.id }) })
   }
+
+  /** 安装… on an extension: the extensions' own window (what it is, what it uses, one button), fed from here. */
+  const installExtension = guard(async id => {
+    const p = await api(`/api/workshop/items/${encodeURIComponent(id)}/preview`)
+    if (p.blocks.length) throw Object.assign(new Error(p.blocks[0].text), { status: 400 })
+    const { item } = p
+    ;(await extensions()).installItem({
+      item, replaces: p.replaces, size: size(p.size),
+      also: [...p.deps.map(dep => t`一起装：${TYPE_NAMES()[dep.type]}「${dep.name}」${dep.version}`), ...p.conflicts.map(c => t`和已装的「${c.name}」不能同时用。装上后两个都在，由你决定停用哪个；应用不会替你停用。`)],
+    }, async ({ device, snapshot }) => {
+      const done = await withDownload(null, id, ticket => api(`/api/workshop/items/${encodeURIComponent(id)}/install`, { method: 'POST', body: { device, snapshot, replaceOther: Boolean(p.replaces), ticket } }))
+      if (done) await afterChange(done.installed.map(one => one.type).filter(type => type !== 'extension'))
+      return done
+    })
+  })
 
   /** Label and value pairs as a grid of facts (a value: text, or what to put there). */
   const facts = pairs => el('dl', { class: 'ws-facts' }, pairs.filter(pair => pair && pair[1]).flatMap(([label, value]) => [el('dt', { text: label }), typeof value === 'string' ? el('dd', { text: value }) : el('dd', {}, [value])]))
@@ -971,6 +1017,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       item.counts ? t`装了 ${num(item.counts.installs)} 次` : null,
       item.counts ? t`${num(likesShown(item))} 人喜欢` : null,
     ].filter(Boolean).join(' · ')
+    const extended = item.type === 'extension' ? await extensionBlock(item) : null
     return el('div', { class: 'ws-detail' }, [
       el('header', { class: 'ws-hero' }, [
         thumbBox(item, 'ws-thumb hero'),
@@ -993,6 +1040,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       item.type === 'mod' ? modBlock(item) : null,
       item.type === 'palette' ? paletteBlock(item) : null,
       item.type === 'theme' ? themeBlock(item) : null,
+      extended,
       relatedBlock(item),
       el('section', { class: 'ws-block' }, [
         el('h3', { text: t`版本和内容` }),
@@ -1422,12 +1470,13 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
   /** Each installed plugin, 正则集 and preset as its own window has it: item id → it. Read each time 已安装 is drawn. */
   async function controlsFound(items) {
     const here = type => items.filter(item => item.type === type && item.status !== 'missing')
-    const [plugins, sets, presets] = await Promise.all([
+    const [plugins, sets, presets, extended] = await Promise.all([
       here('plugin').length ? api('/api/plugins').catch(() => []) : [],
       here('regex').length ? api('/api/regex').then(list => list.sets ?? []).catch(() => []) : [],
       Promise.all(here('preset').map(item => api(`/api/presets/${encodeURIComponent(item.localId)}`).catch(() => null))),
+      here('extension').length ? extensions().then(window => window.read()).then(view => view.items).catch(() => []) : [],
     ])
-    const lists = { plugin: plugins, regex: sets, preset: presets }
+    const lists = { plugin: plugins, regex: sets, preset: presets, extension: extended }
     return new Map(items.map(item => [item.id, (lists[item.type] ?? []).find(one => one?.id === item.localId) ?? null]))
   }
   /** A plugin's switch in its row: 设置 → 插件's own way (plugins.js switchPlugin), then everything that shows it follows. */
@@ -1463,11 +1512,15 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
   async function installedView() {
     const data = state.installed ?? { items: [] }
     // A plugin's switch and the trust cards: the state as it is now, and the code that draws them (loaded only for these).
-    const found = data.items.some(item => ['plugin', 'regex', 'preset'].includes(item.type)) ? await controlsFound(data.items) : new Map()
+    const found = data.items.some(item => ['plugin', 'regex', 'preset', 'extension'].includes(item.type)) ? await controlsFound(data.items) : new Map()
     const controls = new Map(data.items.map(item => [item.id, installedControls(item, found.get(item.id))]))
     const kit = [...controls.values()].some(one => one.plugin || one.trust)
       ? await Promise.all([import('/regex.js'), import('/plugins.js')]).then(([regex, plugins]) => ({ workshopTrustRow: regex.workshopTrustRow, switchPlugin: plugins.switchPlugin })).catch(() => null)
       : null
+    const { moreUses } = data.items.some(item => item.more) ? await extensionUses() : {}
+    const extensionWindow = [...controls.values()].some(one => one.extension) ? await extensions() : null
+    /** An extension's switch on this device, as its own window has it. */
+    const extensionSwitch = found => el('label', { class: `ws-inst-switch${found.on ? ' on' : ''}`, title: t`只管这台设备` }, [extensionWindow.switchOf(found, { after: () => renderBody() }), el('span', { text: found.on ? t`开着` : t`关着` })])
     // 正则集 and 世界书: on which cards (they do nothing on none).
     const attach = data.items.some(item => ATTACH_KINDS.includes(item.type) && item.status !== 'missing') ? await attachState() : null
     const cardsOn = item => attach?.on.get(`${item.type}|${item.localId}`) ?? []
@@ -1526,7 +1579,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
           name: item.name,
           chips: rowChips(item),
           line: rowLine(item, meta, held ? { text: t`你仍然信任着它`, tone: 'bad' } : loose ? { text: t`还没挂到卡上`, tone: 'warn' } : null),
-          control: kit && controls.get(item.id).plugin ? pluginSwitch(controls.get(item.id).plugin, kit.switchPlugin) : null,
+          control: kit && controls.get(item.id).plugin ? pluginSwitch(controls.get(item.id).plugin, kit.switchPlugin) : controls.get(item.id).extension ? extensionSwitch(controls.get(item.id).extension) : null,
           body: [
             el('div', { class: 'ws-tile-meta', text: meta }),
             item.revoked ? el('p', { class: 'ws-inst-note bad', text: t`已从工坊下架：${REVOKE_NAMES()[item.revoked.reason]}。${item.revoked.note}${item.revoked.reason === 'malicious' ? '' : t` 已装的照常能用，不再有更新。`}` }) : null,
@@ -1535,6 +1588,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
             // Text that may lead the model to write a page with a script (专门复核 W3, a known limit), read from its file.
             item.promptCode?.count ? el('p', { class: 'ws-inst-note muted', text: t`这里有些文字可能让模型写出带脚本的界面。` }) : null,
             hasUpdate(item) ? changesBlock(item) : null,
+            hasUpdate(item) && item.more ? el('p', { class: 'ws-inst-note warn', text: t`新版本多用到：${moreUses(item.more).join(t`；`)}` }) : null,
             item.stale ? el('p', { class: 'ws-inst-note muted', text: t`清单已过期，下架的消息可能不是最新的。` }) : null,
             attachable(item) ? el('p', { class: `ws-inst-note${cardsOn(item).length ? ' muted' : ' warn'}`, text: cardsOn(item).length ? t`挂在 ${cardsOn(item).length} 张卡上` : t`还没挂到卡上：挂上的卡才会用它。` }) : null,
             controls.get(item.id).closed ? el('p', { class: 'ws-inst-note muted', text: controls.get(item.id).closed }) : null,
@@ -1554,6 +1608,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
               item.back && !item.revoked ? el('button', { type: 'button', class: 'btn small', text: t`退回 ${item.back}`, onclick: event => runUpdate(item.id, { back: true, button: event.currentTarget }) }) : null,
               attachable(item) ? el('button', { type: 'button', class: `btn small${cardsOn(item).length ? ' ghost' : ' primary'}`, text: cardsOn(item).length ? t`改挂到哪些卡…` : t`挂到卡上…`, onclick: guard(() => attachDialog(item.type, item.localId, item.label || item.name)) }) : null,
               !item.revoked && item.status !== 'gone' ? el('button', { type: 'button', class: 'btn small ghost', text: t`详情`, onclick: () => browseDetail(item.id) }) : null,
+              item.type === 'extension' ? el('button', { type: 'button', class: 'btn small ghost', text: t`管理`, title: t`设置 → 更多 → 扩展：退回、设置页、出错记录`, onclick: guard(async () => { dialog.close(); await (await extensions()).open() }) }) : null,
               item.type === 'card' && item.status !== 'gone' && state.items.some(one => one.type === 'mod' && one.for.id === item.id) ? el('button', { type: 'button', class: 'btn small ghost', text: t`找 mod`, onclick: () => { state.tab = 'browse'; state.quickKind = 'mod'; state.query = cardNameOf(item.id); state.view = null; render() } }) : null,
               el('button', { type: 'button', class: 'btn small ghost danger', text: t`删除`, onclick: guard(() => removeItem(item)) }),
             ]),
@@ -1777,11 +1832,14 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     const what = item.adopted ? t`「${item.name}」和你原来就有的一项相同，只去掉工坊的记录，不删它。`
       : item.type === 'mod' ? t`卸载 mod「${item.name}」？「${item.cardLabel}」会回到没装它的样子。`
       : item.type === 'plugin' ? t`删除插件「${name}」？localStorage 和所有对话的分批数据都会删除，请先在插件管理里导出。`
+      // Said after, with 撤销, as in its own window.
+      : item.type === 'extension' ? ''
       : BINNED.includes(item.type) ? '' : t`删除${TYPE_NAMES()[item.type]}「${name}」？`
     if (what && !confirm(what)) return
     const done = await answered(answers => api(`/api/workshop/installed/${encodeURIComponent(item.id)}`, { method: 'DELETE', body: answers }), item.cardLabel ?? item.name, { modsOnly: true })
     if (!done) return
     await afterChange([item.type])
+    if (item.type === 'extension') return (await extensions()).sayDeleted(item.localId, name)
     if (done.changeId) return sayDeleted({ text: t`已删除「${name}」，在回收站里留 30 天。还原后是你自己的一份，不再收到工坊的更新`, changeId: done.changeId })
     toast(item.type === 'mod' ? t`已卸载「${item.name}」` : t`已删除「${item.name}」`)
   }
@@ -1858,7 +1916,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
   }
 
   async function answered(send, name, { isCard = false, modsOnly = false } = {}) {
-    const answers = { choice: null, confirmMore: false }
+    const answers = { choice: null, confirmMore: false, snapshot: true }
     for (;;) {
       try {
         return await send(answers)
@@ -1869,6 +1927,10 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
         } else if (error.needsConfirm && !answers.confirmMore) {
           if (!(await askMore(name, error.more))) return null
           answers.confirmMore = true
+        } else if (error.code === 'snapshot-failed' && answers.snapshot) {
+          // An extension's: what its own window says when it is installed.
+          if (!confirm(t`${error.message}。仍然更新的话，以后就不能退回到更新它之前。要继续吗？`)) return null
+          answers.snapshot = false
         } else throw error
       }
     }
@@ -1911,7 +1973,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     const fromUpdates = state.installedFilter === 'update'
     const { updated, skipped } = await api('/api/workshop/update-all', { method: 'POST', body: { except: (state.installed?.items ?? []).filter(one => hasUpdate(one) && !wantsUpdate(one)).map(one => one.id) } })
     for (const one of updated) state.justUpdated.add(one.id)
-    await afterChange(['card', 'preset', 'style', 'worldbook', 'regex', 'plugin', 'mod'])
+    await afterChange(['card', 'preset', 'style', 'worldbook', 'regex', 'plugin', 'mod', ...(updated.some(one => itemNamed(one.id)?.type === 'extension') ? ['extension'] : [])])
     // Nothing left to update from 有更新: 全部 with 「都是最新的了」, set here from the list just read, not by whichever
     // drawing comes first (a line of the sheet clicked before the list was drawn again put the strip on 全部 already).
     if (fromUpdates && !(state.installed?.items ?? []).some(wantsUpdate)) {
@@ -1964,13 +2026,17 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
   }
 
   async function undo() {
+    const extended = (state.installed?.undo?.ids ?? []).some(id => itemNamed(id)?.type === 'extension')
     const { removed } = await api('/api/workshop/undo', { method: 'POST' })
-    await afterChange(['card', 'preset', 'style', 'worldbook', 'regex'])
+    await afterChange(['card', 'preset', 'style', 'worldbook', 'regex', ...(extended ? ['extension'] : [])])
     toast(t`已撤销，拿掉了 ${removed.length} 项`)
   }
 
 /** A newer version's code can do more (plans/19 第八节 2.4): true to go on, false to stay on the one installed. */
-  function askMore(name, more) {
+  async function askMore(name, more) {
+    // An extension's is what its author wrote and the review checked: nothing holds it to that, and nothing asks later.
+    const uses = Array.isArray(more?.access)
+    const { moreUses } = uses ? await extensionUses() : {}
     return new Promise(resolve => {
       const box = el('dialog', { class: 'dialog ws-choice' })
       const done = value => {
@@ -1983,13 +2049,13 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
         done(false)
       })
       box.append(
-        el('h2', { text: t`「${name}」的新版本能做的事变多了` }),
-        el('ul', {}, [
+        el('h2', { text: uses ? t`「${name}」的新版本会多用到这些` : t`「${name}」的新版本能做的事变多了` }),
+        el('ul', {}, uses ? moreUses(more).map(text => el('li', { text })) : [
           ...(more?.code ? [el('li', { text: t`带了脚本（现在的版本没有）` })] : []),
           ...(more?.uses ?? []).map(code => el('li', { text: USES()[code]?.[0] ?? code })),
           ...(more?.hosts ?? []).map(host => el('li', { text: t`连接 ${host}` })),
         ]),
-        el('p', { class: 'muted small', text: t`更新后，你以前的选择都照旧；新多出来的会花钱或替你发送的事，第一次用到时再问你。` }),
+        el('p', { class: 'muted small', text: uses ? t`审核时确认它会用到这些。应用没法强制限制扩展，不想要就留在现在的版本。` : t`更新后，你以前的选择都照旧；新多出来的会花钱或替你发送的事，第一次用到时再问你。` }),
         el('div', { class: 'ws-choice-list' }, [
           el('button', { type: 'button', class: 'btn', text: t`同意，更新`, onclick: () => done(true) }),
           el('button', { type: 'button', class: 'btn primary', text: t`留在现在的版本`, onclick: () => done(false) }),
@@ -2074,6 +2140,15 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     // A mod changes its card.
     onInstalled(types.map(type => (type === 'mod' ? 'card' : type)))
     render()
+  }
+
+  /** An extension deleted, brought back or replaced by a file in its own window: the lists here follow. */
+  async function installedElsewhere() {
+    if (!state.installed) return
+    setInstalled(await api('/api/workshop/installed'))
+    const catalog = await api('/api/workshop/catalog?cached=1').catch(() => null)
+    if (catalog?.items) takeItems(catalog.items)
+    if (dialog.open) render()
   }
 
   /** 恶意 下架 of something installed: said once. */
@@ -2205,6 +2280,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     openItem: id => (state.items.some(one => one.id === id) ? browseDetail(id) : (state.tab = 'installed', state.view = null, render())),
     retry: task => {
       if (task.kind !== 'install') return runUpdate(task.itemId, { back: task.kind === 'rollback' })
+      if (itemNamed(task.itemId)?.type === 'extension') return installExtension(task.itemId)
       const again = installs.get(task.itemId)
       if (again) return again()
       state.tab = 'browse'
@@ -2215,7 +2291,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       // One this page did not ask for (the app was loaded again since): what it changed is read here.
       for (const task of ended) if (task.kind === 'assets') onAssetTask(task)
       const strange = ended.filter(task => task.kind !== 'assets' && task.state === 'done' && !ownTickets.has(task.ticket))
-      if (strange.length) return afterChange(['card', 'preset', 'style', 'worldbook', 'regex', 'plugin', 'mod']).catch(() => {})
+      if (strange.length) return afterChange(['card', 'preset', 'style', 'worldbook', 'regex', 'plugin', 'mod', ...(strange.some(task => itemNamed(task.itemId)?.type === 'extension') ? ['extension'] : [])]).catch(() => {})
       if (!dialog.open || !state.status?.agreed) return
       // The install page keeps what is ticked on it; come back to, it shows the button of the one under way: drawn anew.
       if (state.view?.kind === 'preview') return body?.querySelector('.ws-task-btn') && ended.length ? renderBody() : null
@@ -2351,7 +2427,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     if (!bar) return
     if (!phone() || state.tab !== 'browse' || state.view || !state.status?.agreed) return bar.replaceChildren()
     const left = bar.querySelector('.ws-kind-strip')?.scrollLeft ?? 0
-    const strip = el('div', { class: 'ws-kind-strip' }, [choiceRow('kinds', t`种类`, KIND_ORDER, TYPE_NAMES(), browseChoices().kinds)])
+    const strip = el('div', { class: 'ws-kind-strip' }, [choiceRow('kinds', t`种类`, browseKinds(state.status), TYPE_NAMES(), browseChoices().kinds)])
     bar.replaceChildren(strip)
     strip.scrollLeft = left
   }
@@ -3233,7 +3309,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
 
   // ─── 发布 (the player's ask, 2026-12-06): publish from the workshop itself ──────────────
   // What can be published here, in this order (a mod is made from a card's ⋯, a 配色 or 外观 from their own windows).
-  const PUBLISH_KINDS = ['card', 'plugin', 'preset', 'style', 'worldbook', 'regex', 'theme']
+  const PUBLISH_KINDS = ['card', 'plugin', 'extension', 'preset', 'style', 'worldbook', 'regex', 'theme']
 
   /** The 发布 button and 我的发布 lead here; not logged in, the login comes first and then this page. */
   const openPublish = guard(() => requireLogin(async () => {
@@ -3259,7 +3335,8 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     // What came from the workshop is someone else's: not offered (cards and plugins are left out in app.js).
     const installed = state.installed ?? await api('/api/workshop/installed').catch(() => ({ items: [] }))
     const theirs = new Set((installed.items ?? []).map(one => `${one.type}|${one.localId}`))
-    const kind = PUBLISH_KINDS.includes(state.publishKind) ? state.publishKind : 'card'
+    const kindsHere = PUBLISH_KINDS.filter(one => one !== 'extension' || state.status?.extensions)
+    const kind = kindsHere.includes(state.publishKind) ? state.publishKind : 'card'
     const query = (state.publishQuery ?? '').trim().toLowerCase()
     const all = (lists[kind] ?? []).filter(one => !theirs.has(`${kind}|${one.id}`))
     const list = query ? all.filter(one => String(one.name).toLowerCase().includes(query)) : all
@@ -3297,7 +3374,11 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
           update ? fileButton(update, 'btn ghost') : null,
           el('button', {
             type: 'button', class: `btn${status ? '' : ' primary'}`, text: status ? t`发布新版本…` : t`发布…`,
-            onclick: () => publish?.open({ type: kind, localId: one.id, ...(one.picture ? { avatar: one.picture } : {}) }),
+            onclick: guard(async () => {
+              // As it is installed, whatever file was picked for it before.
+              if (kind === 'extension' && one.installed) await api('/api/workshop/publish/extension', { method: 'POST', body: { id: one.id } })
+              return publish?.open({ type: kind, localId: one.id, ...(one.picture ? { avatar: one.picture } : {}) })
+            }),
           }),
         ]),
       ])
@@ -3308,7 +3389,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       el('h2', { class: 'ws-page-title', text: t`发布作品` }),
       creatorKitBlock(),
       el('p', { class: 'muted', text: t`选一样自己的东西，接着填介绍、分级和许可，交给工坊审核。审核通过后才会上架。` }),
-      el('div', { class: 'ws-choice-row', role: 'group', 'aria-label': t`要发布什么` }, PUBLISH_KINDS.map(key => el('button', {
+      el('div', { class: 'ws-choice-row', role: 'group', 'aria-label': t`要发布什么` }, kindsHere.map(key => el('button', {
         type: 'button', class: 'btn small ghost ws-choice', 'aria-pressed': key === kind ? 'true' : 'false',
         text: `${TYPE_NAMES()[key]} ${(lists[key] ?? []).filter(one => !theirs.has(`${key}|${one.id}`)).length}`,
         onclick: () => {
@@ -3317,6 +3398,10 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
           renderBody()
         },
       }))),
+      kind === 'extension' ? el('div', { class: 'ws-block' }, [
+        el('p', { text: t`这里只收源码公开、自己写的代码不超过约 5000 行的扩展：审核时会有人把代码全部读完，所以比别的种类慢。超过的先来问。` }),
+        el('div', { class: 'row' }, [el('button', { type: 'button', class: 'btn', text: t`选 .cicaext 文件…`, onclick: pickExtension })]),
+      ]) : null,
       all.length > 6 ? el('div', { class: 'ws-publish-search' }, [search]) : null,
       list.length
         ? el('ul', { class: 'ws-picks' }, list.map(row))
@@ -3350,7 +3435,27 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       ]),
     ])
   }
+  /** A .cicaext picked to be published; it need not be installed here. */
+  function pickExtension() {
+    const input = el('input', { type: 'file', accept: '.cicaext,.zip', hidden: true })
+    input.addEventListener('change', guard(async () => {
+      const [file] = input.files
+      input.remove()
+      if (!file) return
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+        reader.onerror = () => reject(reader.error)
+        reader.readAsDataURL(file)
+      })
+      const { localId } = await api('/api/workshop/publish/extension', { method: 'POST', body: { data } })
+      publish?.open({ type: 'extension', localId })
+    }))
+    document.body.append(input)
+    input.click()
+  }
   const PUBLISH_EMPTY = () => ({
+    extension: t`还没有自己的扩展。选一个 .cicaext 文件，或者先从文件装上。`,
     card: t`还没有自己的角色卡。导入或用「创作角色卡」做一张以后，就能在这里发布。`,
     plugin: t`还没有自己的插件。从文件装进来的插件才能在这里发布。`,
     preset: t`还没有预设。`,
@@ -3520,7 +3625,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     return el('button', {
       type: 'button', class: `${cls} ws-from-file`, text: t`选文件更新…`, title: t`选新版的文件，换掉本机这一份（旧的留备份），接着发布更新。也可以把文件拖到这一行上`,
       onclick: () => {
-        const input = el('input', { type: 'file', accept: '.json,.png,.cicapack,.zip,.charx,.txt,.md,application/json,image/png,application/zip,text/plain', hidden: true })
+        const input = el('input', { type: 'file', accept: '.json,.png,.cicapack,.cicaext,.zip,.charx,.txt,.md,application/json,image/png,application/zip,text/plain', hidden: true })
         input.addEventListener('change', () => {
           const [file] = input.files
           input.remove()
@@ -4125,7 +4230,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     badge.textContent = name
   }
 
-  return { open: guard(open), openLit: guard(openLit), openItem: guard(openItem), checkAtStart: () => checkAtStart().catch(() => {}), login: then => askLogin(then), installModFile, watchDownloads: () => downloads.watch(), openAssets: downloads.openAssets,
+  return { open: guard(open), openLit: guard(openLit), openItem: guard(openItem), checkAtStart: () => checkAtStart().catch(() => {}), login: then => askLogin(then), installModFile, installedElsewhere: () => installedElsewhere().catch(() => {}), watchDownloads: () => downloads.watch(), openAssets: downloads.openAssets,
     assetStarted: async ticket => {
       downloads.started()
       await downloads.watch()

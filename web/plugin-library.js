@@ -1,3 +1,4 @@
+// @ts-check
 // What a plugin may do across cards and chats (CicaTavern.navigation, .library, .ui.open): read the lists, go somewhere,
 // open one of the app's windows, put cards in order. Asked by its overlay (web/plugin-overlays.js) and by its other
 // frames (web/app.js pluginReach). Listed when it is installed and on from then; the player turns them off in its 权限.
@@ -147,7 +148,8 @@ export function initLibrary({ api, plugins, chosen, cards, current, pending, sel
       const patch = {}, lines = []
       for (const [key, setting] of Object.entries(change)) {
         if (key === 'group' && typeof setting === 'string' && setting.length <= 40) {
-          patch.group = setting.trim()
+          // As the server keeps it (server/cards.mjs cleanGroup): the player is asked about the name the group will have.
+          patch.group = setting.replace(/\s+/g, ' ').trim().slice(0, 30)
           lines.push(patch.group ? t`移到分组「${patch.group}」` : t`移出分组`)
         } else if (key === 'favorite' && typeof setting === 'boolean') {
           patch.favorite = setting

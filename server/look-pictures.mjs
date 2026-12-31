@@ -1,3 +1,4 @@
+// @ts-check
 // 外观的图: the pictures a card's 定制外观 may name (web/shared/status.js LOOK_TOKEN). A look names a picture by a
 // variable (--pic-scene-15d494); this keeps the files the variables are filled with, in cards/<id>/look/, and their
 // list in cards/<id>/look.json: { pictures: { token: { file, at, kind, from?, prompt?, backend? } } }.

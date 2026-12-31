@@ -6,6 +6,7 @@
 // The code cuts the text, keeps the names apart and puts the book together; the model reads a stretch and writes what
 // is in it, and at the end makes one entry of the notes a name gathered over many stretches.
 import { readFile, rm, writeFile } from 'node:fs/promises'
+import { workModel } from '../story-session.mjs'
 import { estimateTokens } from '../context.mjs'
 import { msg } from '../i18n.mjs'
 import { estimateCost } from '../models.mjs'
@@ -574,7 +575,7 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
     // The text (up to 15 MB) only for stretches cut before they carried their tokens: the page asks every few seconds.
     const text = session.stretches.every(stretch => stretch.tokens != null) ? '' : await readText()
     const limit = Math.min(session.limit || session.stretches.length, session.stretches.length)
-    const ref = session.model || (await store.getSettings()).model || ''
+    const ref = session.model || await workModel(store)
     const ready = isProviderRef(ref)
     const estimate = novelEstimate(text, session.stretches.slice(0, limit), Math.min(session.done, limit))
     // What is past the part asked for: said when that part is read, for going on to the end.

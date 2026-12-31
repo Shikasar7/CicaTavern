@@ -536,7 +536,7 @@ test('while it goes up: how much, how fast and how long still by the button, and
     const parts = []
     for await (const part of req) {
       parts.push(part)
-      if (req.method === 'PUT') await new Promise(resolve => setTimeout(resolve, 60))
+      if (req.method === 'PUT') await new Promise(resolve => setTimeout(resolve, 90))
     }
     const { host, connection, ...headers } = req.headers
     const answer = await fetch(new URL(req.url, backend.url), { method: req.method, headers, ...(parts.length ? { body: Buffer.concat(parts) } : {}) })

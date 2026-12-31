@@ -70,7 +70,7 @@ test('发布: lazy import retries a rejected URL; cancellation, switching and ra
   await page.click(`#card-list li[data-id="${other}"]`)
   await page.until(`document.querySelector('#card-list li.active[data-id="${other}"]')`)
   // The loading notice gives way to the reason no window came.
-  await page.until(switching + " && !document.querySelector('#toast button')")
+  await page.until(switching + " && !document.querySelector('#toast .toast-link')")
   await page.evaluate(publish(ids[1]) + ';' + publish(ids[0]))
   await page.until(loading)
   assert.equal(imports.length, 2)

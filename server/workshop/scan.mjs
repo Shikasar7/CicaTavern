@@ -1,3 +1,4 @@
+// @ts-check
 // 工坊 M2 (plans/19 第八节 2): what a card's code can do, read from the code itself. The source tool writes it into
 // an item's `scripts`; the app reads the file again when it installs and takes the union of both, so a source
 // cannot leave an ability out. A reading of the code, not a proof: it errs towards listing an ability.
@@ -10,7 +11,7 @@ import { stylesInFile } from '../../web/shared/personas.js'
 import { PRESET_FORMAT } from '../presets.mjs'
 import { pullsPage } from '../../web/shared/frame-libraries.js'
 import { HTML_LIKE } from '../../web/shared/regex.js'
-import { registersCommands, registersTransport, scriptKind } from '../helper-scripts.mjs'
+import { registersBackground, registersCommands, registersRecall, registersTransport, scriptKind } from '../helper-scripts.mjs'
 import { SLASH_INPUT, SLASH_NEEDS, SLASH_SENDS } from '../../web/shared/th-api.js'
 import { ABILITIES, abilityFor } from '../../web/shared/abilities.js'
 import { cleanBoard } from '../../web/shared/sim/archetypes.js'
@@ -157,14 +158,16 @@ const BRACKET_NAME = /\[\s*(['"`])([A-Za-z_$][\w$]*)\1\s*\]/g
 // One of CicaTavern's groups by its name, taken out of it too (`const { presets, books = null } = window.CicaTavern`), or one of Tavern Helper's functions.
 const TAKEN = String.raw`(?:[^{}]|\{[^{}]{0,200}\}){0,300}`
 const librarySign = (group, helper) => new RegExp(String.raw`\bCicaTavern\s*(?:\?\.|\.)\s*${group}\b|\{${TAKEN}\b${group}\b${TAKEN}\}\s*=\s*(?:\(\s*)?(?:(?:window|globalThis|self|top|parent)\s*(?:\?\.|\.)\s*)*CicaTavern\b|${helper.source}`)
+// SillyTavern's own way to its presets (web/compat.js presetManager); its manager of reasoning formats is the card's.
+const ST_PRESETS = /\bgetPresetManager\s*(?:\?\.\s*)?\((?!\s*(['"`])reasoning\1)/
 
 // Functions by name. Every one whose request is checked when it runs (shared/th-api.js frameNeed, sandboxNeed) is here
 // under that ability (test/plugin-needs-scan.test.mjs runs them all and compares).
 const SIGNS = {
   vars: /\b(getVariables|replaceVariables|insertOrAssignVariables|insertVariables|updateVariablesWith|deleteVariable|getAllVariables|Mvu\s*\.|chatMetadata|(?:set|get|add|inc|dec|flush)(?:global)?var)\b/,
   messages: /\bCicaTavern\s*(?:\?\.|\.)\s*chat\s*(?:\?\.|\.)\s*(?:addVersion|showVersion)\b|\bCicaTavern\s*(?:\?\.|\.)\s*memory\s*(?:\?\.|\.)\s*turns\b|\b(getChatMessages|setChatMessages?|deleteChatMessages|createChatMessages|rotateChatMessages|refreshOneMessage|formatAsDisplayedMessage|getLastMessageId)\b/,
-  book: /\b((?:get|set|create|replace|update|delete)Lorebook\w*|(?:get|create|createOrReplace|replace|update|delete)Worldbook\w*|getCharWorldbookNames|rebind(?:Char|Chat)Worldbooks?|setChatLorebook|getOrCreateChat(?:Lorebook|Worldbook)|replaceTavernRegexes|updateTavernRegexesWith|getTavernRegexes|formatAsTavernRegexedString)\b/,
-  preset: /\b(loadPreset|createPreset|createOrReplacePreset|replacePreset|updatePresetWith|setPreset|deletePreset|renamePreset)\b/,
+  book: /\b((?:get|set|create|replace|update|delete)Lorebook\w*|(?:get|create|createOrReplace|replace|update|delete)Worldbook\w*|getCharWorldbookNames|rebind(?:Char|Chat)Worldbooks?|setChatLorebook|getOrCreateChat(?:Lorebook|Worldbook)|replaceTavernRegexes|updateTavernRegexesWith|getTavernRegexes|formatAsTavernRegexedString|loadWorldInfo|saveWorldInfo)\b/,
+  preset: new RegExp(String.raw`\b(?:loadPreset|createPreset|createOrReplacePreset|replacePreset|updatePresetWith|setPreset|deletePreset|renamePreset)\b|${ST_PRESETS.source}`),
   // SillyTavern's events around the request (server/page-request.mjs), by their constants or their names.
   request: /\b(?:CHAT_COMPLETION_(?:PROMPT|SETTINGS)_READY|GENERATE_AFTER_DATA|chat_completion_(?:prompt|settings)_ready|generate_after_data)\b/,
   inject: /\b(injectPrompts|uninjectPrompts|setExtensionPrompt|(?:un)?registerMacroLike)\b/,
@@ -187,12 +190,14 @@ const SIGNS = {
   system: /\bCicaTavern\s*(?:\?\.|\.)\s*(?:context|memory|vn)\b|\bCicaTavern\s*(?:\?\.|\.)\s*chat\s*(?:\?\.|\.)\s*info\b|\bCicaTavern\s*(?:\?\.|\.)\s*voice\s*(?:\?\.|\.)\s*onSpeak\b/,
   history: /\bgetChatHistory(?:Brief|Detail)\b|\bCicaTavern\s*(?:\?\.|\.)\s*chat\s*(?:\?\.|\.)\s*messages\b/,
   memoryWrite: /\bCicaTavern\s*(?:\?\.|\.)\s*memory\s*(?:\?\.|\.)\s*(?:add|update|remove)\b/,
+  // Writing the story archive (web/plugin-compaction.js): no function of Tavern Helper's does.
+  compact: librarySign('compaction', /(?!)/),
   // The player's library (server/library-writes.mjs): CicaTavern's four groups (librarySign); of Tavern Helper's functions the writes, and
-  // reading a persona or a card other than the chat's own.
-  presets: librarySign('presets', /\b(?:loadPreset|createPreset|createOrReplacePreset|replacePreset|updatePresetWith|setPreset|deletePreset|renamePreset|importRawPreset)\b/),
+  // reading a persona or a card other than the chat's own; and SillyTavern's own ways to the same.
+  presets: librarySign('presets', new RegExp(String.raw`\b(?:loadPreset|createPreset|createOrReplacePreset|replacePreset|updatePresetWith|setPreset|deletePreset|renamePreset|importRawPreset)\b|${ST_PRESETS.source}`)),
   personas: librarySign('personas', /\b(?:createPersona|createOrReplacePersona|replacePersona|updatePersonaWith|deletePersona)\b|\bgetPersona\s*\(\s*(?!\)|(['"`])(?:current|user)?\1)/),
-  characters: librarySign('characters', /\b(?:createCharacter|createOrReplaceCharacter|replaceCharacter|updateCharacterWith|deleteCharacter|importRawCharacter|importRawChat)\b|\bgetCharacter\s*\(\s*(?!\)|(['"`])(?:current)?\1)/),
-  books: librarySign('books', /\b(?:deleteWorldbook|deleteLorebook|rebindGlobalWorldbooks|rebindCharWorldbooks|setCurrentCharLorebooks|setLorebookSettings|importRawWorldbook)\b/),
+  characters: librarySign('characters', /\b(?:createCharacter|createOrReplaceCharacter|replaceCharacter|updateCharacterWith|deleteCharacter|importRawCharacter|importRawChat)\b|\bgetCharacter\s*\(\s*(?!\)|(['"`])(?:current)?\1)|\bwriteExtensionField(?:Bulk)?\b/),
+  books: librarySign('books', /\b(?:deleteWorldbook|deleteLorebook|rebindGlobalWorldbooks|rebindCharWorldbooks|setCurrentCharLorebooks|setLorebookSettings|importRawWorldbook|loadWorldInfo|saveWorldInfo)\b/),
 }
 
 // What a plugin reaches across cards and chats (web/plugin-library.js). Its overlay's presence declares overlay itself
@@ -525,7 +530,7 @@ export function scanCard(raw) {
 }
 
 /** What pieces of code ([{ where, name, code }]) can do, as scanCard says of a card's; null for none. */
-/** @param plugin - a plugin's pieces: only a plugin's code may have `transport` (a card's or preset's same call is not one). */
+/** @param plugin - a plugin's pieces: only a plugin's code may have `transport`, `recall` and `background` (a card's or preset's same call is not one). */
 export function scanPieces(pieces, { card = false, plugin = false } = {}) {
   if (!pieces.length) return null
   const all = pieces.map(piece => piece.code).join('\n')
@@ -538,6 +543,8 @@ export function scanPieces(pieces, { card = false, plugin = false } = {}) {
   const signed = code => code === 'remote' ? pieces.some(piece => loadsRemoteCode(piece.code))
     : OVERLAY_SIGNS[code] ? OVERLAY_SIGNS[code].test(overlayCode) || (plugin && reached.includes(code))
     : code === 'transport' ? pieces.some(piece => piece.where === 'script' && registersTransport(piece.code))
+    : code === 'recall' ? pieces.some(piece => piece.where === 'script' && registersRecall(piece.code))
+    : code === 'background' ? pieces.some(piece => piece.where === 'script' && registersBackground(piece.code))
     : Boolean(SIGNS[code]?.test(plain)) || Boolean(SLASH_SIGNS[code] && slashTexts.some(text => SLASH_SIGNS[code].test(text))) || (code === 'send' && clicksSend(plain))
   const writesInput = (writesInputBox(plain) || slashTexts.some(text => INPUT_SLASH.test(text))) && !signed('send')
   // An ability only a card's (or a plugin's) code has is not one of other code's, however it reads.
@@ -550,8 +557,9 @@ export function scanPieces(pieces, { card = false, plugin = false } = {}) {
   // events and leaves the page alone, and is no MVU, no schema and no loader). Listening to an event is not that: a
   // scoreboard listening to messages runs on the page (the plugin guide's finding); a registerMvuSchema or a short loader
   // does not run there either (the reviewer's 第 7 条, 2026-12-06).
-  // A plugin's request hooks (kind 'transport') run on the server too; a card's or preset's run nowhere.
-  const server = scripts.filter(piece => scriptKind(piece.name, piece.code) === 'hooks' || (plugin && scriptKind(piece.name, piece.code) === 'transport')).length
+  // A plugin's request hooks (kind 'transport'), what picks its memories (kind 'recall') and its background tasks (kind
+  // 'background') run on the server too; a card's or preset's run nowhere.
+  const server = scripts.filter(piece => scriptKind(piece.name, piece.code) === 'hooks' || (plugin && ['transport', 'recall', 'background'].includes(scriptKind(piece.name, piece.code)))).length
   return {
     count: pieces.length,
     server,

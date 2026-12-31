@@ -17,7 +17,8 @@ const LEAD = 0.5 // of them above the top of the view, the rest below
 const REFLOW_MS = 400
 
 // reveal draws the round requested; latest returns to the live tail.
-export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reveal = () => false, latest = () => false }) {
+// instead: opens something else in its place (a book's 目录), true when it did.
+export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reveal = () => false, latest = () => false, instead = () => false }) {
   const box = $('transcript')
   const rail = $('rail')
   const track = rail.querySelector('.rail-track')
@@ -573,6 +574,7 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
   const isOpen = () => !panel.hidden
 
   function open() {
+    if (instead()) return
     if (!getChat() || !state.all.length) return
     panel.hidden = false
     panel.classList.remove('enter')

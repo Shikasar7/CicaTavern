@@ -1,9 +1,11 @@
 // 多端同步 (设置 → 更多 → 多端同步, plans/36): paired devices on one local network keep the same cards, chats, books,
-// presets, lists and settings. A computer may let others connect (its own port, channel.mjs); the phone app only
-// connects out. Whoever connects runs the sync: both sides' items by fingerprint against the base (what both had at
-// the last sync, kept per partner), one side changed → that change goes over; both changed → a chat merges into
+// presets, lists and settings. A computer may let others connect (its own port, channel.mjs); the phone app does while
+// it shows a pairing code or has a partner that connects to it (plans/89). Whoever connects runs the sync: both sides'
+// items by fingerprint against the base (what both had at the last sync, kept per partner), one side changed → that
+// change goes over; both changed → a chat merges into
 // branches, anything else waits in 待你决定 for 更新替换 / 合并 / 另存一份. Deletions go to the 同步回收站 and a
-// sync that would delete many waits to be confirmed. Every change here is in a batch 撤销这次 can put back.
+// sync that would delete many waits to be confirmed. What a card's frames and a plugin keep is never asked about
+// (quiet). Every change here is in a batch 撤销这次 can put back.
 import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { hostname } from 'node:os'
@@ -15,10 +17,12 @@ import { unpackChat } from '../chat-form.mjs'
 import { builtinBase, isBuiltinCopy } from '../../web/shared/basic.js'
 import { lanAddresses } from '../access.mjs'
 import { AUTO_KEEP } from '../saves.mjs'
+import { FRAME_OWNER_CHARS } from '../frame-storage.mjs'
+import { chatOfData, dataKey, isPluginData } from '../plugin-data.mjs'
 import { canonical, conflictDetail, MEMORY_PART, memoryStamp, needsMemoryUpgrade, mergeChat, mergeParts, mergeSaves, partHash, partHashes, partsOf, rebuild, sha } from './parts.mjs'
 import { cleanKinds, createItems, DEFAULT_KINDS, docKindOf, hashFile, isVirtual, KINDS, kindOfKey, leftOut, orderOf, parseKey, validKey } from './items.mjs'
-import { createApplier, newBatchId, relBelongs } from './apply.mjs'
-import { addressOf, call, CHUNK, createSyncServer, digitSeal, discover, DISCOVERY_PORT, hello, isNonce, newKeyPair, newNonce, pairKey, pairProof, pairSecret, postJson, PROTO, sameProof, startResponder } from './channel.mjs'
+import { createApplier, GAVE_WAY, newBatchId, relBelongs } from './apply.mjs'
+import { addressOf, call, CHUNK, createSyncServer, digitSeal, discover, DISCOVERY_PORT, hello, isNonce, newKeyPair, newNonce, pairKey, pairProof, pairSecret, localNetworks, postJson, PROTO, sameProof, startResponder, sweepOf } from './channel.mjs'
 
 const PAIR_MINUTES = 5
 const CODE_DIGITS = 6
@@ -36,9 +40,25 @@ const SCAN_MS = 60 * 1000
 const START_MS = 10 * 1000
 const OPEN_WAIT_MS = 1500
 const OPEN_OFFLINE_MS = 30_000 // skip repeated discovery only on chat opens
+const REACHED_MS = 2 * 60 * 1000 // another phone heard of this lately is waited for on a chat open
+const CALLED_MS = 10 * 1000 // a partner whose last call is this fresh is syncing with this device
+const SEEN_MS = 60 * 1000 // the phone app back in sight sooner than this after a sync: nothing to ask
+const PROGRESS_MS = 250
+// The sync port where the app's own is another each time (the phone).
+const PHONE_PORT = 8797
 const MANY_DELETES = 10
 const MANY_SHARE = 0.3
 const STAGING_DAYS = 1
+// recent.json: how long it is kept, and how many versions of a chat.
+const RECENT_MS = 30 * 24 * 3600 * 1000
+const RECENT_VERSIONS = 12
+// How far the other device's times, told by this one's clock, may be off (conn.offset: by as long as the answer took to
+// get here, on a phone's Wi-Fi a few hundred ms): of two times nearer than this it is not known which was first. What is
+// merged is dated later than both sides by more than that, so that every device tells which came of which.
+const TIME_SLACK_MS = 1000
+const MERGED_LATER_MS = 2 * TIME_SLACK_MS
+// A frame's store of more keys than this is merged by its keys alone: the hash of each would make the base megabytes.
+const MANY_KEYS = 3000
 
 const fpOf = (doc, files) => sha(canonical({ d: doc === null || doc === undefined ? null : sha(canonical(doc)), f: Object.fromEntries(Object.entries(files ?? {}).map(([rel, info]) => [rel, typeof info === 'string' ? info : info.hash])) })).slice(0, 32)
 const hashesOf = files => Object.fromEntries(Object.entries(files ?? {}).map(([rel, info]) => [rel, typeof info === 'string' ? info : info.hash]))
@@ -49,6 +69,12 @@ const partsEntry = (key, doc, files) => partHashes(partsOf(doc, docKindOf(key), 
 // keeps each save's hash beside the parts.
 const savesRel = key => `cards/${parseKey(key).id}/saves.json`
 const isSaves = (key, rel) => key.startsWith('card:') && (rel === savesRel(key) || rel.startsWith(`cards/${parseKey(key).id}/saves/`))
+// What a card's or a plugin's frames keep in their localStorage, and what a plugin stores in batches: the player cannot
+// tell two versions of it apart, so nobody is asked. Different keys changed go together; one changed on both, and the
+// newer stays, of a localStorage whole, of batches row by row (mergeItem).
+const quiet = key => key.startsWith('frame:') || isPluginData(key)
+// Made of part of a file here, so that what is written may not be all of what was sent.
+const isPartial = key => isVirtual(key) && !isPluginData(key)
 const savePart = id => JSON.stringify(['v:saves', id])
 const savesIn = value => (Array.isArray(value?.saves) ? value.saves.filter(save => save && typeof save.id === 'string') : [])
 const swapped = entry => (entry ? { fp: entry.other ?? entry.fp, other: entry.fp, parts: entry.parts } : null)
@@ -76,23 +102,31 @@ const sameSet = (a, b) => a.length === b.length && a.every(one => b.includes(one
 
 /**
  * @param store - createStore()
- * @param options.features - the edition's (edition.mjs): `lan` says whether this device may listen.
+ * @param options.features - the edition's (edition.mjs): `syncServe`, or else `lan`, says whether this device may listen.
  * @param options.isRunning(chatId) - a chat generating: not written meanwhile.
  * @param options.workshop - what the workshop put in here (server/workshop/): owned() → { preset, regex, plugin } local ids
  *   that stay on this device; originOf(cardId) → where a card came from, sent with it; noteCard(cardId, origin) keeps it;
  *   checkCards() holds those cards to what the sources say.
  * @param options.globals - { read(owned), write(doc, owned) }: the player's own global scripts and plugins (plugins.mjs).
+ * @param options.frames - frame-storage.mjs, told which card or preset is here again.
+ * @param options.pluginData - plugin-data.mjs: what plugins store. Synced only with a device that says which it has.
  * @param options.onTrouble(error) - sync cannot be used (its folder cannot be written or read): for the error log.
- * @param options.discoveryPort, options.discoveryTargets, options.clock - tests run two instances on one machine.
+ * @param options.discoveryPort, options.discoveryTargets, options.networks, options.clock - tests run two instances on one machine.
  */
-export function createSync(store, { features = {}, isRunning = () => false, version = '0.0.0', workshop = null, globals = null, discoveryPort = DISCOVERY_PORT, discoveryTargets, timers = true, port: fixedPort, clock = Date.now, openWait = OPEN_WAIT_MS, onTrouble = () => {} } = {}) {
+export function createSync(store, { features = {}, isRunning = () => false, version = '0.0.0', workshop = null, globals = null, frames = null, pluginData = null, discoveryPort = DISCOVERY_PORT, discoveryTargets, networks = discoveryTargets ? async () => [] : localNetworks, timers = true, port: fixedPort, clock = Date.now, openWait = OPEN_WAIT_MS, onTrouble = () => {} } = {}) {
   const root = path.join(store.dirs.root, 'sync')
   const stagingDir = path.join(root, 'staging')
   const owned = async () => (await workshop?.owned()) ?? {}
-  const items = createItems(store, { root, owned, globals })
-  const isBusy = key => key.startsWith('chat:') && isRunning(parseKey(key).id)
-  const applier = createApplier(store, items, { root, isBusy, owned, globals, onSettings: () => emit({ type: 'sync', what: 'settings' }) })
-  const canServe = features.lan !== false
+  const items = createItems(store, { root, owned, globals, pluginData })
+  const isBusy = key => {
+    const chat = chatOfData(key) || key
+    return chat.startsWith('chat:') && isRunning(parseKey(chat).id)
+  }
+  const applier = createApplier(store, items, { root, isBusy, owned, globals, onSettings: () => emit({ type: 'sync', what: 'settings' }), onOwner: owner => frames?.again(owner), frameTurn: frames?.turn, pluginData })
+  const canServe = features.syncServe ?? features.lan !== false
+  // The phone app: open only now and then. It says so to the others (hello, pair/start); a computer is not told where it
+  // listens, or one of an older version would look for it every few minutes and report it missing.
+  const phone = features.lan === false
   const listeners = new Set()
   const emit = event => {
     for (const listener of listeners) {
@@ -167,6 +201,9 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
   const offlineUntil = new Map()
   const opening = new Map()
   const cooling = id => (offlineUntil.get(id) ?? 0) > clock()
+  const reachedAt = new Map() // partner → when it last answered or called
+  const calledAt = new Map() // partner → its last call
+  const lately = (map, id, ms) => clock() - (map.get(id) ?? -Infinity) < ms
   function notifyPeers(what, peer) {
     offlineUntil.delete(peer.id)
     emit({ type: 'sync', what, peer: peer.id, ...(what === 'paired' ? { name: peer.name } : {}), autoOpen: peers.some(opensChats) })
@@ -250,6 +287,115 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     })
   }
 
+  // What sync did here lately, whichever partner it was with (recent.json). A base knows one pair; three devices paired
+  // with one another need to know more:
+  // `placed`: key → { fps, at }, the versions sync put in the place of another here. Two versions of a chat can go
+  //   round three devices for ever, each pair seeing the other side change; one that comes for the third time is going
+  //   round. Only chats and what frames keep: each change of one has its own time, while a look switched to and fro is
+  //   the same again.
+  // `gone`: key → { key, fp, at, back?, apart? }, what was deleted here, by the player or by a sync, and which version of it. A
+  //   device that never synced it with this one and still has the very same does not bring it back. `at`: when the player
+  //   deleted it, on whichever device: one that follows takes the time over. `back`: when it was
+  //   seen here again (put back from a 回收站, a backup read, sent anew); deleted once more, the record is written anew. It
+  //   goes over to the partners that have it too (takeMarks): the later of the two times counts, whoever meets whom. `apart`:
+  //   the partners it was not synced with then (their ids): deleted here to save room, theirs stays theirs.
+  // Written a little later, all at once: lost in a crash, a version goes round once more.
+  const recentFile = path.join(root, 'recent.json')
+  let recent = null
+  let recentTimer = null
+  async function loadRecent() {
+    if (recent) return recent
+    const saved = await readKept(recentFile).catch(() => null)
+    const since = clock() - RECENT_MS
+    const kept = list => (Array.isArray(list) ? list : []).filter(one => validKey(one?.key) && one.at > since)
+    recent ??= {
+      placed: new Map(kept(saved?.placed).filter(one => Array.isArray(one.fps)).map(one => [one.key, one])),
+      // Not by their age: saveRecent below.
+      gone: new Map((Array.isArray(saved?.gone) ? saved.gone : []).filter(one => validKey(one?.key) && typeof one.fp === 'string').map(one => [one.key, one])),
+    }
+    return recent
+  }
+  const inTime = at => at > clock() - RECENT_MS
+  async function saveRecent() {
+    clearTimeout(recentTimer)
+    recentTimer = null
+    for (const [key, one] of recent.placed) if (!inTime(one.at)) recent.placed.delete(key)
+    const old = [...recent.gone.values()].filter(one => !inTime(one.back ?? one.at))
+    if (old.length) {
+      // One still in a partner's base stays, and does nothing more: without it noteMissing would take it as deleted just now.
+      const known = await loadPeers().then(list => Promise.all(list.map(peer => loadBase(peer.id)))).catch(() => null)
+      if (known) for (const one of old) if (one.back || !known.some(base => base[one.key])) recent.gone.delete(one.key)
+    }
+    await writeJson(recentFile, { placed: [...recent.placed.values()], gone: [...recent.gone.values()] }).catch(() => {})
+  }
+  function saveRecentSoon() {
+    clearTimeout(recentTimer)
+    recentTimer = setTimeout(saveRecent, 2000)
+    recentTimer.unref?.()
+  }
+  async function notePlaced(key, fp) {
+    if (!(key.startsWith('chat:') || quiet(key)) || !fp) return
+    const { placed } = await loadRecent()
+    placed.set(key, { key, fps: [...(placed.get(key)?.fps ?? []), fp].slice(-RECENT_VERSIONS), at: clock() })
+    saveRecentSoon()
+  }
+  /** `at`: when it was deleted on the device this one follows (deletedAt); 0: now. */
+  async function noteGone(key, fp, at = 0) {
+    // What a plugin keeps goes by what its own store says (stands).
+    if (!fp || isPluginData(key)) return
+    const apart = await apartFrom(key)
+    ;(await loadRecent()).gone.set(key, { key, fp, at: at > 0 ? Math.min(at, clock()) : clock(), ...(apart.length ? { apart } : {}) })
+    saveRecentSoon()
+  }
+  /** When something was deleted, by the records of it (`gone`): the latest, 0 when none says. */
+  const deletedAt = (...records) => Math.max(0, ...records.filter(one => one && !one.back).map(one => Number(one.at) || 0))
+  /** `list`: another device's records. What came back there and is here too is known here as come back then. */
+  async function takeMarks(list, opts) {
+    const { gone } = await loadRecent()
+    for (const { key, fp, at, back } of list) {
+      const mine = gone.get(key)
+      if (typeof fp !== 'string' || !Number.isFinite(at) || !Number.isFinite(back) || back <= (mine?.back ?? mine?.at ?? 0)) continue
+      if (!(await items.describe(key, opts).catch(() => null))) continue
+      gone.set(key, { key, fp, at, back })
+      saveRecentSoon()
+    }
+  }
+  /** The partners an item that is no longer here is not synced with, as ticked here (updatePeer takes it from their base). */
+  async function apartFrom(key) {
+    const list = await loadPeers()
+    const { type, id } = parseKey(key)
+    // Whose chat it was: only a base still says so.
+    const cardOf = type === 'chat' ? (await Promise.all(list.map(peer => loadBase(peer.id)))).map(base => base[key]?.parts?.['["k:cardId"]']).find(Boolean) : partHash(id)
+    const left = peer => Array.isArray(peer.cards) && ['card', 'chat'].includes(type) && !peer.cards.some(one => partHash(one) === cardOf)
+    return list.filter(peer => !kindsOf(peer).has(kindOfKey(key)) || left(peer)).map(peer => peer.id)
+  }
+  /** What was deleted here, each that is here again marked so. `list`, `skip`: what items.list found. */
+  async function goneStill(list, skip) {
+    const { gone } = await loadRecent()
+    for (const [key, one] of gone) {
+      if (one.back || !(list.has(key) || skip.has(key))) continue
+      one.back = clock()
+      saveRecentSoon()
+    }
+    return gone
+  }
+  /**
+   * What the player deleted here, noted: in the base of a partner (`ids`, all of them) and no longer here. The version
+   * last agreed on with any of them: one not seen for long has an old one. After goneStill, with the same list.
+   */
+  async function noteMissing(list, skip, kinds, ids = null) {
+    const { gone } = await loadRecent()
+    const last = new Map()
+    for (const id of ids ?? (await loadPeers()).map(peer => peer.id)) {
+      for (const [key, entry] of Object.entries(await loadBase(id))) {
+        if (!kinds.has(kindOfKey(key)) || isVirtual(key) || list.has(key) || skip.has(key)) continue
+        if (gone.has(key) && !gone.get(key).back) continue
+        if (!(last.get(key)?.at >= entry.at)) last.set(key, entry)
+      }
+    }
+    for (const [key, entry] of last) if (!(await items.damaged(key, entry.at))) await noteGone(key, entry.fp)
+  }
+
   // 待你决定: { conflicts: [entry], deletes: { keys, byKind } | null, same: [{ local, remote, name }], notices: [...] }
   const pendingFile = id => path.join(root, 'pending', `${id}.json`)
   const pendings = new Map()
@@ -330,17 +476,49 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
   let responder = null
   let mainPort = 0
 
-  async function openPairing() {
+  // Listening begun, ended or looked at, one after another: a code page left and opened again at once must neither end
+  // with a server nobody knows of nor with a code on screen and nobody listening.
+  let turns = Promise.resolve()
+  function inTurn(work) {
+    const next = turns.then(work)
+    turns = next.catch(() => {})
+    return next
+  }
+  async function listenOrNot(serve) {
+    device.serve = serve
+    await saveDevice()
+    if (serve) await startServer()
+    else await stopServer()
+  }
+
+  const openPairing = () => inTurn(async () => {
+    await loadDevice()
+    if (phone && canServe) {
+      try {
+        await listenOrNot(true)
+      } catch (error) {
+        await settle().catch(() => {})
+        throw error
+      }
+      setTimeout(() => settleListening().catch(() => {}), PAIR_MINUTES * 60 * 1000 + 1000).unref?.()
+    }
     if (!device.serve) throw Object.assign(new Error(msg`先打开「让别的设备连过来同步」`), { status: 409 })
     pairing = { code: String(randomInt(10 ** CODE_DIGITS)).padStart(CODE_DIGITS, '0'), expires: Date.now() + PAIR_MINUTES * 60 * 1000, session: null }
     return { code: pairing.code, expiresAt: new Date(pairing.expires).toISOString() }
-  }
+  })
   const pairingOpen = () => {
     if (pairing?.session?.begun && Date.now() - pairing.session.last > PAIR_STALL_MS) voidPairing()
     return Boolean(pairing && Date.now() < pairing.expires)
   }
   function closePairing() {
     pairing = null
+  }
+  /** A phone nobody connects to stops listening: no code on its screen, no partner that is a phone or paired from its side. */
+  const settleListening = () => inTurn(settle)
+  let pairingOut = 0 // pairings this device asked for, under way: the other one has been told its port
+  async function settle() {
+    if (!phone || stopped || !device?.serve || pairingOpen() || pairingOut || (await loadPeers()).some(peer => peer.phone || peer.calls)) return
+    await listenOrNot(false)
   }
   /** One wrong digit, or a pairing left halfway: the code is good for nothing any more, whoever it was. */
   function voidPairing() {
@@ -357,7 +535,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
 
   const hooks = {
     async hello() {
-      return { app: 'cicatavern-sync', proto: PROTO, version, deviceId: device.id, name: device.name, time: clock(), pairing: pairingOpen() }
+      return { app: 'cicatavern-sync', proto: PROTO, version, deviceId: device.id, name: device.name, time: clock(), pairing: pairingOpen(), ...(phone ? { phone } : {}) }
     },
     // The steps of a pairing (channel.mjs digitSeal): keys exchanged, the code digit by digit, the key agreed.
     pair: {
@@ -372,7 +550,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         const secret = pairSecret(mine.privateKey, body.pub, pairId)
         pairing.session = {
           pairId, secret, step: 'seal', index: 0, begun: false, last: Date.now(),
-          client: { id: body.deviceId, name: String(body.name ?? '').slice(0, 40), port: Number.isInteger(body.port) ? body.port : 0, address },
+          client: { id: body.deviceId, name: String(body.name ?? '').slice(0, 40), port: Number.isInteger(body.port) ? body.port : 0, phone: body.phone === true, address },
           transcript: [body.deviceId, device.id, body.pub, mine.pub, pairId].join('|'),
         }
         return { deviceId: device.id, name: device.name, pub: mine.pub, pairId }
@@ -401,7 +579,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         closePairing()
         const list = await loadPeers()
         const { client } = session
-        const peer = { id: client.id, name: client.name || msg`新设备`, key: pairKey(session.secret), host: client.address.replace(/^::ffff:/i, ''), port: client.port, serves: client.port > 0, include: [...DEFAULT_KINDS], cards: null, auto: true, pairedAt: new Date().toISOString(), lastSeen: new Date().toISOString() }
+        const peer = { id: client.id, name: client.name || msg`新设备`, key: pairKey(session.secret), host: client.address.replace(/^::ffff:/i, ''), port: client.port, serves: client.port > 0, ...(client.phone ? { phone: true } : {}), ...(phone ? { calls: true } : {}), include: [...DEFAULT_KINDS], cards: null, auto: true, pairedAt: new Date().toISOString(), lastSeen: new Date().toISOString() }
         peers = [...list.filter(one => one.id !== peer.id), peer]
         await savePeers()
         await forgetPeer(peer.id)
@@ -416,16 +594,45 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       const peer = await peerOf(id)
       if (!peer) throw Object.assign(new Error('unpaired'), { status: 401 })
       offlineUntil.delete(peer.id)
+      calledAt.set(peer.id, clock())
+      reachedAt.set(peer.id, clock())
+      peer.away = false
       peer.lastSeen = new Date().toISOString()
       peer.host = String(address ?? peer.host).replace(/^::ffff:/i, '')
-      return serveCall(peer, op, args, payload)
+      if (!phone) return serveCall(peer, op, args, payload)
+      callBegins(peer.id, op === 'manifest' ? !Array.isArray(args.only) : wholeFrom.has(peer.id) && !['ping', 'report', 'unpair'].includes(op))
+      try {
+        return await serveCall(peer, op, args, payload)
+      } finally {
+        calledAt.set(peer.id, clock())
+        if (op === 'report') callsOver(peer.id)
+        else if (calling.has(peer.id)) calling.set(peer.id, setTimeout(callsOver, CALLED_MS, peer.id).unref?.())
+      }
     },
+  }
+  // On a phone, the partners syncing with it from their side: its page says so and keeps the screen on meanwhile. One
+  // that is long busy on its own side (it reads its pictures) counts as over, and as going on with its next call.
+  const calling = new Map() // partner → the timer that ends it, should no more come
+  function callBegins(id, sync) {
+    if (calling.has(id)) return clearTimeout(calling.get(id))
+    if (!sync) return
+    calling.set(id, null)
+    emit({ type: 'sync', what: 'calling', peer: id, on: true })
+  }
+  function callsOver(id) {
+    clearTimeout(calling.get(id))
+    if (calling.delete(id)) emit({ type: 'sync', what: 'calling', peer: id, on: false })
   }
 
   const allowedKinds = (peer, asked) => {
     const mine = kindsOf(peer)
     return new Set([...cleanKinds(asked)].filter(kind => mine.has(kind)))
   }
+  // A 4.0.0 peer could send a custom credential, or erase its own on receiving a copy without it.
+  // The complete document is still agreed on when both explicitly tick 密钥.
+  const pauseProviders = (kinds, other) => kinds.has('providers') && !kinds.has('keys') && other.providerSecrets !== 1
+  const providerNotice = () => ({ key: 'providers', kind: 'providers', code: 'provider-update', label: msg`供应商`,
+    message: msg`为保留各自的密钥，已暂停同步供应商。请把两台设备都更新后再同步。` })
   const cardsScope = (peer, asked) => {
     const a = Array.isArray(peer.cards) ? peer.cards : null
     const b = Array.isArray(asked) ? asked.map(String) : null
@@ -436,15 +643,20 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
 
   async function serveCall(peer, op, args, payload) {
     const kinds = allowedKinds(peer, args.kinds ?? [])
+    const paused = pauseProviders(kinds, args)
+    if (paused) kinds.delete('providers')
     const opts = { kinds }
     const allowedKey = key => validKey(key) && kinds.has(kindOfKey(key))
     // 只同步选中的卡 as ticked here holds for every call, not only for the list.
     const scope = Array.isArray(peer.cards) ? new Set(peer.cards) : null
-    const allow = async (key, doc = null) => {
+    // What a version before 4.0.1 sends of other cards (drafts, what frames keep) is taken, as it was then: refused, every
+    // sync from it would report them. None of it is given (`reads`).
+    const allow = async (key, { doc = null, reads = false } = {}) => {
       if (allowedKey(key)) {
-        if (!scope || !/^(card|chat):/.test(key)) return
+        if (chatOfData(key)) return allow(chatOfData(key))
+        if (!scope || !(reads || /^(card|chat):/.test(key))) return
         const known = key.startsWith('card:') ? {} : await items.describe(key, opts)
-        if ((!known || items.inScope(scope, key, known)) && (!doc || items.inScope(scope, key, doc))) return
+        if ((!known || items.inScope(scope, key, known, kinds)) && (!doc || items.inScope(scope, key, doc, kinds))) return
       }
       throw Object.assign(new Error(msg`那台设备不同步这一项`), { status: 403, code: 'scope' })
     }
@@ -452,26 +664,44 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       case 'ping':
         return { result: { time: Date.now(), name: device.name } }
       case 'manifest': {
+        const from = Date.now()
+        if (!Array.isArray(args.only)) {
+          peer.problems = (peer.problems ?? []).filter(one => one.code !== 'provider-update')
+          if (paused) peer.problems.unshift(providerNotice())
+        }
         const cards = cardsScope(peer, args.cards)
-        const only = Array.isArray(args.only) ? args.only.filter(allowedKey) : null
-        const { items: list, skip } = await items.list(opts, { cards: cards ? new Set(cards) : null, only })
-        const base = await loadBase(peer.id)
+        // A version that knows nothing of the plugins' data does not ask with its own: it hears nothing of it.
+        const plugins = Array.isArray(args.plugins) && pluginData ? await pluginData.agree(args.plugins) : null
+        const only = Array.isArray(args.only) ? withData(args.only.filter(allowedKey), plugins) : null
+        const { items: list, skip } = await items.list({ ...opts, plugins }, { cards: cards ? new Set(cards) : null, only })
+        const { base, restarted } = await standingBase(peer, plugins, list.keys())
+        if (only) wholeFrom.delete(peer.id)
+        else wholeFrom.set(peer.id, from)
         const out = {}
-        for (const [key, item] of list) out[key] = { fp: item.fp, kind: item.kind, label: item.label, at: item.at, ...(item.cardId !== undefined ? { cardId: item.cardId } : {}), ...(item.sig ? { sig: item.sig } : {}), hurt: await hurtOf(item, base[key]), ...(base[key] ? {} : { fresh: true }), ...lostOf(item, base[key]) }
+        for (const [key, item] of list) out[key] = { fp: item.fp, kind: item.kind, label: item.label, at: item.at, ...(item.cardId !== undefined ? { cardId: item.cardId } : {}), ...(item.of ? { of: item.of } : {}), ...(item.sig ? { sig: item.sig } : {}), hurt: await hurtOf(item, base[key]), ...(base[key] ? {} : { fresh: true }), ...(restarted.has(key) ? { again: true } : {}), ...lostOf(item, base[key]) }
         await items.flush().catch(() => {})
         // Gone from here because it was damaged, not deleted: the other device gives it back.
         // One this device has no base for too (the last answer never came): nothing here says it was deleted.
         const damaged = []
         for (const key of new Set([...Object.keys(base), ...(await items.movedAside(opts))])) if (!list.has(key) && !skip.has(key) && allowedKey(key) && (!only || only.includes(key)) && (await items.damaged(key, base[key]?.at))) damaged.push(key)
         // Agreed on and no longer here: deleted. Anything else missing was never agreed on, or is not any more.
-        const gone = Object.keys(base).filter(key => !list.has(key) && !skip.has(key) && allowedKey(key))
-        return { result: { kinds: [...kinds], cards, items: out, skip: Object.fromEntries(skip), damaged, gone, name: device.name } }
+        // A version before 4.0.1 goes on counting drafts and what other cards' frames keep as agreed on when only some cards
+        // are ticked: told they are gone, it would delete its own.
+        const apart = cards && !Array.isArray(args.plugins) ? new Set(cards) : null
+        const gone = Object.keys(base).filter(key => !list.has(key) && !skip.has(key) && allowedKey(key) && (key.startsWith('chat:') || items.inScope(apart, key, null, kinds)))
+        // What was deleted here lately, and what of it came back; a version that knows nothing of it sends no list.
+        const known = await goneStill(list, skip)
+        if (!only) await noteMissing(list, skip, kinds)
+        const deleted = [...known.values()].filter(one => allowedKey(one.key) && (!only || only.includes(one.key)) && (one.back || (inTime(one.at) && !one.apart?.includes(peer.id))))
+        return { result: { kinds: [...kinds], providerSecrets: 1, cards, items: out, skip: Object.fromEntries(skip), damaged, gone, name: device.name, deleted, ...(plugins ? { plugins: [...plugins].map(([name, { local }]) => ({ name, local })) } : {}) } }
       }
       case 'item': {
-        await allow(args.key)
+        await allow(args.key, { reads: true })
         const { item, doc } = await items.readWhole(args.key, opts)
         if (!item) {
           if (await items.damaged(args.key, (await loadBase(peer.id))[args.key]?.at)) throw leftOut('unreadable')
+          // Its plugin just uninstalled: not deleted by it.
+          if (isPluginData(args.key) && !(await stands(args.key, (await loadBase(peer.id))[args.key]))) throw leftOut('changed')
           return { result: null }
         }
         const shared = (await loadBase(peer.id))[args.key]
@@ -483,7 +713,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         return { result: { key: item.key, kind: item.kind, label: item.label, at: item.at, fp: item.fp, doc, files: item.files, hurt: await hurtOf(item, shared), ...(await originOf(args.key)) } }
       }
       case 'file': {
-        await allow(args.key)
+        await allow(args.key, { reads: true })
         const item = await items.describe(args.key, opts)
         const info = item?.files?.[args.rel]
         if (!info || info.hash !== args.hash) throw Object.assign(new Error('changed'), { status: 409, code: 'changed' })
@@ -522,16 +752,18 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         await allow(args.key)
         const sent = args.packed ? await unpack(args.packed) : args
         if (String(args.key).startsWith('chat:')) sent.doc = unpackChat(sent.doc)
-        if (!args.delete) await allow(args.key, sent.doc ?? {})
+        if (!args.delete) await allow(args.key, { doc: sent.doc ?? {} })
         const batch = await hubBatch(peer, args.batch)
         const incoming = args.delete ? null : { doc: sent.doc ?? null, files: sent.files ?? {} }
         const current = await items.describe(args.key, opts)
         const source = sourceFrom(current)
         if (incoming) await noteOrigin(args.key, args.origin)
-        const done = await busyWrite(() => applier.applyItem(batch, args.key, incoming, { source, opts, expect: args.expect ?? null, label: args.label ?? '', note: args.note ?? '' }))
+        const done = await busyWrite(() => applier.applyItem(batch, args.key, incoming, { source, opts, expect: args.expect ?? null, label: args.label ?? '', note: args.note ?? '', when: Number(args.at) || 0 }))
         if (done.ok) {
           // What was sent is what both have; anything else here (a file that lay beside it) is this side's own change.
-          if (incoming && !isVirtual(args.key)) done.fp = fpOf(incoming.doc, incoming.files)
+          if (incoming && !isPartial(args.key)) done.fp = fpOf(incoming.doc, incoming.files)
+          if (!incoming) await noteGone(args.key, args.expect, Number(args.at) || 0)
+          else if (args.expect) await notePlaced(args.key, done.fp)
           await setBase(peer.id, { [args.key]: incoming && sent.base ? { ...sent.base, fp: done.fp } : null })
           if (incoming && args.origin) await workshop?.checkCards().catch(() => {})
           emit({ type: 'sync', what: 'changed', peer: peer.id })
@@ -540,6 +772,8 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       }
       case 'base':
         for (const key of Object.keys(args.entries ?? {})) if (!allowedKey(key)) delete args.entries[key]
+        // Deleted here by the player, and now there too.
+        if (args.deleted) for (const [key, entry] of Object.entries(args.entries ?? {})) if (!entry) await noteGone(key, (await loadBase(peer.id))[key]?.fp, deletedAt(args, (await loadRecent()).gone.get(key)))
         await setBase(peer.id, args.entries ?? {})
         return { result: { ok: true } }
       case 'unpair':
@@ -547,12 +781,19 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         await savePeers()
         await forgetPeer(peer.id)
         notifyPeers('unpaired', peer)
+        // Once this has been answered.
+        setTimeout(() => settleListening().catch(() => {}), 1000).unref?.()
         return { result: { ok: true } }
       case 'report':
         // What waits on the other device for the player there (the computer's page says so).
         peer.waiting = Math.max(0, Math.floor(Number(args.waiting) || 0))
         peer.lastSync = new Date().toISOString()
+        // It got through to here: what went wrong with this side's own last try is out of date.
+        peer.lastError = null
+        if (wholeFrom.has(peer.id)) peer.wholeAt = wholeFrom.get(peer.id)
+        wholeFrom.delete(peer.id)
         await savePeers()
+        await takeMarks((Array.isArray(args.back) ? args.back : []).filter(one => allowedKey(one?.key)), opts)
         // This side tidies up after its partners' syncs too: a computer only phones connect to never runs one itself.
         tidy()
         emit({ type: 'sync', what: 'report', peer: peer.id })
@@ -572,6 +813,39 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     }
     return hubBatches.get(key)
   }
+
+  /**
+   * Whether `entry`, what a plugin kept when it was last agreed on, says anything of what it keeps now: not when that
+   * began since. Missing here then, or in part, it is not deleted: the other side's comes back.
+   */
+  async function stands(key, entry, here = null) {
+    const began = entry ? await pluginData?.began(key, here).catch(() => null) ?? null : null
+    return began !== null && began <= entry.at
+  }
+  // When a partner began the whole sync it is running with this device; `wholeAt` of a peer: the last one that ended.
+  const wholeFrom = new Map()
+  /**
+   * The base of a partner as it stands: { base, restarted }, without what it has of plugins not both have (`plugins`: the
+   * names agreed on, null for none), and of what they began to keep anew since (`restarted`: the keys). Of `keys`, what is
+   * here, also what was never agreed on and began since the last whole sync with it: the plugin was put in here only now,
+   * and what it starts with must not take the place of what the player has on the other device.
+   */
+  async function standingBase(peer, plugins, keys) {
+    const base = { ...(await loadBase(peer.id)) }
+    const restarted = new Set()
+    const here = plugins?.size ? await pluginData.here() : []
+    for (const key of Object.keys(base).filter(isPluginData)) {
+      if (!plugins?.has(dataKey(key).name)) delete base[key]
+      else if (!(await stands(key, base[key], here))) {
+        delete base[key]
+        restarted.add(key)
+      }
+    }
+    if (peer.wholeAt) for (const key of keys) if (isPluginData(key) && !base[key] && !(await stands(key, { at: peer.wholeAt }, here))) restarted.add(key)
+    return { base, restarted }
+  }
+  /** Keys asked for, and with a chat what the plugins agreed on keep for it. */
+  const withData = (keys, plugins) => [...keys, ...keys.filter(key => key.startsWith('chat:')).flatMap(key => [...(plugins?.keys() ?? [])].map(name => `pdata:${name}.${parseKey(key).id}`))]
 
   /** An item's files moved aside as damaged since the two last agreed on it. */
   const lostOf = (item, base) => {
@@ -609,6 +883,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       if (stamp) parts[MEMORY_PART] = stamp
       return parts
     }
+    if (quiet(key) && Object.keys(parts).length > MANY_KEYS) return {}
     const rel = savesRel(key)
     const hash = key.startsWith('card:') && hashesOf(files)[rel]
     if (hash && (await items.fileInfo(rel).catch(() => null))?.hash === hash) {
@@ -653,8 +928,17 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
   }
 
   async function forgetPeer(id) {
+    // What the player deleted here since the last sync with it: only its base says so. By name alone: the other device
+    // waits for this as it pairs, and reading every picture anew would take longer than it does.
+    try {
+      const kinds = new Set(Object.keys(await loadBase(id)).map(kindOfKey))
+      if (kinds.size) await noteMissing(new Set(await items.keys({ kinds })), new Set(), kinds, [id])
+    } catch {
+      // Not known: what was deleted may come back. The pairing ends all the same.
+    }
     bases.delete(id)
     pendings.delete(id)
+    wholeFrom.delete(id)
     await lockFile(baseLog(id), async () => {
       await rm(baseFile(id), { force: true })
       await rm(baseLog(id), { force: true })
@@ -664,7 +948,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
 
   async function startServer() {
     if (server || !device.serve || !canServe) return
-    const first = fixedPort ?? device.port ?? (mainPort ? mainPort + 7 : 8797)
+    const first = fixedPort ?? device.port ?? (mainPort && !phone ? mainPort + 7 : PHONE_PORT)
     for (let port = first; port < first + 10; port++) {
       const candidate = createSyncServer(hooks, { clock })
       candidate.on('request', (req, res) => {
@@ -687,7 +971,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       if (port === 0) break
     }
     if (!server) throw Object.assign(new Error(msg`同步端口都被占用了`), { status: 500 })
-    responder = startResponder(async () => ({ proto: PROTO, deviceId: device.id, name: device.name, port: server.address().port, pairing: pairingOpen() }), { port: discoveryPort })
+    responder = startResponder(async () => ({ proto: PROTO, deviceId: device.id, name: device.name, port: server.address().port, pairing: pairingOpen(), ...(phone ? { phone } : {}) }), { port: discoveryPort })
   }
   async function stopServer() {
     responder?.close()
@@ -703,8 +987,24 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
 
   // ─── The asking side ────────────────────────────────────────────────
 
-  /** Reach a partner: its last address, else whoever answers a broadcast with its id. → a connection to call with. */
-  async function connect(peer) {
+  /** Who answers here. `sweep`: each address of the network asked too, where a broadcast may not do (a phone at either end). */
+  async function look({ wait, sweep = false, last = '', until = null } = {}) {
+    let more = []
+    if (sweep) {
+      const known = await networks()
+      // Not known (Android with a VPN): around where the partner was.
+      more = sweepOf(known.length ? known : /^\d+(\.\d+){3}$/.test(last) ? [{ address: last.replace(/\d+$/, '0'), netmask: '255.255.255.0' }] : [])
+    }
+    // An address asked for the first time has to be found on the network before it can answer. One device looked for ends
+    // it by answering, so it is given longer.
+    return discover({ port: discoveryPort, until, ...(wait ? { wait } : {}), ...(more.length ? { sweep: more, wait: until ? 4000 : 2500 } : {}), ...(discoveryTargets ? { targets: discoveryTargets } : {}) })
+  }
+
+  /**
+   * Reach a partner: its last address, else whoever answers with its id. → a connection to call with. `quiet`: nobody
+   * is waiting for it, so the network is not asked address by address.
+   */
+  async function connect(peer, { quiet = false } = {}) {
     if (!peer.serves || !peer.port) throw Object.assign(new Error(msg`「${peer.name}」不接受连接，要从它那边发起同步`), { code: 'one-way' })
     const tryAt = async address => {
       const who = await hello(address)
@@ -718,7 +1018,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       who = await tryAt(address)
     } catch (error) {
       if (error.code === 'version') throw error
-      const found = (await discover({ port: discoveryPort, wait: 1200, ...(discoveryTargets ? { targets: discoveryTargets } : {}) })).find(one => one.deviceId === peer.id)
+      const found = (await look({ wait: 1200, sweep: !quiet && (phone || peer.phone), last: peer.host, until: peer.id })).find(one => one.deviceId === peer.id)
       if (!found) throw Object.assign(new Error(msg`连不上「${peer.name}」：两台要在同一个局域网，而且那边开着 CicaTavern`), { code: 'offline' })
       address = { host: found.host, port: found.port }
       who = await tryAt(address)
@@ -726,10 +1026,12 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       peer.port = found.port
     }
     offlineUntil.delete(peer.id)
+    reachedAt.set(peer.id, clock())
     if (who.name && who.name !== peer.name) peer.name = who.name
     return { address, me: device.id, peer: peer.id, key: peer.key, offset: Number(who.time) - Date.now() || 0 }
   }
   async function rpc(conn, op, args, payload, options) {
+    if (args.kinds?.includes('providers')) args = { ...args, providerSecrets: 1 }
     // Optional feature bit; pre-3.2.1 responders ignore it.
     if (op === 'item' && args.key.startsWith('chat:')) args = { ...args, memoryMerge: 1 }
     const answer = await call(conn, op, args, payload, options)
@@ -737,12 +1039,37 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     const mine = item => {
       if (typeof item?.at === 'number') item.at -= conn.offset
     }
-    if (op === 'manifest') Object.values(answer.result?.items ?? {}).forEach(mine)
+    if (op === 'manifest') {
+      Object.values(answer.result?.items ?? {}).forEach(mine)
+      if (Array.isArray(answer.result?.deleted)) answer.result.deleted = answer.result.deleted.filter(one => validKey(one?.key)).map(one => timed(one, -conn.offset))
+    }
     if (op === 'item') mine(answer.result)
     // A device gone back to a version before 3.2.1 sends a chat's file as it lies there (chat-form.mjs).
     if (op === 'item' && args.key.startsWith('chat:') && answer.result) answer.result.doc = unpackChat(answer.result.doc)
     return answer
   }
+
+  /** A manifest and the kinds both sides can transfer, shared by normal runs and conflict decisions.
+   * A legacy peer includes provider settings in its settings fingerprint. Ask it for the matching
+   * projection before comparing those settings; never fetch a legacy provider to inspect it. */
+  async function manifestOf(conn, peer, request) {
+    const asked = [...kindsOf(peer)]
+    const read = async kinds => (await rpc(conn, 'manifest', { ...request, kinds })).result
+    let manifest = await read(asked)
+    let kinds = allowedKinds(peer, manifest.kinds)
+    const paused = pauseProviders(kinds, manifest)
+    if (paused) {
+      kinds.delete('providers')
+      if (kinds.has('settings') && (!request.only || request.only.includes('settings'))) {
+        manifest = await read([...kinds])
+        kinds = allowedKinds(peer, manifest.kinds)
+      }
+    }
+    return { manifest, kinds, paused }
+  }
+
+  /** A record of something deleted (`gone`) by the other device's clock. */
+  const timed = (one, offset) => ({ ...one, at: one.at + offset, ...(one.back ? { back: one.back + offset } : {}) })
 
   /** The other device's files of an item, here in the staging folder. → source(hash) */
   async function fetchFiles(conn, key, files, kinds, local) {
@@ -829,7 +1156,8 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     return run
   }
 
-  async function runSync(peerId, { only, reason }) {
+  async function runSync(peerId, { only: askedFor, reason }) {
+    let only = askedFor
     await loadDevice()
     const peer = await peerOf(peerId)
     // An open can have waited behind the first offline probe, or the user
@@ -843,17 +1171,26 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     let batch = null
     const batchOf = () => (batch ??= applier.begin({ peer: { id: peer.id, name: peer.name } }))
     try {
-      const conn = await connect(peer)
+      const conn = await connect(peer, { quiet: ['poll', 'change', 'open'].includes(reason) })
       activity.connecting = false
+      peer.away = false
       activity.slowOpen = false
-      const asked = [...kindsOf(peer)]
-      const { result: manifest } = await rpc(conn, 'manifest', { kinds: asked, cards: peer.cards, only })
-      const kinds = new Set(manifest.kinds.filter(kind => kindsOf(peer).has(kind)))
+      const from = Date.now()
+      const { manifest, kinds, paused } = await manifestOf(conn, peer, { cards: peer.cards, only, ...(pluginData ? { plugins: await pluginData.names() } : {}) })
+      if (paused && (!only || only.some(key => kindOfKey(key) === 'providers'))) summary.errors.push(providerNotice())
       const opts = { kinds }
       const cards = Array.isArray(manifest.cards) ? new Set(manifest.cards) : null
-      const { items: local, skip } = await items.list(opts, { cards, only })
-      const remote = new Map(Object.entries(manifest.items ?? {}).filter(([key]) => validKey(key) && kinds.has(kindOfKey(key))))
+      // The plugins both have, by the name the other device picked for each: with one that says none, their data stays.
+      const plugins = new Map((pluginData && Array.isArray(manifest.plugins) ? manifest.plugins : []).map(one => [String(one?.name), { local: one?.local === true }]))
+      if (only) only = withData(only, plugins)
+      const { items: local, skip } = await items.list({ ...opts, plugins }, { cards, only })
+      const remote = new Map(Object.entries(manifest.items ?? {}).filter(([key]) => validKey(key) && kinds.has(kindOfKey(key)) && (!isPluginData(key) || plugins.has(dataKey(key).name))))
+      // A version before 4.0.1 lists what is of other cards too.
+      const beyond = new Set([...remote].filter(([key, item]) => !local.has(key) && !items.inScope(cards, key, item, kinds)).map(([key]) => key))
+      for (const key of beyond) remote.delete(key)
       const base = await loadBase(peer.id)
+      const { restarted } = await standingBase(peer, plugins, local.keys())
+      const goes = key => !isPluginData(key) || (plugins.has(dataKey(key).name) && !broken.has(dataKey(key).name))
       const pending = await loadPending(peer.id)
       const damagedThere = new Set(Array.isArray(manifest.damaged) ? manifest.damaged : [])
       const goneThere = new Set(Array.isArray(manifest.gone) ? manifest.gone : [])
@@ -864,11 +1201,38 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         if (!here && manifest.skip?.[key] !== 'unreadable') continue
         summary.errors.push({ key, kind: kindOfKey(key), label: local.get(key)?.label || remote.get(key)?.label || '', message: wordsOf({ code: 'unreadable', remote: !here }) })
       }
-      const keys = [...new Set([...local.keys(), ...remote.keys(), ...(only ? only : Object.keys(base).filter(key => kinds.has(kindOfKey(key))))])].sort((a, b) => orderOf(a) - orderOf(b))
+      // A plugin whose batches cannot be read on one side: none of what it keeps goes.
+      const broken = new Set([...skipped].filter(isPluginData).map(key => dataKey(key)).filter(one => !one.chat).map(one => one.name))
+      const keys = [...new Set([...local.keys(), ...remote.keys(), ...(only ? only : Object.keys(base).filter(key => kinds.has(kindOfKey(key))))])].filter(goes).sort((a, b) => orderOf(a) - orderOf(b))
       const firstSync = !Object.keys(base).length
+      // What was deleted lately, here or there, is not brought back by the other's copy of the very same: asked only of
+      // what neither has in its base (the two never synced it), and not of what came back since on the side that has it.
+      const told = !only && Array.isArray(manifest.deleted)
+      const goneHere = await goneStill(local, skip)
+      if (!only) await noteMissing(local, skipped, kinds)
+      const goneOver = new Map((manifest.deleted ?? []).map(one => [one.key, one]))
+      const wasDeleted = (one, fp, other) => Boolean(one) && !one.back && one.fp === fp && !(other?.back >= one.at)
+      // Of what both have in their base: the side without it only followed a deletion that was taken back since.
+      const cameBack = (there, here) => Boolean(there?.back && here) && !here.back && there.back >= here.at
+      const deletedHere = async (key, r) => told && !base[key] && Boolean(remote.get(key).fresh) && wasDeleted(goneHere.get(key), r, goneOver.get(key)) && inTime(goneHere.get(key).at) && !goneHere.get(key).apart?.includes(peer.id) && !(await items.damaged(key))
+      const deletedThere = (key, l) => told && !base[key] && !goneThere.has(key) && !damagedThere.has(key) && wasDeleted(goneOver.get(key), l, goneHere.get(key))
+      const { placed } = await loadRecent()
+      const goingRound = (key, l, r) => !quiet(key) && l > r && (placed.get(key)?.fps ?? []).filter(fp => fp === r).length >= 2
+      // A frame may well keep the very same again: what goes round there is a version sync put here before, and written
+      // before the other side's. Too near in time to tell (TIME_SLACK_MS), every device keeps the same one of the two:
+      // each going by its own look at the clocks, they went round for ever.
+      const oldRound = (key, one, other) => {
+        if (!quiet(key) || !one || !other || !(placed.get(key)?.fps ?? []).includes(one.fp)) return false
+        return Math.abs(other.at - one.at) <= TIME_SLACK_MS ? one.fp < other.fp : one.at < other.at
+      }
+      // Of this side's own: only what sync put here last. Kept again by the frame itself since, it is a change.
+      const oldHere = key => placed.get(key)?.fps.slice(-1)[0] === local.get(key).fp && oldRound(key, local.get(key), remote.get(key))
       // Not of the cards synced now: no longer in step, so nothing the two agreed on. Ticked again later, one missing on a
       // side (deleted there to save room) comes back; it was not deleted for both.
-      const outside = Object.keys(base).filter(key => skip.get(key) === 'scope' || manifest.skip?.[key] === 'scope')
+      const isOutside = key => beyond.has(key) || skip.get(key) === 'scope' || manifest.skip?.[key] === 'scope'
+      // With a chat what plugins kept for it: outside as it is, or here no more on either side.
+      const chatGone = key => !only && kinds.has('chats') && !local.has(key) && !remote.has(key) && !skipped.has(key)
+      const outside = Object.keys(base).filter(key => isOutside(key) || (chatOfData(key) && (isOutside(chatOfData(key)) || chatGone(chatOfData(key)))))
       if (outside.length) {
         const entries = Object.fromEntries(outside.map(key => [key, null]))
         await setBase(peer.id, entries)
@@ -906,20 +1270,36 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
 
       const plan = []
       const conflicts = []
+      // What a plugin keeps for a chat goes with it: the chat on both sides, or on its way to the one without it.
+      const onBoth = chat => {
+        if (skipped.has(chat) || conflicts.some(one => one.key === chat)) return false
+        const step = plan.find(one => one.key === chat)
+        return local.has(chat) && remote.has(chat) ? !step?.action.startsWith('delete-') : ['pull', 'push'].includes(step?.action)
+      }
+      const chatsGo = new Map()
+      const chatGoes = chat => {
+        if (!chatsGo.has(chat)) chatsGo.set(chat, onBoth(chat))
+        return chatsGo.get(chat)
+      }
       for (const key of keys) {
-        if (heldBySame.has(key) || skipped.has(key)) continue
+        if (heldBySame.has(key) || skipped.has(key) || (chatOfData(key) && !chatGoes(chatOfData(key)))) continue
         const l = local.get(key)?.fp ?? null
         const r = remote.get(key)?.fp ?? null
         // Missing on one side, and the other no longer counts it as agreed on (its 只同步选中的卡 left it out): it comes back.
-        const b = (l === null && remote.get(key)?.fresh) || (l !== null && r === null && !goneThere.has(key)) ? undefined : base[key]
+        // What a plugin began to keep anew, here or there, since the two last agreed on it: the same.
+        const anew = isPluginData(key) && (restarted.has(key) || remote.get(key)?.fresh)
+        const b = anew || (l === null && remote.get(key)?.fresh) || (l !== null && r === null && !goneThere.has(key)) ? undefined : base[key]
         const info = { key, label: local.get(key)?.label || remote.get(key)?.label || '', kind: kindOfKey(key), mine: l && { fp: l, at: local.get(key).at }, theirs: r && { fp: r, at: remote.get(key).at } }
         if (!b) {
           if (l === r) {
             if (l !== null) plan.push({ ...info, action: 'agree' })
-          } else if (l === null) plan.push({ ...info, action: 'pull' })
-          else if (r === null) plan.push({ ...info, action: 'push' })
+          } else if (l === null) plan.push({ ...info, action: (await deletedHere(key, r)) ? 'delete-there' : 'pull' })
+          else if (r === null) plan.push({ ...info, action: deletedThere(key, l) ? 'delete-here' : 'push' })
           // The settings both devices have from the start: what one left at the default takes the other's.
           else if (key === 'settings') plan.push({ ...info, action: 'merge-first' })
+          // Begun anew on one side only (a plugin just put in, or put in again, with its first settings): the other's stays
+          // where both have one.
+          else if (quiet(key)) plan.push({ ...info, action: 'merge-quiet', anew, prefer: restarted.has(key) === Boolean(remote.get(key).again) ? null : restarted.has(key) ? 'theirs' : 'mine' })
           else conflicts.push({ ...info, type: 'first' })
           continue
         }
@@ -931,6 +1311,14 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
           else if (lostThere && l !== null) plan.push({ ...info, action: 'push' })
           continue
         }
+        if (l === null && r !== null && cameBack(goneOver.get(key), goneHere.get(key))) {
+          plan.push({ ...info, action: 'pull' })
+          continue
+        }
+        if (r === null && l !== null && cameBack(goneHere.get(key), goneOver.get(key))) {
+          plan.push({ ...info, action: 'push' })
+          continue
+        }
         const mineChanged = l !== b.fp
         const theirsChanged = r !== (b.other ?? b.fp)
         if (!mineChanged && !theirsChanged) continue
@@ -940,13 +1328,17 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         if (hurt.length) {
           if (key.startsWith('chat:')) plan.push({ ...info, action: 'merge-chat' })
           else if (key.startsWith('card:') && hurt.every(rel => rel === savesRel(key))) plan.push({ ...info, action: 'merge-saves', both: true })
+          else if (quiet(key)) plan.push({ ...info, action: 'merge-quiet' })
           else conflicts.push({ ...info, type: 'both' })
           continue
         }
-        if (mineChanged && !theirsChanged) plan.push({ ...info, action: l === null ? 'delete-there' : 'push' })
-        else if (!mineChanged) plan.push({ ...info, action: r === null ? 'delete-here' : 'pull' })
+        if (mineChanged && !theirsChanged) plan.push({ ...info, action: l === null ? 'delete-there' : oldHere(key) ? 'pull' : 'push' })
+        // One that keeps coming round: every device keeps the same one of the two, whoever asks whom.
+        else if (!mineChanged) plan.push({ ...info, action: r === null ? 'delete-here' : goingRound(key, l, r) || oldRound(key, remote.get(key), local.get(key)) ? 'push' : 'pull' })
         else if (l === null && r === null) plan.push({ ...info, action: 'forget' })
         else if (l === r) plan.push({ ...info, action: 'agree' })
+        // Deleted on one side and written to since on the other: it stays.
+        else if (quiet(key)) plan.push({ ...info, action: l === null ? 'pull' : r === null ? 'push' : 'merge-quiet' })
         else if (l === null) conflicts.push({ ...info, type: 'deleted-here' })
         else if (r === null) conflicts.push({ ...info, type: 'deleted-there' })
         else if (key.startsWith('chat:')) plan.push({ ...info, action: 'merge-chat' })
@@ -959,11 +1351,11 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
 
       // A sync that would delete many waits to be confirmed (a device emptied must not empty the other).
       const allowed = new Set(peer.allowDeletes ?? [])
-      const deletes = plan.filter(step => step.action.startsWith('delete-') && !allowed.has(step.key))
+      const deletes = plan.filter(step => step.action.startsWith('delete-') && !allowed.has(step.key) && !isPluginData(step.key))
       const byKind = {}
       for (const step of deletes) byKind[step.kind] = (byKind[step.kind] ?? 0) + 1
       const many = Object.entries(byKind).some(([kind, count]) => {
-        const total = new Set([...local.keys(), ...remote.keys(), ...Object.keys(base)].filter(key => kindOfKey(key) === kind)).size
+        const total = new Set([...local.keys(), ...remote.keys(), ...Object.keys(base)].filter(key => kindOfKey(key) === kind && !isPluginData(key))).size
         return count > MANY_DELETES || (count >= 3 && count / Math.max(1, total) > MANY_SHARE)
       })
       if (!only) pending.deletes = null
@@ -974,11 +1366,24 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       const held = new Set(many ? deletes.map(step => step.key) : [])
       peer.allowDeletes = []
 
+      const stuck = new Set()
+      // How far it is, for the window: the items that go somewhere.
+      const goesOver = step => !held.has(step.key) && !['agree', 'forget'].includes(step.action)
+      const total = plan.filter(goesOver).length
+      let saidAt = -Infinity
       for (const step of plan) {
-        if (held.has(step.key)) continue
+        if (goesOver(step)) {
+          activity.progress = { at: (activity.progress?.at ?? 0) + 1, total }
+          if (performance.now() - saidAt > PROGRESS_MS) {
+            saidAt = performance.now()
+            emit({ type: 'sync', what: 'progress', peer: peerId, ...activity.progress })
+          }
+        }
+        if (held.has(step.key) || stuck.has(chatOfData(step.key))) continue
         try {
-          const done = await runStep(conn, peer, step, { opts, local, remote, base, batchOf })
+          const done = await runStep(conn, peer, step, { opts, local, remote, base, batchOf, goneHere, goneOver })
           if (done === 'conflict' || done?.memoryOverflow) {
+            stuck.add(step.key)
             conflicts.push({ ...step, type: step.both || done?.memoryOverflow ? 'both' : 'first', action: undefined, both: undefined,
               ...(done?.memoryOverflow ? { memoryOverflow: done.memoryOverflow } : {}) })
             continue
@@ -992,10 +1397,15 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
           }
         } catch (error) {
           if (error.code === 'unpaired') throw error
+          stuck.add(step.key)
           summary.errors.push({ key: step.key, kind: step.kind, label: step.label, message: wordsOf(error) })
         }
       }
 
+      // A plugin that came with this sync: what it keeps goes with the next.
+      if (!only && plan.some(step => step.key === 'globals' && ['pull', 'push'].includes(step.action))) soon()
+
+      await takeMarks([...goneOver.values()], opts)
       // What waits: this run's conflicts (a run of a few keys keeps the others').
       const fresh = only ? [...pending.conflicts.filter(one => !only.includes(one.key)), ...conflicts] : conflicts
       pending.conflicts = fresh
@@ -1003,15 +1413,19 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       await savePending(peer.id)
       peer.lastSync = new Date().toISOString()
       peer.lastError = null
-      if (!only) peer.problems = summary.errors.slice(0, 20)
+      if (!only) Object.assign(peer, { problems: summary.errors.slice(0, 20), wholeAt: from })
       await savePeers()
       if (batch?.items.length) summary.batch = batch.id
-      if (!only) await rpc(conn, 'report', { waiting: pendingCount(pending) }).catch(() => {})
+      // Of a few keys too, when one of them came back: deleted there next, it is a deletion made after that.
+      const back = [...goneHere.values()].filter(one => one.back && kinds.has(kindOfKey(one.key)) && (!only || only.includes(one.key))).map(one => timed(one, conn.offset))
+      if (!only || back.length) await rpc(conn, 'report', { waiting: pendingCount(pending), back, kinds: [...kinds] }).catch(() => {})
       await items.flush().catch(() => {})
       return summary
     } catch (error) {
       if (error.code === 'offline') offlineUntil.set(peer.id, clock() + OPEN_OFFLINE_MS)
-      peer.lastError = error.code === 'unpaired' ? 'unpaired' : wordsOf(error)
+      // The other phone is simply not open: nothing went wrong.
+      peer.away = Boolean(peer.phone) && error.code === 'offline'
+      peer.lastError = peer.away ? null : error.code === 'unpaired' ? 'unpaired' : wordsOf(error)
       await savePeers().catch(() => {})
       throw error
     } finally {
@@ -1040,27 +1454,29 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     if (base[key]) await setBase(peer.id, { [key]: base[key] })
   }
 
-  async function pullItem(conn, peer, key, { opts, expectLocal, batchOf, label, mayDelete = false }) {
+  async function pullItem(conn, peer, key, { opts, expectLocal, batchOf, label, note = '', mayDelete = false, goneAt = 0 }) {
     const { result: item } = await rpc(conn, 'item', { key, kinds: [...opts.kinds] })
     const local = await items.describe(key, opts)
     if ((local?.fp ?? null) !== expectLocal) throw new Error(msg`这边刚改过，下次再同步`)
     if (!item) {
       if (!mayDelete) throw new Error(msg`那边刚改过，下次再同步`)
-      const done = await busyWrite(() => applier.applyItem(batchOf(), key, null, { source: null, opts, expect: expectLocal, label }))
+      const done = await busyWrite(() => applier.applyItem(batchOf(), key, null, { source: null, opts, expect: expectLocal, label, note }))
       if (!done.ok) throw new Error(done.busy ? msg`正在生成，等写完再同步` : msg`这边刚改过，下次再同步`)
+      await noteGone(key, expectLocal, goneAt)
       await setBase(peer.id, { [key]: null })
-      await rpc(conn, 'base', { entries: { [key]: null }, kinds: [...opts.kinds] })
+      await rpc(conn, 'base', { entries: { [key]: null }, deleted: true, ...sentAt(conn, goneAt), kinds: [...opts.kinds] })
       return 'deleted'
     }
     const source = await fetchFiles(conn, key, item.files, opts.kinds, local)
     await noteOrigin(key, item.origin)
-    const done = await busyWrite(() => applier.applyItem(batchOf(), key, { doc: item.doc, files: hashesOf(item.files) }, { source, opts, expect: expectLocal, label: item.label }))
+    const done = await busyWrite(() => applier.applyItem(batchOf(), key, { doc: item.doc, files: hashesOf(item.files) }, { source, opts, expect: expectLocal, label: item.label, note, when: item.at }))
     if (!done.ok) throw new Error(done.busy ? msg`正在生成，等写完再同步` : msg`这边刚改过，下次再同步`)
     if (item.origin) await workshop?.checkCards().catch(() => {})
     // What came is what both have: a file that lay here besides is this side's change, to go over next.
-    const entry = { fp: isVirtual(key) ? done.fp : fpOf(item.doc, item.files), other: item.fp, parts: await partsFor(key, item.doc, item.files) }
+    const entry = { fp: isPartial(key) ? done.fp : fpOf(item.doc, item.files), other: item.fp, parts: await partsFor(key, item.doc, item.files) }
     // What is known of the workshop's code here and not there was kept (apply.mjs): a change of this side's, to go over next.
     if (key === 'settings' && (await keptMore(item.doc, opts))) entry.fp = 'kept-more'
+    if (expectLocal) await notePlaced(key, entry.fp)
     await setBase(peer.id, { [key]: entry })
     await rpc(conn, 'base', { entries: { [key]: swapped(entry) }, kinds: [...opts.kinds] })
     return 'pulled'
@@ -1082,7 +1498,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     await sendFiles(conn, key, files, localSource(current), opts.kinds)
     const parts = await partsFor(key, doc, files)
     // As sent: saved again while it was on its way, it goes again next time.
-    const mineFp = isVirtual(key) && current ? current.fp : fpOf(doc, files)
+    const mineFp = isPartial(key) && current ? current.fp : fpOf(doc, files)
     let what = { doc, files, base: { other: mineFp, parts } }
     // A long chat is many megabytes: in pieces, as a file goes.
     const packed = Buffer.from(JSON.stringify(what))
@@ -1092,13 +1508,16 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       if (!has[hash]?.done) await upload(conn, hash, packed.length, has[hash]?.offset ?? 0, async (offset, length) => packed.subarray(offset, offset + length))
       what = { packed: hash }
     }
-    const { result } = await rpc(conn, 'commit', { key, expect: expectRemote, ...what, batch: conn.batch, kinds: [...opts.kinds], label: label ?? current?.label ?? '', note, ...(await originOf(key)) })
+    const { result } = await rpc(conn, 'commit', { key, expect: expectRemote, ...what, batch: conn.batch, kinds: [...opts.kinds], label: label ?? current?.label ?? '', note, ...sentAt(conn, current?.at), ...(await originOf(key)) })
     if (!result.ok) throw new Error(result.busy ? msg`那边正在生成，等写完再同步` : msg`那边刚改过，下次再同步`)
     await setBase(peer.id, { [key]: { fp: mineFp, other: result.fp ?? mineFp, parts } })
     return 'pushed'
   }
 
-  async function runStep(conn, peer, step, { opts, local, remote, base, batchOf }) {
+  /** When it was deleted (deletedAt), or changed, for a call: by the other device's clock. */
+  const sentAt = (conn, at) => (at ? { at: at + conn.offset } : {})
+
+  async function runStep(conn, peer, step, { opts, local, remote, base, batchOf, goneHere, goneOver }) {
     conn.batch ??= newBatchId()
     const { key } = step
     switch (step.action) {
@@ -1110,20 +1529,25 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         await rpc(conn, 'base', { entries: { [key]: swapped(entry) }, kinds: [...opts.kinds] })
         return 'agreed'
       }
-      case 'forget':
+      case 'forget': {
+        const at = deletedAt(goneHere.get(key), goneOver.get(key))
+        await noteGone(key, base[key]?.fp, at)
         await setBase(peer.id, { [key]: null })
-        await rpc(conn, 'base', { entries: { [key]: null }, kinds: [...opts.kinds] })
+        await rpc(conn, 'base', { entries: { [key]: null }, deleted: true, ...sentAt(conn, at), kinds: [...opts.kinds] })
         return 'forgot'
+      }
       case 'pull':
       case 'delete-here':
-        return pullItem(conn, peer, key, { opts, expectLocal: local.get(key)?.fp ?? null, batchOf, label: step.label, mayDelete: step.action === 'delete-here' })
+        return pullItem(conn, peer, key, { opts, expectLocal: local.get(key)?.fp ?? null, batchOf, label: step.label, mayDelete: step.action === 'delete-here', note: step.action === 'delete-here' ? deletedNote(key) : '', goneAt: deletedAt(goneOver.get(key)) })
       case 'push':
         return pushItem(conn, peer, key, { opts, expectRemote: remote.get(key)?.fp ?? null, local: local.get(key) })
       case 'delete-there': {
         // Really gone from here, looked at again: a deletion is the one thing the other side cannot check.
-        if ((await items.describe(key, opts)) || (await items.damaged(key, base[key]?.at))) throw new Error(msg`这边刚改过，下次再同步`)
-        const { result } = await rpc(conn, 'commit', { key, expect: remote.get(key).fp, delete: true, batch: conn.batch, kinds: [...opts.kinds], label: step.label })
+        if ((await items.describe(key, opts)) || (await items.damaged(key, base[key]?.at)) || (isPluginData(key) && !(await stands(key, base[key])))) throw new Error(msg`这边刚改过，下次再同步`)
+        const at = deletedAt(goneHere.get(key))
+        const { result } = await rpc(conn, 'commit', { key, expect: remote.get(key).fp, delete: true, ...sentAt(conn, at), batch: conn.batch, kinds: [...opts.kinds], label: step.label, note: deletedNote(key) })
         if (!result.ok) throw new Error(msg`那边刚改过，下次再同步`)
+        await noteGone(key, remote.get(key).fp, at)
         await setBase(peer.id, { [key]: null })
         return 'deleted'
       }
@@ -1131,17 +1555,26 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         return mergeItem(conn, peer, key, { opts, primary: null, picks: {}, batchOf })
       case 'merge-saves':
         return mergeItem(conn, peer, key, { opts, primary: null, picks: {}, batchOf, cleanOnly: true, oneSided: true })
+      case 'merge-quiet':
+        return mergeItem(conn, peer, key, { opts, primary: step.prefer ?? null, picks: {}, batchOf, orNewer: true, anew: step.anew })
       case 'merge-first':
         return mergeItem(conn, peer, key, { opts, primary: null, picks: {}, batchOf, cleanOnly: true })
       default:
     }
   }
 
+  // Rows a plugin deleted: of these too the 同步回收站 keeps the last three (apply.mjs binOf).
+  const deletedNote = key => (isPluginData(key) ? GAVE_WAY : '')
+
   /**
    * 合并 one item: both versions, part by part against the base; written on both sides. `cleanOnly`: 'conflict', and
-   * nothing done, where both changed one part; `oneSided`: where both changed anything (but a card's 存档).
+   * nothing done, where both changed one part; `oneSided`: where both changed anything (but a card's 存档). `orNewer`:
+   * where both changed one part, or the two do not fit in one, the newer takes the other's place whole: a card's save in
+   * several keys, put together out of two, would be one neither device ever had. What a plugin stores in batches is a
+   * row a thing (plugin-guide.md): the newer side's row takes the place of the other's, and what the two make together
+   * goes to both. `anew`: without the base.
    */
-  async function mergeItem(conn, peer, key, { opts, primary, picks, batchOf, copyElements = false, cleanOnly = false, oneSided = false }) {
+  async function mergeItem(conn, peer, key, { opts, primary, picks, batchOf, copyElements = false, cleanOnly = false, oneSided = false, orNewer = false, anew = false }) {
     const { result: theirs } = await rpc(conn, 'item', { key, kinds: [...opts.kinds] })
     const { item: mine, doc: mineDoc } = await items.readWhole(key, opts)
     if (!theirs || !mine) throw new Error(msg`有一边已经删掉了，只能选保留哪边`)
@@ -1149,13 +1582,14 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     const hurtThere = theirs.hurt ?? []
     const hurt = [...hurtHere, ...hurtThere]
     const damagedParts = [hurtHere.includes(mine.docRel) && mineDoc, hurtThere.includes(mine.docRel) && theirs.doc].filter(Boolean).map(one => partsOf(one, docKindOf(key)))
-    const base = hurtBase(key, await basePartsOf(peer.id, key, opts), hurt, mine.docRel, damagedParts)
+    const base = anew ? null : hurtBase(key, await basePartsOf(peer.id, key, opts), hurt, mine.docRel, damagedParts)
     // A chat damaged on one side: where a message differs, the whole one stays in place and the other beside it.
     const whole = key.startsWith('chat:') && Boolean(hurtHere.length) !== Boolean(hurtThere.length) ? (hurtHere.length ? 'theirs' : 'mine') : null
     const side = primary ?? whole ?? (Number(mine.at) >= Number(theirs.at) ? 'mine' : 'theirs')
     let doc
     let files
     let forked = 0
+    let gaveWay = null
     if (key.startsWith('chat:')) {
       const merged = mergeChat({ base, mine: { doc: mineDoc, files: hashesOf(mine.files) }, theirs: { doc: theirs.doc, files: hashesOf(theirs.files) }, primary: side })
       if (merged.memoryOverflow) {
@@ -1171,6 +1605,12 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       if (cleanOnly && (result.conflicts.length || (oneSided && result.changed.mine && result.changed.theirs))) return 'conflict'
       if (copyElements) copyTheirElements(result, t, peer.name)
       ;({ doc, files } = rebuild(result.parts))
+      const byRow = docKindOf(key) === 'rows'
+      if (byRow && result.conflicts.length) gaveWay = side === 'mine' ? 'theirs' : 'mine'
+      if (orNewer && !byRow && (result.conflicts.length || JSON.stringify(doc.data ?? {}).length > FRAME_OWNER_CHARS)) {
+        if (side === 'mine') return pushItem(conn, peer, key, { opts, expectRemote: theirs.fp, note: GAVE_WAY })
+        return pullItem(conn, peer, key, { opts, expectLocal: mine.fp, batchOf, label: mine.label, note: GAVE_WAY })
+      }
       if (key.startsWith('card:')) Object.assign(files, await joinSaves(conn, key, { base: hurt.includes(savesRel(key)) ? null : base, mine, theirs, opts }))
       // The one background picture the merged settings name, whichever side has it.
       if (key === 'settings') {
@@ -1183,10 +1623,11 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     // The other side's files this merge keeps, here first.
     const theirFiles = Object.fromEntries(Object.entries(theirs.files).filter(([rel, info]) => files[rel] === info.hash && mine.files[rel]?.hash !== info.hash))
     const fetched = await fetchFiles(conn, key, theirFiles, opts.kinds, mine)
-    const localDone = await busyWrite(() => applier.applyItem(batchOf(), key, { doc, files }, { source: fetched, opts, expect: mine.fp, label: mine.label, note: 'merge' }))
+    const localDone = await busyWrite(() => applier.applyItem(batchOf(), key, { doc, files }, { source: fetched, opts, expect: mine.fp, label: mine.label, note: gaveWay === 'mine' ? GAVE_WAY : 'merge', when: Math.max(mine.at, theirs.at) + MERGED_LATER_MS }))
     if (!localDone.ok) throw new Error(localDone.busy ? msg`正在生成，等写完再同步` : msg`这边刚改过，下次再同步`)
     const after = await items.describe(key, opts)
-    await pushItem(conn, peer, key, { opts, expectRemote: theirs.fp, doc, files, local: after, note: 'merge' })
+    await notePlaced(key, after?.fp)
+    await pushItem(conn, peer, key, { opts, expectRemote: theirs.fp, doc, files, local: after, note: gaveWay === 'theirs' ? GAVE_WAY : 'merge' })
     return { merged: true, forked }
   }
 
@@ -1244,8 +1685,8 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
   async function session(peer, key) {
     const conn = await connect(peer)
     conn.batch = newBatchId()
-    const { result } = await rpc(conn, 'manifest', { kinds: [...kindsOf(peer)], cards: null, only: [key] })
-    const kinds = new Set(result.kinds.filter(kind => kindsOf(peer).has(kind)))
+    const { manifest: result, kinds, paused } = await manifestOf(conn, peer, { cards: null, only: [key] })
+    if (paused && kindOfKey(key) === 'providers') throw Object.assign(new Error(providerNotice().message), { status: 409 })
     if (!kinds.has(kindOfKey(key))) throw Object.assign(new Error(msg`这一类内容现在不在同步范围里`), { status: 409 })
     return { conn, opts: { kinds }, theirs: result.items?.[key] ?? null }
   }
@@ -1319,6 +1760,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
           else {
             const { result } = await rpc(conn, 'commit', { key, expect: theirs?.fp ?? null, delete: true, batch: conn.batch, kinds: [...opts.kinds] })
             if (!result.ok) throw new Error(msg`那边刚改过，再试一次`)
+            await noteGone(key, theirs?.fp)
             await setBase(peer.id, { [key]: null })
           }
         } else done = await pullItem(conn, peer, key, { opts, expectLocal: mine?.fp ?? null, batchOf, label: theirs?.label, mayDelete: !theirs })
@@ -1332,10 +1774,31 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       } else throw Object.assign(new Error('bad action'), { status: 400 })
       pending.conflicts = pending.conflicts.filter(one => one.key !== key)
       await savePending(peer.id)
+      await answeredFor(peer, key, theirs)
       await items.flush().catch(() => {})
       emit({ type: 'sync', what: 'resolved', peer: peer.id, pending: await totalPending() })
       return { ok: true, done, batch: batch?.id ?? null }
     })
+  }
+
+  /**
+   * The same question asked with another partner, which has the very version just decided about: answered too. Its version
+   * counts as known here, so the next run takes it what was decided.
+   */
+  async function answeredFor(peer, key, theirs) {
+    const fp = theirs?.fp ?? null
+    let more = false
+    for (const other of await loadPeers()) {
+      if (other.id === peer.id) continue
+      const waiting = await loadPending(other.id)
+      if (!waiting.conflicts.some(one => one.key === key && (one.theirs?.fp ?? null) === fp)) continue
+      const known = (await loadBase(peer.id))[key]
+      await setBase(other.id, { [key]: fp && (known?.other === fp ? known : { fp, other: fp, parts: {} }) })
+      waiting.conflicts = waiting.conflicts.filter(one => one.key !== key)
+      await savePending(other.id)
+      more = true
+    }
+    if (more) soon()
   }
 
   async function lockOf(conn, key, side, opts) {
@@ -1425,7 +1888,18 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       peer.allowDeletes = keys
       await savePeers()
     } else {
-      // Forget the base of each: the side that still has it gives it back to the other.
+      // Forget the base of each: the side that still has it gives it back to the other. Known here as come back, whichever
+      // side deleted it; one not here yet out of the other partners' bases too, or it would be noted as deleted again.
+      const { gone } = await loadRecent()
+      const opts = { kinds: kindsOf(peer) }
+      const missing = []
+      for (const key of keys) {
+        const known = gone.get(key) ?? { key, fp: (await loadBase(peerId))[key]?.fp ?? '', at: clock() }
+        gone.set(key, { ...known, back: clock() })
+        if (!(await items.describe(key, opts).catch(() => true))) missing.push(key)
+      }
+      saveRecentSoon()
+      for (const other of await loadPeers()) if (other.id !== peerId) await setBase(other.id, Object.fromEntries(missing.map(key => [key, null])))
       await setBase(peerId, Object.fromEntries(keys.map(key => [key, null])))
       try {
         const conn = await connect(peer)
@@ -1484,6 +1958,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
   let scanTimer = null
   let startTimer = null
   let lastDigest = null
+  let lastAll = -Infinity
   let stopped = false
 
   async function autoPeers() {
@@ -1492,9 +1967,16 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
   // Run by timers, where nobody catches: the pairings not read is said in the window, and must not end the app.
   async function syncAll(reason) {
     if (stopped) return
+    lastAll = clock()
     try {
-      for (const peer of await autoPeers()) await syncWith(peer.id, { reason }).catch(() => {})
+      let again = false
+      for (const peer of await autoPeers()) {
+        // It is syncing with this device at this moment: both at once would only find each other's changes half done.
+        if (calling.has(peer.id) || lately(calledAt, peer.id, CALLED_MS)) again = true
+        else await syncWith(peer.id, { reason }).catch(() => {})
+      }
       lastDigest = await digest().catch(() => null)
+      if (again) soon()
     } catch (error) {
       inTrouble(error)
     }
@@ -1502,13 +1984,29 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
   async function digest() {
     const kinds = new Set((await loadPeers()).flatMap(peer => [...kindsOf(peer)]))
     if (!kinds.size) return null
-    const { items: list } = await items.list({ kinds })
+    const { items: list } = await items.list({ kinds, plugins: await pluginData?.all() })
     return sha([...list.values()].map(item => `${item.key}=${item.fp}`).sort().join('\n'))
   }
   function soon() {
     clearTimeout(quietTimer)
-    quietTimer = setTimeout(() => syncAll('change'), QUIET_MS)
+    quietTimer = setTimeout(() => {
+      quietTimer = null
+      syncAll('change')
+    }, QUIET_MS)
     quietTimer.unref?.()
+  }
+  /** The phone app out of sight, or back. Going, it sends what has not gone out yet while it still may; back, it asks the partners. */
+  async function seen(visible) {
+    if (!phone || stopped) return
+    if (visible) {
+      if (clock() - lastAll > SEEN_MS && (await autoPeers()).length) await syncAll('seen')
+    } else if (quietTimer) {
+      clearTimeout(quietTimer)
+      quietTimer = null
+      // One under way looked at what is here before this change.
+      await Promise.allSettled([...running.values()])
+      await syncAll('change')
+    }
   }
   function armTimers() {
     if (!timers || stopped) return
@@ -1557,16 +2055,16 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       const pending = await loadPending(peer.id)
       out.push({
         id: peer.id, name: peer.name, address: peer.serves && peer.port ? addressOf({ host: peer.host, port: peer.port }) : '', serves: Boolean(peer.serves && peer.port),
-        include: [...kindsOf(peer)], cards: peer.cards ?? null, auto: peer.auto !== false, lastSync: peer.lastSync ?? null, lastSeen: peer.lastSeen ?? null, lastError: peer.lastError ?? null, problems: peer.problems ?? [],
-        syncing: Boolean(state.get(peer.id)?.syncing), waitingThere: peer.waiting ?? 0,
+        include: [...kindsOf(peer)], cards: peer.cards ?? null, auto: peer.auto !== false, lastSync: peer.lastSync ?? null, lastSeen: peer.lastSeen ?? null, lastError: peer.lastError ?? null, problems: peer.problems ?? [], ...(peer.phone ? { phone: true, away: peer.away === true } : {}),
+        syncing: Boolean(state.get(peer.id)?.syncing), progress: state.get(peer.id)?.progress ?? null, ...(phone ? { calling: calling.has(peer.id) } : {}), waitingThere: peer.waiting ?? 0,
         conflicts: pending.conflicts.map(one => ({ ...one, ...abilities(one.key, one.mine, one.theirs), ...(one.memoryOverflow ? { canMerge: false } : {}) })), deletes: pending.deletes, same: pending.same,
       })
     }
     return {
       device: {
-        id: device?.id ?? '', name: device?.name ?? '', serve: device?.serve === true, canServe, port: server?.address()?.port ?? null,
+        id: device?.id ?? '', name: device?.name ?? '', serve: device?.serve === true, canServe, phone, port: server?.address()?.port ?? null,
         // Where the others reach it: the Wi-Fi, wired and Tailscale addresses first.
-        addresses: server ? lanAddresses().addresses.filter(one => one.primary).map(one => addressOf({ host: one.host, port: server.address().port })) : [],
+        addresses: server ? (phone ? (await networks()).map(one => one.address) : lanAddresses().addresses.filter(one => one.primary).map(one => one.host)).map(host => addressOf({ host, port: server.address().port })) : [],
       },
       pairing: pairingOpen() ? { code: pairing.code, expiresAt: new Date(pairing.expires).toISOString() } : null,
       trouble: trouble ? msg`多端同步现在用不了：同步自己的文件夹（数据目录里的 sync）读写不了（${trouble.code ?? trouble.message}）。看看磁盘是不是满了，或者那个文件夹能不能写` : null,
@@ -1579,14 +2077,11 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
 
   async function setDevice({ name, serve }) {
     await loadDevice()
-    if (typeof name === 'string' && name.trim()) device.name = name.trim().slice(0, 40)
-    if (typeof serve === 'boolean') {
-      if (serve && !canServe) throw Object.assign(new Error(msg`这台设备不能让别的设备连过来，请从电脑上发起配对`), { status: 400 })
-      device.serve = serve
-    }
-    await saveDevice()
-    if (device.serve) await startServer()
-    else await stopServer()
+    if (serve === true && !canServe) throw Object.assign(new Error(msg`这台设备不能让别的设备连过来，请从电脑上发起配对`), { status: 400 })
+    await inTurn(() => {
+      if (typeof name === 'string' && name.trim()) device.name = name.trim().slice(0, 40)
+      return listenOrNot(typeof serve === 'boolean' ? serve : device.serve)
+    })
     return view()
   }
 
@@ -1594,7 +2089,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
   async function find() {
     await loadDevice()
     const list = await loadPeers()
-    const found = await discover({ port: discoveryPort, ...(discoveryTargets ? { targets: discoveryTargets } : {}) })
+    const found = await look({ sweep: phone })
     return found.filter(one => one.deviceId !== device.id).map(one => ({ ...one, paired: list.some(peer => peer.id === one.deviceId) }))
   }
 
@@ -1604,18 +2099,28 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
   }
 
   function connectionFailure(stage, error) {
-    if (stage === 'start' && error?.status === 403) return pairError(stage, 'closed', 409, msg`那边没有在等配对：先在那边点「添加设备」拿到配对码`)
-    if (stage === 'start' && error?.status === 409 && error.message === 'busy') return pairError(stage, 'busy', 409, msg`对方正在处理另一台设备的配对。请稍后重新打开「添加设备」。`, true)
+    if (stage === 'start' && error?.status === 403) return pairError(stage, 'closed', 409, notWaiting())
+    if (stage === 'start' && error?.status === 409 && error.message === 'busy') return pairError(stage, 'busy', 409, msg`对方正在处理另一台设备的配对。请稍后再在那边取一个新的配对码。`, true)
     if (error?.status) return pairError(stage, 'http', 502, msg`对方返回了非预期的 HTTP 状态。请核对同步地址和端口。`)
     if (error?.code === 'ETIMEDOUT') return pairError(stage, 'timeout', 502, msg`连接超时。请确认两台设备在同一局域网，再核对同步地址。`, true)
     if (error?.code === 'ECONNREFUSED') return pairError(stage, 'refused', 502, msg`对方拒绝连接。请确认电脑已开启同步，并核对同步端口。`, true)
     if (error instanceof SyntaxError) return pairError(stage, 'invalid-response', 502, msg`收到了其他服务的回应。请填写同步端口，不是酒馆网页端口。`)
-    return pairError(stage, 'unreachable', 502, stage === 'start' ? msg`开始配对时连接中断。请在对方重新打开「添加设备」。` : msg`连不上这个地址：看看地址对不对、那边是不是开着「让别的设备连过来同步」`, true)
+    return pairError(stage, 'unreachable', 502, stage === 'start' ? msg`开始配对时连接中断。请在那边取一个新的配对码再试。` : msg`连不上这个地址：看看地址对不对、那边是不是开着「让别的设备连过来同步」`, true)
   }
 
+  const notWaiting = () => msg`那边没有在等配对：先在那边点「添加设备」（手机上是「让别的设备连过来」）拿到配对码`
   const burned = new Map() // a code used here → when
   /** Pair with the device at host:port, with the code its screen shows. */
-  async function pair({ host, port, code }) {
+  async function pair(asked) {
+    pairingOut++
+    try {
+      return await pairWith(asked)
+    } finally {
+      pairingOut--
+      await settleListening().catch(() => {})
+    }
+  }
+  async function pairWith({ host, port, code }) {
     await loadDevice()
     const address = { host: String(host ?? '').trim().replace(/^\[|\]$/g, ''), port: Number(port) }
     if (!address.host || !Number.isInteger(address.port) || address.port <= 0 || address.port > 65535) throw pairError('input', 'address', 400, msg`地址不对，要写成 192.168.1.20:8797 这样`)
@@ -1630,16 +2135,18 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     if (who.app !== 'cicatavern-sync') throw pairError('hello', 'wrong-service', 502, msg`那个地址上不是 CicaTavern 的同步端口`)
     if (who.proto !== PROTO) throw pairError('hello', 'version', 409, msg`那边的 CicaTavern 版本和这台不一样，先把两台都更新到最新版`)
     if (who.deviceId === device.id) throw pairError('hello', 'self', 400, msg`这是这台设备自己`)
-    if (!who.pairing) throw pairError('hello', 'closed', 409, msg`那边没有在等配对：先在那边点「添加设备」拿到配对码`)
+    if (!who.pairing) throw pairError('hello', 'closed', 409, notWaiting())
     // A code used here once may be partly known to whoever answered: never typed into another try.
     const pin = String(code).trim()
     for (const [one, at] of burned) if (Date.now() - at > BURNED_MS) burned.delete(one)
-    if (burned.has(pin)) throw pairError('start', 'used', 409, msg`这个配对码已经作废了：在那边重新点「添加设备」，用新的配对码`)
+    if (burned.has(pin)) throw pairError('start', 'used', 409, msg`这个配对码已经作废了：在那边取一个新的配对码`)
     const mine = newKeyPair()
-    const myPort = device.serve && server ? server.address().port : 0
+    // Two phones: whichever is opened second finds the one opened first, so both listen while they are open.
+    if (phone && who.phone === true && canServe && !device.serve) await setDevice({ serve: true }).catch(() => {})
+    const myPort = device.serve && server && (!phone || who.phone === true) ? server.address().port : 0
     let started
     try {
-      started = await postJson(address, '/sync/v1/pair/start', { proto: PROTO, deviceId: device.id, name: device.name, pub: mine.pub, port: myPort })
+      started = await postJson(address, '/sync/v1/pair/start', { proto: PROTO, deviceId: device.id, name: device.name, pub: mine.pub, port: myPort, ...(phone ? { phone } : {}) })
       if (!started || !started.pairId || !isDeviceId(started.deviceId) || typeof started.pub !== 'string') throw new SyntaxError()
     } catch (error) {
       throw connectionFailure('start', error)
@@ -1660,10 +2167,10 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       const finished = await postJson(address, '/sync/v1/pair/finish', { pairId, proof: pairProof(secret, 'client', transcript) })
       if (!sameProof(finished.proof, pairProof(secret, 'hub', transcript))) throw new Error('wrong answer')
     } catch {
-      throw pairError('confirm', 'unconfirmed', 403, msg`没配对上：配对码不对，或者中途断了。为了安全，这个配对码已经作废，在那边重新点「添加设备」，用新的配对码`)
+      throw pairError('confirm', 'unconfirmed', 403, msg`没配对上：配对码不对，或者中途断了。为了安全，这个配对码已经作废，在那边取一个新的配对码`)
     }
     const list = await loadPeers()
-    const peer = { id: started.deviceId, name: started.name || who.name || msg`新设备`, key: pairKey(secret), host: address.host, port: address.port, serves: true, include: [...DEFAULT_KINDS], cards: null, auto: true, pairedAt: new Date().toISOString() }
+    const peer = { id: started.deviceId, name: started.name || who.name || msg`新设备`, key: pairKey(secret), host: address.host, port: address.port, serves: true, ...(who.phone === true ? { phone: true } : {}), include: [...DEFAULT_KINDS], cards: null, auto: true, pairedAt: new Date().toISOString() }
     peers = [...list.filter(one => one.id !== peer.id), peer]
     await savePeers()
     await forgetPeer(peer.id)
@@ -1688,7 +2195,9 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       const scope = new Set(patch.cards.map(String))
       const gone = {}
       for (const key of Object.keys(await loadBase(id))) {
-        if (/^(card|chat):/.test(key) && !items.inScope(scope, key, key.startsWith('chat:') ? await items.describe(key, { kinds: kindsOf(peer) }).catch(() => null) : null)) gone[key] = null
+        if (kindOfKey(key) !== 'cards' && !key.startsWith('chat:')) continue
+        const here = /^(chat|frame):/.test(key) ? await items.describe(key, { kinds: kindsOf(peer) }).catch(() => null) : null
+        if (!items.inScope(scope, key, here, kindsOf(peer))) gone[key] = null
       }
       await setBase(id, gone)
     }
@@ -1704,7 +2213,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     if (!peer) return view()
     if (peer.serves && peer.port) {
       try {
-        const conn = await connect(peer)
+        const conn = await connect(peer, { quiet: true })
         await rpc(conn, 'unpair', {}, undefined, { timeout: 3000 })
       } catch {}
     }
@@ -1712,6 +2221,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     await savePeers()
     await forgetPeer(id)
     notifyPeers('unpaired', peer)
+    await settleListening()
     return view()
   }
 
@@ -1724,17 +2234,25 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     // Keep the same pre-read barrier for a reachable device. Share duplicate
     // reads, and never build up more probes behind an unresponsive connection.
     const checks = []
-    for (const peer of list) {
+    const ask = peer => {
       const key = `${peer.id}:${chatId}`
-      if (state.get(peer.id)?.slowOpen) continue
       let pending = opening.get(key)
       if (!pending) {
         pending = syncWith(peer.id, { only: [`chat:${chatId}`], reason: 'open' })
           .catch(() => null).finally(() => opening.delete(key))
         opening.set(key, pending)
       }
-      checks.push(pending.then(done => { if (done?.pulled || done?.merged) updated = true }))
+      return pending
     }
+    // Another phone is mostly not open: waited for only when it was there a moment ago, else asked after the others,
+    // with the chat open already.
+    const later = []
+    for (const peer of list) {
+      if (state.get(peer.id)?.slowOpen) continue
+      if (peer.phone && !lately(reachedAt, peer.id, REACHED_MS)) later.push(peer)
+      else checks.push(ask(peer).then(done => { if (done?.pulled || done?.merged) updated = true }))
+    }
+    for (const peer of later) ask(peer)
     if (!checks.length) return { updated: false }
     let timer
     const limit = new Promise(resolve => {
@@ -1778,7 +2296,8 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         await loadDevice()
         await loadPeers()
         tidy()
-        if (device.serve) await startServer().catch(() => {})
+        await settleListening()
+        if (device.serve) await inTurn(startServer).catch(() => {})
       } catch (error) {
         inTrouble(error)
       }
@@ -1790,16 +2309,21 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       clearTimeout(startTimer)
       clearInterval(pollTimer)
       clearInterval(scanTimer)
-      await stopServer()
+      await inTurn(stopServer)
+      if (recentTimer) await saveRecent()
       await items.flush().catch(() => {})
     },
     onEvent(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    view, setDevice, openPairing, closePairing, find, pair, updatePeer, unpair,
+    view, setDevice, openPairing, find, pair, updatePeer, unpair,
+    closePairing: () => inTurn(async () => {
+      closePairing()
+      await settle()
+    }),
     syncNow: id => syncWith(id, { reason: 'manual' }),
-    syncAll, conflictView, resolve, resolveAll, confirmDeletes, decideSame, chatOpened,
+    syncAll, seen, conflictView, resolve, resolveAll, confirmDeletes, decideSame, chatOpened,
     history, undo, restore, trash: () => applier.trash(), totalPending,
     busy: () => Boolean(queued || incoming || writing || (pairingOpen() && pairing.session?.begun)),
     serverPort: () => server?.address()?.port ?? null,

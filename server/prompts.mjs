@@ -1,3 +1,4 @@
+// @ts-check
 // Picture prompts kept apart from the chats, so they can be drawn again on any
 // reply later, as they were or edited. Every picture drawn adds its prompt (the
 // same prompt on the same card is one entry, with the newest picture as its

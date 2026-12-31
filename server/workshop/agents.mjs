@@ -1,3 +1,4 @@
+// @ts-check
 // Connections the workshop keeps open between its requests (an Android phone's report, 2026-12-07: 我的 and 关注 slow).
 // Node 18 (the phone app's nodejs-mobile) does not keep connections by default (Node 19 does): each call to the backend
 // paid a new TCP and TLS handshake. Two small pools, apart: the backend's (logging in, 我的发布, comments, avatars …)

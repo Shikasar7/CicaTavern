@@ -1,3 +1,4 @@
+// @ts-check
 // 查看提示词's 分项大小: what a request holds, part by part, in characters and estimated tokens: the fixed prefix,
 // the preset's messages ahead of the history, the players' messages block by block (<开场>, <世界书>, <动态设定>…:
 // each turn's message is made of tagged blocks, prompt.mjs buildTurnPrompt), and the replies. So a card whose
@@ -38,10 +39,12 @@ export function splitBlocks(text) {
 /**
  * The parts of a request, biggest first: [{ key, label, chars, tokens, count }]; `count` is how many messages have
  * that part. `label` is a key for the page to word (system, lead, replies, other) or a block's tag.
- * @param system - the fixed prefix; lead - the preset's messages before the history; messages - [{ role, content, pictures? }] (pictures: [{ w, h }], 聊天发图).
+ * @param {{ system?: string, lead?: string[], messages?: { role: string, content: unknown, pictures?: { w?: number, h?: number }[] }[] }} [options]
+ *   system - the fixed prefix; lead - the preset's messages before the history; messages - [{ role, content, pictures? }] (pictures: [{ w, h }], 聊天发图).
  */
 export function promptParts({ system = '', lead = [], messages = [] } = {}) {
   const parts = new Map()
+  /** @type {(key: string, text: unknown, options?: { tag?: string | null, count?: boolean }) => void} */
   const add = (key, text, { tag = null, count = true } = {}) => {
     const body = String(text ?? '')
     if (!body.trim()) return

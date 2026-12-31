@@ -1,3 +1,4 @@
+// @ts-check
 // cards/<id>/closet.json: the 表情 and 动作 a player added to the cast, and the pictures of each outfit's faces (plans/85;
 // what it holds: web/shared/closet.js). Changed with the 立绘 (scenes.mjs changeSprites), whose folder has its pictures.
 import path from 'node:path'

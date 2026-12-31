@@ -1,3 +1,4 @@
+// @ts-check
 // The server sends one JSON "data: " line per event. The last (done) line
 // can span hundreds of network chunks. Scan each new character once, rather
 // than flattening and searching the entire growing prefix on each read.

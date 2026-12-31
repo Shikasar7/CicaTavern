@@ -3,6 +3,7 @@
 // Nothing here changes what the model sees.
 import { mouthTrack } from '/shared/lip-sync.js'
 import { createCardMedia } from '/card-media.js'
+import { AHEAD_SECONDS, createVoiceAhead, speechSeconds } from '/voice-ahead.js'
 import { applyGain, levelGain, loudnessDb, readyVoiceSources, sourcesToAsk, speechChunks, wavBytes } from '/shared/speech.js'
 import { hasMarks, speakerNames, splitLines } from '/shared/vn.js'
 import { ACTION_ICONS, comboBox, countsAsEdit, createMenu, filledByBrowser, MENU_ICONS, whoLine } from '/menu.js'
@@ -240,7 +241,7 @@ function browserVoice(ref) {
  */
 /** @param openCloset - ({ cardId, entryId }) opens 换装间 (web/vn.js); nothing given: the open chat's card. */
 /** @param onSpeak - ({ state: 'start' | 'end', nodeId }) as the app's own reading starts and ends (CicaTavern.voice.onSpeak, plans/56). */
-export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getChat, getModels, openProviders, saveFile, pickDraw, pickPicture = null, openGallery = null, onPictures = () => {}, onCgs = () => {}, getCards = null, openCloset = () => {}, onSpeak = () => {} }) {
+export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getChat, getModels, openProviders, saveFile, pickDraw, pickPicture = null, openGallery = null, onPictures = () => {}, onCgs = () => {}, getCards = null, openCloset = () => {}, onSpeak = () => {}, beforeRead = () => null, afterRead = () => {}, readStopped = () => {} }) {
   const $ = id => document.getElementById(id)
   // The settings window (配图与朗读) as a menu of parts (web/menu.js).
   // The roster's saved fields have data keys instead of form names. Count only
@@ -290,7 +291,11 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     api, state,
     notify: (cardId, media) => document.dispatchEvent(new CustomEvent('cicatavern:card-media', { detail: { cardId, media } })),
   })
-  const { setCard, refChanged } = cardMedia
+  const { refChanged } = cardMedia
+  async function setCard(cardId) {
+    await cardMedia.setCard(cardId)
+    voicesChanged()
+  }
 
   const article = nodeId => document.querySelector(`.msg[data-id="${CSS.escape(nodeId)}"]`)
 
@@ -335,7 +340,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
         el('button', { type: 'button', class: 'act', disabled: Boolean(busy), title: busy || t`配图：${DRAW_HINT}`, 'aria-label': t`配图`, onclick: () => writePrompt(node) }, [actIcon('picture'), busy ? el('span', { class: 'act-text', text: busy }) : null]),
         busy ? null : el('button', { type: 'button', class: 'act act-caret', title: t`配图的其他办法`, 'aria-label': t`配图的其他办法`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: event => popMenu(event.currentTarget, menuFor(node).filter(entry => entry.id !== 'read'), { left: true }) }, [actIcon('down')]),
       ]),
-      el('button', { type: 'button', class: `act${reading ? ' on' : ''}`, title: reading ? t`停止朗读` : t`朗读：对白用角色音色，旁白用旁白音色。只想听某一句：直接点那句对白`, 'aria-label': reading ? t`停止朗读` : t`朗读`, onclick: () => (reading ? player.stop() : readNode(node)) }, [actIcon(reading ? 'stop' : 'voice')]),
+      el('button', { type: 'button', class: `act${reading ? ' on' : ''}`, title: reading ? t`停止朗读` : t`朗读：对白用角色音色，旁白用旁白音色。只想听某一句：直接点那句对白`, 'aria-label': reading ? t`停止朗读` : t`朗读`, onclick: () => (reading ? player.stop() : askRead(node)) }, [actIcon(reading ? 'stop' : 'voice')]),
     ]
   }
 
@@ -349,7 +354,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       { id: 'library', icon: 'library', label: t`提示词库`, sub: t`用以前画过或存下的提示词`, hint: t`用以前画过或存下的提示词给这段配图，可以先改再画`, onClick: wait(() => openLibrary({ node, chatId: getChat()?.id })) },
       { id: 'pick', icon: 'upload', label: t`选图`, sub: t`从图库选一张，或上传本地图片`, hint: t`从图库（画过的配图、背景、立绘、卡的 CG）选一张，或上传本地图片，当这段的配图`, onClick: wait(() => choosePicture(node)) },
       hasWardrobe() ? { id: 'wear', icon: 'wear', label: t`换装间…`, sub: t`换衣服、表情和动作，能先看再穿`, onClick: () => openWear() } : null,
-      { id: 'read', icon: reading ? 'stop' : 'voice', label: reading ? t`停止朗读` : t`朗读`, onClick: () => (reading ? player.stop() : readNode(node)) },
+      { id: 'read', icon: reading ? 'stop' : 'voice', label: reading ? t`停止朗读` : t`朗读`, onClick: () => (reading ? player.stop() : askRead(node)) },
     ].filter(Boolean)
   }
 
@@ -1157,6 +1162,61 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     return CHUNK_MAX[prefix] ?? CHUNK_MAX.bridge
   }
 
+  /** A chunk's audio from the server, levelled: { url, track } (the mouth's track, for one that moves a mouth). */
+  async function requestClip(chunk, signal, fresh = false) {
+    const res = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' },
+      body: JSON.stringify({ text: chunk.text, voice: chunk.voice, stable: chunk.stable, fresh }),
+      signal,
+    })
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || t`朗读失败（${res.status}）`)
+    let track = null
+    const analyse = chunk.bindMouth || chunk.mouth ? (samples, rate) => {
+      try {
+        track = mouthTrack(samples, rate, { text: chunk.text })
+      } catch {
+        // A clip that cannot be analysed still plays with its usual gain.
+      }
+    } : null
+    const url = await levelledUrl(await res.blob(), chunk.gain ?? 1, analyse)
+    return { url, track }
+  }
+
+  // ─── 提前合成: the visual novel's next lines (web/voice-ahead.js) ───
+  const ahead = createVoiceAhead({ request: requestClip, busy: () => player.underWay() })
+  /** Two chunks sound the same: the words, the voice and how loud, and the voice services as they are set. */
+  const clipKey = chunk => JSON.stringify([chunk.text, chunk.voice, Boolean(chunk.stable), chunk.gain ?? 1, state.settings?.ttsUrl, ...VOICE_FIELDS.map(name => state.settings?.[name])])
+  let nextBeats = { beats: [], count: 0, parallel: 1, mouth: false }
+
+  /**
+   * The lines after the one being read (web/vn.js), synthesised while it is: the first `count` of them that are read
+   * at all, and more while those are short (AHEAD_SECONDS), in the voices readBeat reads them in. A browser voice has
+   * nothing to fetch. [] gives up what is not used yet.
+   * @param beats - [{ text, speaker }], in reading order.
+   * @param options.parallel - how many requests at once, the line being read included (同时合成).
+   * @param options.mouth - the speaker's mouth may move with it (说话时动嘴).
+   */
+  function readAhead(beats, { count = 1, parallel = 1, mouth = false } = {}) {
+    nextBeats = { beats, count, parallel, mouth }
+    const chunks = []
+    let lines = 0
+    let seconds = 0
+    for (const { text, speaker } of beats) {
+      if (lines >= count && seconds >= AHEAD_SECONDS) break
+      const own = beatChunks(text, speaker)
+      if (own.length) lines++
+      for (const chunk of own) seconds += speechSeconds(chunk.text)
+      chunks.push(...own.filter(chunk => !spokenHere(chunk)))
+    }
+    ahead.want(chunks.map(chunk => ({ key: clipKey(chunk), chunk: { ...chunk, mouth: mouth && Boolean(chunk.speaker) } })), parallel)
+  }
+
+  /** A voice, its service or the cast changed: what was synthesised ahead in the old ones goes. */
+  const voicesChanged = () => readAhead(nextBeats.beats, nextBeats)
+  document.addEventListener('cicatavern:media-settings', voicesChanged)
+  document.addEventListener('cicatavern:card-media', voicesChanged)
+
   const player = {
     nodeId: null,
     queue: [],
@@ -1167,6 +1227,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     controller: null,
     paused: false,
     fetched: new Map(), // index → Promise<{ url, track }>; a prefetched clip never binds the stage
+    loaded: new Set(), // the indexes whose audio is here
     unbindMouth: null,
     closeMouth() {
       this.unbindMouth?.()
@@ -1190,6 +1251,11 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       this.index = 0
       this.paused = false
       this.controller = new AbortController()
+      // What was synthesised ahead for it, all at once: whatever is left behind is given up when the next lines are asked for.
+      queue.forEach((chunk, i) => {
+        const clip = ahead.take(clipKey(chunk), chunk, this.controller.signal)
+        if (clip) this.keep(i, clip)
+      })
       article(nodeId)?.classList.add('speaking')
       refreshNode(nodeId)
       if (!String(nodeId).startsWith(PLUGIN_READING)) onSpeak({ state: 'start', nodeId })
@@ -1197,30 +1263,24 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     },
 
     fetchChunk(i) {
-      if (!this.fetched.has(i)) {
-        const chunk = this.queue[i]
-        const promise = fetch('/api/tts', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' },
-          body: JSON.stringify({ text: chunk.text, voice: chunk.voice, stable: chunk.stable, fresh: this.fresh }),
-          signal: this.controller.signal,
-        }).then(async res => {
-          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || t`朗读失败（${res.status}）`)
-          let track = null
-          const analyse = chunk.bindMouth ? (samples, rate) => {
-            try {
-              track = mouthTrack(samples, rate, { text: chunk.text })
-            } catch {
-              // A clip that cannot be analysed still plays with its usual gain.
-            }
-          } : null
-          const url = await levelledUrl(await res.blob(), chunk.gain ?? 1, analyse)
-          return { url, track }
-        })
-        promise.catch(() => {})
-        this.fetched.set(i, promise)
-      }
+      if (!this.fetched.has(i)) this.keep(i, requestClip(this.queue[i], this.controller.signal, this.fresh))
       return this.fetched.get(i)
+    },
+
+    keep(i, promise) {
+      const { signal } = this.controller
+      this.fetched.set(i, promise)
+      promise.then(() => {
+        if (signal.aborted) return
+        this.loaded.add(i)
+        ahead.next()
+      }, () => {})
+    },
+
+    /** How many requests the line being read has under way; 1 as well while a later piece of it is still to be asked for. */
+    underWay() {
+      const open = [...this.fetched.keys()].filter(i => !this.loaded.has(i)).length
+      return open || Number(this.queue.some((chunk, i) => i >= this.index && !spokenHere(chunk) && !this.loaded.has(i)))
     },
 
     async play() {
@@ -1260,7 +1320,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       audio.volume = voiceVolume()
       const current = () => !signal.aborted && this.audio === audio && this.index === i
       audio.onplaying = () => {
-        if (current() && track && !this.unbindMouth) this.unbindMouth = chunk.bindMouth(chunk.speaker, audio, track)
+        if (current() && track && chunk.bindMouth && !this.unbindMouth) this.unbindMouth = chunk.bindMouth(chunk.speaker, audio, track)
       }
       audio.onerror = () => {
         if (!current()) return
@@ -1331,6 +1391,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       this.audio = null
       for (const promise of this.fetched.values()) promise.then(({ url }) => URL.revokeObjectURL(url), () => {})
       this.fetched.clear()
+      this.loaded.clear()
       this.controller = new AbortController()
       this.fresh = true
       this.paused = false
@@ -1380,6 +1441,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       this.mode = null
       for (const promise of this.fetched.values()) promise.then(({ url }) => URL.revokeObjectURL(url), () => {})
       this.fetched.clear()
+      this.loaded.clear()
       const was = this.nodeId
       this.line?.classList.remove('reading')
       this.line = null
@@ -1398,7 +1460,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     render(loading) {
       const bar = $('player')
       // The visual novel mode shows its own small sign for the line being read.
-      const announce = state => document.dispatchEvent(new CustomEvent('cicatavern:reading', { detail: { state, nodeId: this.nodeId } }))
+      const announce = state => document.dispatchEvent(new CustomEvent('cicatavern:reading', { detail: { state, nodeId: this.nodeId, line: Boolean(this.line), left: Math.max(0, this.queue.length - this.index - 1) } }))
       if (!this.nodeId) {
         bar.hidden = true
         bar.dataset.state = ''
@@ -1527,6 +1589,14 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     }
   }
 
+  /** 朗读 pressed. A chapter of a book may be tidied for its voices first (web/novel-reader.js beforeReading); anything else is read at once. → whether it is being read. */
+  async function askRead(node) {
+    const asked = beforeRead(node)
+    if (!asked) return readNode(node)
+    const ready = await asked
+    return ready ? readNode(ready) : false
+  }
+
   function readNode(node) {
     const { narratorVoice } = state.cardMedia
     const text = shownText(node)
@@ -1535,7 +1605,10 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     const speakerOf = castVoiced() ? quoteSpeakers(hasMarks(node.text) ? (node.display ?? node.text) : text, names) : null
     // Emotions go before their lines as [tags]; the server keeps them only for voices that act on them (Fish).
     const chunks = speechChunks(text, { narration: Boolean(narratorVoice), tags: true, speakerOf, tone: speaker => toneOf(speaker, names), max: { dialogue: dialogueMax(), narration: chunkMaxFor(narratorVoice) } })
-    if (!chunks.length) return toast(t`这一段没有能读的文字`)
+    if (!chunks.length) {
+      toast(t`这一段没有能读的文字`)
+      return false
+    }
     const said = chunks.map(chunk => ({
       ...chunk,
       voice: chunk.kind === 'dialogue' ? voiceOf(chunk.speaker, names) : narratorVoice,
@@ -1543,12 +1616,34 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       // Narration is long and even: the bridge's steady mode keeps one voice across blocks.
       stable: chunk.kind === 'narration',
     })).filter(chunk => chunk.voice !== MUTE)
-    if (!said.length) return toast(narratorVoice ? t`这一段没有要读的：名册外的人设成了不读` : t`这一段没有要读的：名册外的人设成了不读，旁白也没选音色`, 6000)
+    if (!said.length) {
+      toast(narratorVoice ? t`这一段没有要读的：名册外的人设成了不读` : t`这一段没有要读的：名册外的人设成了不读，旁白也没选音色`, 6000)
+      return false
+    }
     if (!narratorVoice && !state.warnedNarrator) {
       state.warnedNarrator = true
       toast(t`旁白还没选音色，这次只读对白。在「配图与朗读」里给这张卡选旁白音色。`, 6000)
     }
-    player.start(node.id, said)
+    player.start(node.id, said, null, () => afterRead(node), () => readStopped(node))
+    return true
+  }
+
+  /** A line of the visual novel cut into what is read, each piece with its voice; [] for nothing to read. */
+  function beatChunks(text, speaker = null) {
+    const { narratorVoice } = state.cardMedia ?? {}
+    const plain = String(text ?? '').replace(/<[^<>]*>/g, '')
+    const voice = voiceOf(speaker)
+    const gain = gainOf(speaker)
+    // 不读 for this speaker: the narration around the quote is still read.
+    return speechChunks(plain, { narration: Boolean(narratorVoice), tags: true, tone: toneOf(speaker), max: { dialogue: chunkMaxFor(voice), narration: chunkMaxFor(narratorVoice) } })
+      .filter(chunk => chunk.kind !== 'dialogue' || voice !== MUTE)
+      .map(chunk => ({
+        ...chunk,
+        speaker: chunk.kind === 'dialogue' ? speaker : null,
+        voice: chunk.kind === 'dialogue' ? voice : narratorVoice,
+        gain: chunk.kind === 'dialogue' ? gain : 1,
+        stable: chunk.kind === 'narration',
+      }))
   }
 
   /**
@@ -1558,24 +1653,11 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
    * @param speaker - who says it, as the text box's name plate has it.
    */
   function readBeat(nodeId, text, done, speaker = null, bindMouth = null) {
-    const { narratorVoice } = state.cardMedia ?? {}
-    const plain = String(text ?? '').replace(/<[^<>]*>/g, '')
-    const voice = voiceOf(speaker)
-    const gain = gainOf(speaker)
-    // 不读 for this speaker: the narration around the quote is still read.
-    const chunks = speechChunks(plain, { narration: Boolean(narratorVoice), tags: true, tone: toneOf(speaker), max: { dialogue: chunkMaxFor(voice), narration: chunkMaxFor(narratorVoice) } })
-      .filter(chunk => chunk.kind !== 'dialogue' || voice !== MUTE)
+    const chunks = beatChunks(text, speaker)
     if (!chunks.length) return done?.()
     // done() as well when the voice gives up (it failed, the browser would not play it, 停止): the visual novel's
     // 自动 waits for it, and would otherwise wait on that line for good.
-    player.start(nodeId, chunks.map(chunk => ({
-      ...chunk,
-      speaker: chunk.kind === 'dialogue' ? speaker : null,
-      bindMouth: chunk.kind === 'dialogue' && speaker ? bindMouth : null,
-      voice: chunk.kind === 'dialogue' ? voice : narratorVoice,
-      gain: chunk.kind === 'dialogue' ? gain : 1,
-      stable: chunk.kind === 'narration',
-    })), null, done, done)
+    player.start(nodeId, chunks.map(chunk => ({ ...chunk, bindMouth: chunk.speaker ? bindMouth : null })), null, done, done)
   }
 
   /** One line of dialogue, clicked in the reply: read on its own in its speaker's voice. */
@@ -1793,7 +1875,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     const helperHint = el('span', { class: 'hint', text: t`还没有供应商的模型` })
     // Preserve unsaved changes, even a missing reference: never silently follow the chat.
     function fillHelper(selected) {
-      const choices = getModels().filter(m => m.id.includes('/'))
+      const choices = getModels().filter(m => m.id.includes('/') && !m.storyOnly)
       const gone = selected && !choices.some(m => m.id === selected)
       helper.replaceChildren(...[
         option('', t`跟随对话的模型（要是供应商的模型）`, selected),
@@ -2035,6 +2117,16 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     naiWhere.addEventListener('change', syncNaiWhere)
     naiUrl.addEventListener('input', syncNaiWhere)
     syncNaiWhere()
+    // V4.5 and V5 each have one of these (the saved 还原度 still counts when V5 falls back to V4.5).
+    const naiRefFidelity = field(t`人设图还原度`, el('input', { name: 'naiRefFidelity', type: 'range', min: '0', max: '1', step: '0.05', value: String(media.naiRefFidelity) }), t`越高越像人设图，越低越听提示词`)
+    const naiRefStrength = field(t`人设图强度（0 到 5）`, el('input', { name: 'naiRefStrength', type: 'number', min: '0', max: '5', step: '0.05', value: String(media.naiRefStrength ?? 1) }), t`一般用 1；越高越像人设图，太高时表情和姿势也会跟着它`)
+    const syncNaiRef = () => {
+      const v5 = naiModel.value.startsWith('nai-diffusion-5-')
+      naiRefFidelity.hidden = v5
+      naiRefStrength.hidden = !v5
+    }
+    naiModel.addEventListener('change', syncNaiRef)
+    syncNaiRef()
     const naiBox = el('div', {}, [
       serviceLinks('novelai'),
       field(t`连到`, naiWhere),
@@ -2048,10 +2140,11 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       ]), t`Opus 的 V5 有一份额度，每小时回一点，用完后 NovelAI 改扣 Anlas。每次画 V5 前先查一下：剩 10% 以下时图下面会提醒，用完时按这里处理。`),
       el('label', { class: 'check-row' }, [
         el('input', { type: 'checkbox', name: 'naiReference', checked: media.naiReference }),
-        el('span', { text: t`画面里只有一个名册角色（或者除了主角只有一个）、而且她有人设图时，照人设图画（自动改用 V4.5，每张多扣 5 Anlas，不够时这张不带；V5 还不支持人设图）` }),
+        el('span', { text: t`画面里只有一个名册角色（或者除了主角只有一个）、而且她有人设图时，照人设图画（每张多扣 5 Anlas，不够时这张不带）` }),
       ]),
       el('div', { class: 'grid' }, [
-        field(t`人设图还原度`, el('input', { name: 'naiRefFidelity', type: 'range', min: '0', max: '1', step: '0.05', value: String(media.naiRefFidelity) }), t`越高越像人设图，越低越听提示词`),
+        naiRefFidelity,
+        naiRefStrength,
         el('label', { class: 'check-row' }, [el('input', { type: 'checkbox', name: 'naiRefStyle', checked: media.naiRefStyle }), el('span', { text: t`连画风一起参考` })]),
       ]),
       field(t`质量词（加在每张提示词后面）`, el('input', { name: 'naiQuality', value: media.naiQuality, spellcheck: 'false' })),
@@ -2777,6 +2870,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       const view = await api('/api/media/settings', { method: 'PUT', body: patch })
       state.settings = view.media
       state.ownBackends = view.ownBackends ?? state.ownBackends
+      voicesChanged()
       toast(t`已保存`, 1500)
       if (again) redraw()
     })()
@@ -3702,6 +3796,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
         naiQuality: value('naiQuality'),
         naiReference: checked('naiReference'),
         naiRefFidelity: Number(value('naiRefFidelity') || 0.8),
+        naiRefStrength: Number(value('naiRefStrength') || 1),
         naiRefStyle: checked('naiRefStyle'),
         naiV5Empty: value('naiV5Empty'),
         naiNegative: value('naiNegative'),
@@ -3797,5 +3892,5 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     if (player.audio) player.audio.volume = value
   }
 
-  return { pluginVoiceOf, speakForPlugin, stopPluginVoice, voiceVolume, setVoiceVolume, settings: () => state.settings, pictureWork, pictureFailure: nodeId => state.failures.get(nodeId)?.message ?? '', drawMoment, redraw, editPrompt, keepCg, openLibrary, toolsFor: mediaTools, menuFor, hasWardrobe, openWear, gallery, placePictures, openSettings, viewPicture, setCard, afterTurn, flags, readBeat, fillQuick, stopReading: () => player.stop(), toggleReading: () => player.toggle() }
+  return { pluginVoiceOf, speakForPlugin, stopPluginVoice, voiceVolume, setVoiceVolume, settings: () => state.settings, pictureWork, pictureFailure: nodeId => state.failures.get(nodeId)?.message ?? '', drawMoment, redraw, editPrompt, keepCg, openLibrary, toolsFor: mediaTools, menuFor, hasWardrobe, openWear, gallery, placePictures, openSettings, viewPicture, setCard, afterTurn, flags, askRead, readBeat, readAhead, fillQuick, stopReading: () => player.stop(), toggleReading: () => player.toggle() }
 }

@@ -4,6 +4,7 @@
 // remembering what it touched, so any of them can be undone later. The model's step runs as a draft's jobs do.
 // The last 试玩体检's problems are listed too (from: 'trial'): the model is asked for changes to those only when the
 // user picks one, and a problem a taken change answers is left out until that change is undone.
+import { workModel } from '../story-session.mjs'
 import { cardRaw } from '../cards.mjs'
 import { latestState } from '../chats.mjs'
 import { estimateTokens } from '../context.mjs'
@@ -75,7 +76,7 @@ export function createCheck({ store, load, save, serial, run, jobs, cutNote, tri
     const { request, shown } = checkRequest(card, found, { focus: session.focus, state, trial, outdated: Boolean(trial?.some(item => item.outdated)) })
     const tokensOf = asked => estimateTokens(`${asked.system}${asked.messages[0].content}`)
     const input = tokensOf(request)
-    const ref = session.model || (await store.getSettings()).model || ''
+    const ref = session.model || await workModel(store)
     const ready = isProviderRef(ref)
     const costOf = (input, output) => (ready ? estimateCost(ref.slice(ref.indexOf('/') + 1), { input, output }) : null)
     // 全本检查, offered only when the ask leaves entries out: what its batches come to on top of it.
@@ -103,7 +104,7 @@ export function createCheck({ store, load, save, serial, run, jobs, cutNote, tri
     if (!open.length) return { open, estimate: null }
     const request = brickRequest(card, open[0], { state: startingState(card, { helpers }) })
     const input = estimateTokens(`${request.system}${request.messages[0].content}`)
-    const ref = session.model || (await store.getSettings()).model || ''
+    const ref = session.model || await workModel(store)
     const ready = isProviderRef(ref)
     return { open, estimate: { ready, model: ready ? (refLabel(ref, await store.getProviders()) ?? ref) : '', input, output: BRICK_OUTPUT, cost: ready ? estimateCost(ref.slice(ref.indexOf('/') + 1), { input, output: BRICK_OUTPUT }) : null } }
   }
@@ -112,7 +113,7 @@ export function createCheck({ store, load, save, serial, run, jobs, cutNote, tri
   async function interviewOf(card, session, helpers) {
     const request = interviewRequest(card, { state: startingState(card, { helpers }) })
     const input = estimateTokens(`${request.system}${request.messages[0].content}`)
-    const ref = session.model || (await store.getSettings()).model || ''
+    const ref = session.model || await workModel(store)
     const ready = isProviderRef(ref)
     return { has: Boolean(String(card.mesExample ?? '').trim()), estimate: { ready, model: ready ? (refLabel(ref, await store.getProviders()) ?? ref) : '', input, output: INTERVIEW_OUTPUT, cost: ready ? estimateCost(ref.slice(ref.indexOf('/') + 1), { input, output: INTERVIEW_OUTPUT }) : null } }
   }
@@ -322,7 +323,7 @@ export function createCheck({ store, load, save, serial, run, jobs, cutNote, tri
     const helpers = await helpersOf(store, card)
     const bar = barFor(card, helpers)
     const job = jobs.get(session.id)
-    const ref = session.model || (await store.getSettings()).model || ''
+    const ref = session.model || await workModel(store)
     const ready = isProviderRef(ref)
     // The estimate is for the 起点 the page starts on: the theme the bar wears (its rules go with the request).
     const request = bar ? skinRequest(card, bar, startingState(card, { helpers }), { base: bar.skin ? bar.skin.base : bar.theme }) : null

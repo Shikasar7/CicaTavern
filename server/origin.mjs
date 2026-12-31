@@ -1,3 +1,4 @@
+// @ts-check
 // Who is behind the work under way. A ChatGPT 会员's quota is one person's (server/chatgpt/): what uses it asks here whether
 // the player has just asked for this, the app does it by itself, or a card, script or plugin does, and whether it came from
 // another device. Every request sets `remote` (http.mjs handle); the few places that start a model by themselves, or for a

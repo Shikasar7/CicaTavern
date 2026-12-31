@@ -1,3 +1,4 @@
+// @ts-check
 // 上客 (web/sim-serve.js): a day's counter as it is shown after closing, one guest after another: what comes when, and what
 // there is to say at the end of it. The ticks are the engine's (patrons.js servePatrons); nothing here is worked out anew.
 // Pure, so it can be tested without a page. Runs on old WebViews too: no ??=, no \p{}.

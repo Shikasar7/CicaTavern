@@ -1,3 +1,4 @@
+// @ts-check
 // DOM adapter only: a row dispatches an action, it never selects a chat itself.
 import { t } from '/i18n.js'
 import { DIRECT_CARD } from '/shared/basic.js'

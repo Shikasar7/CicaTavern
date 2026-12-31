@@ -1,3 +1,4 @@
+// @ts-check
 import https from 'node:https'
 import { pipeline } from 'node:stream'
 import { createGunzip } from 'node:zlib'
@@ -11,6 +12,9 @@ import { formats, assetPack, limits } from './asset-manifest.mjs'
 import { publicLookup, relayTarget } from './relay.mjs'
 import { httpError, writeJson } from './store.mjs'
 import { msg } from './i18n.mjs'
+
+/** How far a check of the manifest is. @typedef {{ phase: string, received?: number }} CheckStep */
+/** How far a download is. @typedef {{ phase: string, received: number, total: number, done: number, count: number }} DownloadStep */
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const filename = f => f.sha256 + '.' + f.format
@@ -40,7 +44,7 @@ async function download(file, session) {
       const first = addresses[0]
       if (opts.all) done(null, [first])
       else done(null, first.address, first.family)
-    } }, resolve).on('error', reject).setTimeout(20000, function () { this.destroy(new Error('timeout')) })
+    } }, resolve).on('error', reject).setTimeout(20000, /** @this {import('node:http').ClientRequest} */ function () { this.destroy(new Error('timeout')) })
   })
   if (file.format) {
     try {
@@ -186,7 +190,7 @@ export function createAssetCache(root, get = download) {
     try { return await look(card, checkUrl, video, step) }
     finally { checks.delete(card.id) }
   }
-  async function look(card, checkUrl, video, step = () => {}) {
+  async function look(card, checkUrl, video, /** @type {(at: CheckStep) => void} */ step = () => {}) {
     const source = manifest(card)
     if (source.manifestUrl && !checkUrl) return { manifestUrl: source.manifestUrl }
     if (checkUrl && source.manifestUrl !== checkUrl) throw httpError(409, msg`素材清单已改变，请重新确认。`)
@@ -211,7 +215,7 @@ export function createAssetCache(root, get = download) {
       requests: transferPlan(missing, pack.transfer).length,
       hosts: [...new Set([...pack.files.map(f => new URL(f.url).host), ...(pack.transfer?.mirrors ?? []).map(m => new URL(m).host)])], bytes: missing.reduce((n, f) => n + f.size, 0) }
   }
-  async function update(card, revision, video = false, { signal, onProgress = () => {} } = {}) {
+  async function update(card, revision, video = false, /** @type {{ signal?: AbortSignal, onProgress?: (at: DownloadStep) => void }} */ { signal, onProgress = () => {} } = {}) {
     if (active.has(card.id)) throw httpError(409, msg`正在下载素材，请稍后再试。`)
     const progress = { done: 0, total: 0 }
     active.set(card.id, progress)

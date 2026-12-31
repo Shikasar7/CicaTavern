@@ -1,3 +1,4 @@
+// @ts-check
 // 从小说抽取 as it is shown: a novel read a stretch at a time (server/forge/novel.mjs), in the two places that read one:
 // 世界书 → 从小说抽取 (web/books.js), where it ends as a worldbook, and 创作角色卡 → 从小说开始 (web/forge.js), where
 // it ends as a card. Each keeps the novel and asks again while it is read; here is what both draw of it: the file to
@@ -97,9 +98,11 @@ export function rememberReadModel(api, pick, ref) {
 /**
  * 用哪个模型读, picked in one click: the 辅助模型, the default model and the one picked last up front, each named; any
  * other in the list beside them. Reading a book is many requests, so a cheap, quick one is the usual pick.
+ * @param el - the page's element helper
  * @param pick - readModelContext
  * @param value - the model the book is read with ('' = none picked: `fallback`, the place's own default)
  * @param onPick - (ref) for one picked
+ * @param {{ fallback?: string | (() => string), disabled?: boolean, note?: string }} [more]
  */
 export function readModelPicker(el, pick, value, onPick, { fallback = '', disabled = false, note = '' } = {}) {
   if (!pick) return null

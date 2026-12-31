@@ -1,3 +1,4 @@
+// @ts-check
 // 等级阶梯: a card's ranks from low to high (炼气、筑基、金丹…), and how far a foe stands from the player. A rank has four
 // steps (初期 to 圆满), and a level of the rules is one step: level 1 is the first step of the first rank. A card with no
 // ranks has the words alone: the model says how a foe stands to the player, and the rules work out what that means.

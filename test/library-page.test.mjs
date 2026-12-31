@@ -46,13 +46,14 @@ const names = async ok => ({
 })
 
 /** An app with a card (its `scripts` on the page, its opening `html`), a preset in use, a chat open on it. */
-async function setup(t, { size = DESKTOP, scripts = [], plugin = null, html = '', workshop = false } = {}) {
+async function setup(t, { size = DESKTOP, scripts = [], plugin = null, html = '', workshop = false, book = null } = {}) {
   const app = await instance(t)
   const { ok } = app
   await ok('/api/settings', { method: 'PUT', body: { privacyNotice: 1 } })
   const preset = await ok('/api/presets/import', upload(presetFile('细写')))
   await ok('/api/settings', { method: 'PUT', body: { presetId: preset.id } })
   const card = await ok('/api/cards/import', upload({ spec: 'chara_card_v2', data: { name: '阿青', first_mes: html ? `雨停了。\n\`\`\`html\n${html}\n\`\`\`` : '雨停了。', description: '剑客', extensions: { tavern_helper: { scripts } } } }))
+  if (book) book = await ok('/api/worldbooks/import', upload(book))
   if (plugin) {
     const made = await ok('/api/plugins/import', upload(plugin))
     await ok(`/api/plugins/${made.id}`, { method: 'PUT', body: { on: true } })
@@ -76,7 +77,7 @@ async function setup(t, { size = DESKTOP, scripts = [], plugin = null, html = ''
     const { value, error, code: which } = await page.evaluate(`told.${name}`)
     return error === undefined ? value : { error, code: which }
   }
-  return { ...app, page, card, preset, chat, plugin, told, inFrame }
+  return { ...app, page, card, preset, chat, plugin, book, told, inFrame }
 }
 // A frame that runs what the test tells it, once each.
 const LISTENS = `const done = new Set()
@@ -224,6 +225,72 @@ test('a card\'s script written for SillyTavern: a lorebook, a card with it, made
   await page.until(`/角色卡「阿青」的脚本改了 \\d+ 处/.test(${toast})`)
 })
 
+test('a card\'s script written for SillyTavern\'s own interface: a preset\'s entry, a lorebook and the card\'s own field read, changed, saved and read back; the player takes it back', { skip, timeout: 120000 }, async t => {
+  // As such scripts are: getContext(), the manager by its API's name, everything read at once.
+  const own = script('预设小助手', `$(async () => {
+    const told = {}
+    const ctx = SillyTavern.getContext()
+    const { eventSource, event_types, loadWorldInfo, saveWorldInfo, getWorldInfoNames, writeExtensionField, characterId } = ctx
+    const manager = ctx.getPresetManager('openai')
+    if (!manager) return parent.postMessage({ told: { st: { other: true } } }, '*')
+    const name = manager.getSelectedPresetName()
+    const preset = structuredClone(manager.getCompletionPresetByName(name))
+    told.before = [name, manager.getAllPresets(), preset.prompts.length]
+    const style = preset.prompts.find(p => p.name === '文风')
+    style.content = '多写雨声。'
+    preset.prompts.push({ identifier: 'helper_note', name: '小助手', role: 'system', content: '不要总结。', system_prompt: false, marker: false, injection_position: 0, injection_depth: 4, forbid_overrides: false })
+    const { order } = preset.prompt_order.find(one => one.character_id === 100001) ?? preset.prompt_order[0]
+    order.unshift({ identifier: 'helper_note', enabled: true })
+    preset.extensions = { ...preset.extensions, helper: { version: 2 } }
+    await manager.savePreset(name, preset)
+    const again = manager.getCompletionPresetByName(name)
+    told.after = [again.prompts.find(p => p.name === '文风').content, again.prompt_order[0].order[0].identifier, manager.readPresetExtensionField({ path: 'helper.version' })]
+    // Another preset: made, not switched to; read with a wait; switched to by its value.
+    await manager.savePreset('雨天', { ...again, temperature: 0.6 }, { skipUpdate: true })
+    told.other = [manager.getSelectedPresetName(), (await manager.getCompletionPresetByName('雨天')).temperature, manager.getAllPresets().includes('雨天')]
+    try { manager.getCompletionPresetByName('雨天').prompts } catch (error) { told.early = error.message }
+    try { await manager.savePreset('基础预设', again) } catch (error) { told.stock = error.message }
+
+    const world = await loadWorldInfo('江湖')
+    world.entries[0].content = '渡口改在城南。'
+    world.entries[1] = { ...world.entries[0], uid: 1, key: ['灯'], comment: '新的', content: '灯是红的。' }
+    await saveWorldInfo('江湖', world, true)
+    await saveWorldInfo('新志', { entries: { 0: { uid: 0, key: ['桥'], keysecondary: [], comment: '桥', content: '桥断了。', order: 100, position: 0, disable: false } } })
+    told.books = [getWorldInfoNames(), Object.values((await loadWorldInfo('江湖')).entries).map(one => one.content)]
+
+    await writeExtensionField(characterId, 'helper', { 次数: 1, avatar: 'data:text/plain,x' })
+    told.field = ctx.characters[characterId].data.extensions.helper
+    manager.selectPreset(manager.findPreset('雨天'))
+    parent.postMessage({ told: { st: told } }, '*')
+  })`)
+  const { ok, page, card, preset, chat, book, told } = await setup(t, { scripts: [own], book: { name: '江湖', entries: { 0: { uid: 0, key: ['渡口'], content: '渡口在城东。', sticky: 2 } } } })
+  await told('st')
+  const said = await page.evaluate('told.st')
+  assert.deepEqual(said.before, ['细写', ['细写'], 3])
+  assert.deepEqual(said.after, ['多写雨声。', 'helper_note', 2])
+  assert.deepEqual(said.other, ['细写', 0.6, true])
+  assert.match(said.early, /「雨天」.*await/)
+  assert.match(said.stock, /应用自带的预设/)
+  // In the order of the computer's own language: which of the two is first is not the same everywhere.
+  assert.deepEqual([said.books[0].toSorted(), said.books[1]], [['江湖', '新志'].toSorted(), ['渡口改在城南。', '灯是红的。']])
+  assert.deepEqual(said.field, { 次数: 1, avatar: 'data:text/plain,x' })
+  await page.until(`fetch('/api/chats/${chat.id}').then(answer => answer.json()).then(one => one.presetName === '雨天')`)
+  const kept = await ok(`/api/presets/${preset.id}`)
+  assert.deepEqual([kept.prompts[0].id, kept.prompts.find(p => p.id === 'style').content], ['helper_note', '多写雨声。'])
+  assert.deepEqual((await ok(`/api/worldbooks/${book.id}/export`)).entries[0].sticky, 2, 'what the app does not use is still there')
+  assert.deepEqual((await ok(`/api/cards/${card.id}/extensions`)).helper, { 次数: 1, avatar: 'data:text/plain,x' }, 'a picture of its own is not made the card\'s')
+  // Told, and taken back by the player from 改动和回收站.
+  await page.until(`${toast}.includes('让这段对话改用预设「雨天」')`)
+  await page.evaluate("document.querySelector('#open-settings').click()")
+  await page.until("([...document.querySelectorAll('#settings-dialog .menu-entry')].find(one => one.querySelector('.menu-entry-title')?.textContent === '改动和回收站')?.click(), document.querySelector('dialog.changes[open]'))")
+  await page.until("document.querySelectorAll('dialog.changes .change-row').length >= 5")
+  await shot(page, 'st-script-changes')
+  await page.clickWhen("[...document.querySelectorAll('dialog.changes .change-row')].find(one => one.textContent.includes('预设「细写」'))?.querySelector('button')")
+  await page.until(`${toast}.includes('已撤销')`)
+  const back = await ok(`/api/presets/${preset.id}`)
+  assert.deepEqual([back.prompts.length, back.prompts.find(p => p.id === 'style').content], [3, '写得简短，多用白描。'])
+})
+
 test('a reply\'s own page goes on after its change; one asked on the card\'s behalf 不允许 before stays so; a plugin only with what it declared and is on', { skip, timeout: 120000 }, async t => {
   const page1 = `<!doctype html><html><body><p>状态</p><script>window.born = Math.random()\n${LISTENS}</` + 'script></body></html>'
   const plugin = {
@@ -251,6 +318,16 @@ test('a reply\'s own page goes on after its change; one asked on the card\'s beh
   assert.equal(await inFrame(REPLY, "return await createPreset('新的')"), true)
   await page.until(`${toast}.includes('角色卡「阿青」的脚本新建了预设「新的」')`)
   assert.equal((await inFrame(REPLY, "return await updatePresetWith('新的', one => ({ ...one, prompts: [...one.prompts, { id: 'x', name: '加的', enabled: true, role: 'system', content: '一句。', position: { type: 'relative' } }] }))")).prompts.some(one => one.content === '一句。'), true)
+  // SillyTavern's own ways, in a reply's page: awaited, as it has only the presets' names.
+  assert.deepEqual(await inFrame(REPLY, `const { getPresetManager, loadWorldInfo, saveWorldInfo } = SillyTavern.getContext()
+    const manager = getPresetManager()
+    const preset = await manager.getCompletionPresetByName(manager.getSelectedPresetName())
+    preset.prompts.find(p => p.identifier === 'main').content = '你来讲。'
+    await manager.savePreset(manager.getSelectedPresetName(), preset)
+    await saveWorldInfo('小记', { entries: { 0: { uid: 0, key: ['伞'], content: '伞是蓝的。' } } })
+    return [(await manager.getCompletionPresetByName('细写')).prompts.find(p => p.identifier === 'main').content, (await loadWorldInfo('小记')).entries[0].content]`), ['你来讲。', '伞是蓝的。'])
+  // And a plugin's page, with what it declared.
+  for (const code of ["await SillyTavern.getPresetManager().savePreset('x', { prompts: [{ identifier: 'a', content: 'b' }] })", "await SillyTavern.loadWorldInfo('小记')", "await SillyTavern.writeExtensionField(SillyTavern.characterId, 'a', 1)"]) assert.equal((await inFrame(PANEL, code)).code, 'undeclared', code)
   // Its 不允许 from before, as this browser kept it.
   await page.evaluate(`localStorage.setItem('agent-tavern:frame-permissions', ${JSON.stringify(JSON.stringify({ [card.id]: { preset: 'deny' } }))})`)
   await page.evaluate('location.reload()')

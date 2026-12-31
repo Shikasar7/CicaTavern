@@ -1,3 +1,4 @@
+// @ts-check
 // 读小说: an .epub as its chapters, read in the page. An epub is a zip of XHTML pages listed in reading order by its
 // package file (the .opf its container names); each page is a chapter here, its first heading the title. Pure but for
 // inflating, which the caller passes (DecompressionStream in the page, zlib in the tests).

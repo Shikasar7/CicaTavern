@@ -1,3 +1,4 @@
+// @ts-check
 // 数值表 (plans/63): the numbers of the 经营 rules a card may set for itself (`sim.tune`), each with what it is
 // unless the card says otherwise and how far it may go. A card writes only those it wants other than they are, as
 // groups (`{ favour: { liked: 2 } }`) or as dotted names (`{ "favour.liked": 2 }`); what it leaves out stays as it is,

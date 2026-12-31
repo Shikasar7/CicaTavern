@@ -162,6 +162,7 @@ test('time and weather from the time box; the newest reply that says where', () 
   // A novel's words for the night (读小说 marks the time as the book says it).
   assert.deepEqual(['雨夜', '当晚', '今晚', '晚间'].map(timeOfDay), ['night', 'night', 'night', 'night'])
   assert.deepEqual(['小雨', '雷阵雨', '大雪', '薄雾', '多云', '晴', ''].map(weatherOf), ['rain', 'storm', 'snow', 'fog', 'cloudy', 'clear', null])
+  assert.deepEqual(['雨停', '雷雨后放晴', '雨后有雾', '雨停又下雨', '雨停不下来'].map(weatherOf), ['clear', 'clear', 'fog', 'rain', 'rain'])
   assert.deepEqual(placeOf(['傍晚', '书店']), { time: '傍晚', place: '书店', weather: '' })
   const path = [
     { id: 'root', role: 'assistant', raw: '<time_box>清晨｜旧城茶馆二楼｜小雨</time_box>开场。' },

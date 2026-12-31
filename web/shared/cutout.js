@@ -496,18 +496,36 @@ export function isFigure({ data, width, height }) {
   return false
 }
 
+// How much of a figure is its head (headShare). Real 立绘 (2026-10-29): whole figures 0.11–0.13, thighs up 0.165–0.23;
+// big hair takes a whole one to 0.15 (a card's 27 outfits, 2026-12-30: 18 below WHOLE_BELOW, 9 above, one person's own
+// on both sides). Their shape does not tell them (3.0–4.1 tall to wide against 2.45–3.2), nor the feet (models stand
+// them on the bottom edge).
+const WHOLE_BELOW = 0.145
+export const HALF_FROM = 0.165
+/** How much of a whole figure's height, from the top, is head to mid-thigh. */
+export const TO_THIGH = 0.58
+
 /**
- * The part of a cut-out figure that stands on the stage: a 立绘 is the figure from the thighs up. A whole
- * figure, head to feet (models draw one even when asked for the thighs up), keeps its upper part, head to
- * mid-thigh, so it stands as big as the others; its 表情, drawn from it, keep the same part.
- * Told by the head: the top tenth of a whole figure is its head, about an eighth of its height wide;
- * from the thighs up it is a fifth or more. Real 立绘 (2026-10-29): whole figures 0.11–0.13, thighs up
- * 0.165–0.23. Their shape does not tell them (3.0–4.1 tall to wide against 2.45–3.2), nor the feet
- * (models stand them on the bottom edge).
+ * Whether a cut-out figure stands on the stage from the thighs up only. A 立绘 is asked for so, and models draw a whole
+ * figure all the same: it would stand smaller than the others.
+ * @param {number} head - its headShare
+ * @param {{ whole?: boolean, usual?: number }} [options]
+ *   whole: 取景, their 名册 entry's: true the whole figure always; false the thighs up; none: told by the head
+ *   usual: the head's share in their usual 立绘 (0: none). Someone's whole figures all stand as that one
+ *   does: told each by itself, a new hairdo made them jump between big and small.
+ */
+export function endsAtThigh(head, { whole, usual = 0 } = {}) {
+  if (whole === true || !head || head >= HALF_FROM) return false
+  if (whole === false) return true
+  return (usual && usual < HALF_FROM ? usual : head) < WHOLE_BELOW
+}
+
+/**
+ * The width of a cut-out figure's head beside its height: the widest of its top tenth. 0 for no figure.
  * @param image - the picture cutOut cleared
  * @param box - cutOut's box
  */
-export function spriteFrame(image, box) {
+export function headShare(image, box) {
   const { data, width } = image
   let head = 0
   for (let y = box.y; y < box.y + box.height * 0.1; y++) {
@@ -520,7 +538,7 @@ export function spriteFrame(image, box) {
     }
     if (left >= 0) head = Math.max(head, right - left + 1)
   }
-  return head && head / box.height < 0.145 ? { ...box, height: Math.round(box.height * 0.58) } : box
+  return box.height ? head / box.height : 0
 }
 
 /** The smallest box holding every pixel that is not see-through. */

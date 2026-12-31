@@ -1,3 +1,4 @@
+// @ts-check
 // A provider's OpenAI-compatible speech endpoint (POST /audio/speech): OpenAI,
 // SiliconFlow (CosyVoice), relays, or a local Kokoro / GPT-SoVITS wrapper.
 // The provider's address, key and direct/proxy setting come from

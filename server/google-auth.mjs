@@ -1,3 +1,4 @@
+// @ts-check
 // Google Cloud credentials, for Agent Platform (once Vertex AI; the 「Gemini Agent
 // Platform 应用默认凭据」 template). Without an API key its OpenAI-compatible address
 // takes an OAuth access token that lasts an hour; the provider keeps a JSON
@@ -82,6 +83,7 @@ function assertion(cred, now = Date.now()) {
   return `${head}.${claims}.${signature}`
 }
 
+/** @returns {Record<string, string>} */
 function tokenForm(cred) {
   return cred.kind === 'service_account'
     ? { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: assertion(cred) }

@@ -1,3 +1,4 @@
+// @ts-check
 // A card's 开场页 as SillyTavern gets it. Here the page draws the cover above the opening (web/cover.js); another app
 // knows nothing of it, so on the way out the cover becomes the card's first opening: a mark that a display regex turns
 // into a page of its own, made of this app's own drawing code as the skinned bar's copy is (status-frame.mjs). The

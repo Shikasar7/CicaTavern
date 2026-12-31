@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ROSTER_MAX, rosterBatches, rosterDraftRequest, mergeDrafts, chatMaterial, cleanFrame, cleanRoster, countTags, draftMaterial, flattenFrame, freeOutfitName, isFramePrompt, leadOf, lookWordsRequest, naiCharacters, parseFrame, parseLookWords, parseRosterChat, parseRosterDraft, rosterBrief, rosterChatRequest, withSomeone } from '../server/roster.mjs'
-import { imagePromptRequest, naiRequest, referenceModel, withStyle } from '../server/media.mjs'
+import { imagePromptRequest, naiRequest, takesReference, v45Model, withStyle } from '../server/media.mjs'
 
 const ROSTER = cleanRoster([
   { id: 'nian0001', name: '沈念念', aliases: '念念, 小师妹', kind: 'girl', looks: 'black hair, hair bun, white ribbon, dark eyes, dimples', outfit: 'white and pale blue wudang robe' },
@@ -124,12 +124,26 @@ test('frame: cast lines parsed, looks filled in per character, nobody else named
   assert.equal(body.parameters.characterPrompts.length, 2)
   assert.equal(body.parameters.director_reference_images, undefined)
 
-  const withRef = naiRequest({ model: referenceModel('nai-diffusion-5-full'), prompt: 'p', negative: 'n', width: 832, height: 1216, seed: 1, reference: { image: 'QUJD', fidelity: 0.8, style: false } })
+  const withRef = naiRequest({ model: v45Model('nai-diffusion-5-full'), prompt: 'p', negative: 'n', width: 832, height: 1216, seed: 1, reference: { image: 'QUJD', fidelity: 0.8, style: false } })
   assert.equal(withRef.model, 'nai-diffusion-4-5-full')
-  assert.equal(referenceModel('nai-diffusion-5-curated'), 'nai-diffusion-4-5-curated')
+  assert.equal(v45Model('nai-diffusion-5-curated'), 'nai-diffusion-4-5-curated')
   assert.deepEqual(withRef.parameters.director_reference_images, ['QUJD'])
   assert.equal(withRef.parameters.director_reference_descriptions[0].caption.base_caption, 'character')
   assert.deepEqual(withRef.parameters.director_reference_secondary_strength_values, [0.2])
+  assert.deepEqual(withRef.parameters.director_reference_strength_values, [1])
+
+  // V5's: a strength of its own, no fidelity, and whether the clothes in the picture come along (V4.5 has no word for it).
+  const asked = (model, reference) => {
+    const { parameters } = naiRequest({ model, prompt: 'p', negative: 'n', width: 832, height: 1216, seed: 1, reference: { image: 'QUJD', fidelity: 0.8, strength: 2.5, ...reference } })
+    return [parameters.director_reference_descriptions[0].caption.base_caption, parameters.director_reference_strength_values[0], parameters.director_reference_secondary_strength_values[0]]
+  }
+  assert.deepEqual(asked('nai-diffusion-5-full', { style: false, keepOutfit: false }), ['character', 2.5, 0])
+  assert.deepEqual(asked('nai-diffusion-5-curated', { style: false, keepOutfit: true }), ['character_mainoutfit', 2.5, 0])
+  assert.deepEqual(asked('nai-diffusion-5-full', { style: true, keepOutfit: false }), ['character&style_anyoutfit', 2.5, 0])
+  assert.deepEqual(asked('nai-diffusion-5-full', { style: true, keepOutfit: true }), ['character&style', 2.5, 0])
+  assert.deepEqual(asked('nai-diffusion-4-5-full', { style: false, keepOutfit: true }), ['character', 1, 0.2])
+  assert.deepEqual(asked('nai-diffusion-4-5-full', { style: true, keepOutfit: false }), ['character&style', 1, 0.2])
+  assert.deepEqual(['nai-diffusion-5-full', 'nai-diffusion-4-5-curated', 'nai-diffusion-4-full', 'nai-diffusion-3'].map(takesReference), [true, true, false, false])
 })
 
 test('cast-format answers cleaned; style goes first in the scene line', () => {

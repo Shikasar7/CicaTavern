@@ -1,6 +1,6 @@
 // SillyTavern regex scripts (card `extensions.regex_scripts`), shared by the
 // server (text sent to the model) and the web UI (text shown to the player).
-import { reasoningSpans } from './basic.js'
+import { reasoningSource, reasoningSpans } from './basic.js'
 
 // A chunk with any of these the page shows in a frame of its own, styles kept and its scripts run (web/render.js,
 // regex.js's trial). The workshop's scan (server/workshop/scan.mjs) counts the same text as code: one list for both.
@@ -124,6 +124,15 @@ export function chatScriptList({ global = [], preset = [], card = [], cardId = '
   return withRegexChanges([...global, ...preset, ...card, ...attached], changes)
 }
 
+/**
+ * chatScriptList by Tavern Helper's scopes: { global, preset, character }, the chat's changes over each and its own
+ * scripts in 'character'. One after the other they are the same list.
+ */
+export function scriptsByScope({ global = [], preset = [], changes = null, ...own }) {
+  const over = changes && { changed: changes.changed }
+  return { global: withRegexChanges(global, over), preset: withRegexChanges(preset, over), character: chatScriptList({ ...own, changes }) }
+}
+
 // ─── A chat's own changes (Tavern Helper's regex functions in a card's script) ───
 // A card's script that turns a regex on or off, or rewrites one, changes it for the chat it runs in (chat.regexChanges),
 // never the card or the app's settings: the card's other chats and its export stay as they were, as with its books.
@@ -205,6 +214,8 @@ export function scriptFromTh(regex, base = null) {
     promptOnly: destination ? destination.prompt === true && destination.display !== true : was.promptOnly,
     minDepth: regex.min_depth !== undefined ? regex.min_depth : was.minDepth,
     maxDepth: regex.max_depth !== undefined ? regex.max_depth : was.maxDepth,
+    // thRegex says false of one that has none: that alone writes nothing.
+    ...(typeof regex.run_on_edit === 'boolean' && regex.run_on_edit !== (was.runOnEdit === true) ? { runOnEdit: regex.run_on_edit } : {}),
   }])
   return script ?? null
 }
@@ -422,6 +433,20 @@ export function applyScripts(text, scripts, { placement, target, depth, macros =
   }
   return out
 }
+
+/**
+ * applyScripts, regexTarget and thRegex as code for a card's frame, which cannot import this file: Tavern Helper's
+ * functions answer at once there, so the frame runs the regexes itself (web/compat.js). One engine: this one.
+ */
+export const frameRegexSource = () => `(() => {
+${reasoningSource()}
+const SOURCES = ${JSON.stringify(SOURCES)}
+const FENCED = ${FENCED}
+const effectOf = ${effectOf}
+const escapeRegex = ${escapeRegex}
+${[regexFromString, appliesTo, patternOf, closedSpans, outOfThinking, applyScripts, regexTarget, thRegex].join('\n')}
+return { applyScripts, regexTarget, thRegex }
+})()`
 
 /**
  * Every entry of a SillyTavern regex file, usable or not, unwrapped as scriptsInFile unwraps it: a list, a card or

@@ -1,3 +1,4 @@
+// @ts-check
 // 掌柜的账本 (creator-kit/tutorial/04a-模拟经营.md): every seven days a card that writes `pledges` lays three aims before the keeper, of
 // which one may be taken on: what it asks is counted from then, and met it pays at once; not met, nothing is lost. Beside
 // them the 名录: what the house has made, whom it has served, whom it has beaten, where it has been, each page with a small

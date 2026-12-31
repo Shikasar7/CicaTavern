@@ -1,3 +1,4 @@
+// @ts-check
 // A card as Tavern Helper's character functions see it (getCharacter, replaceCharacter, createCharacter), both ways.
 // The plain fields are the card's own; `version` and most of `extensions` are in the SillyTavern JSON its picture carries
 // (cards.mjs cardRaw), and its scripts are read from there again whenever that changes (card-scripts.mjs remember).
@@ -41,7 +42,7 @@ export function thCharacter(card, raw, worldbook = null) {
     first_messages: [card.firstMes ?? '', ...(card.alternateGreetings ?? [])],
     tags: card.tags ?? [],
     worldbook,
-    extensions: { ...extensions, regex_scripts: (Array.isArray(card.regexScripts) ? card.regexScripts : []).map(thRegex), tavern_helper: helperOf(data.extensions) },
+    extensions: /** @type {Record<string, any>} */ ({ ...extensions, regex_scripts: (Array.isArray(card.regexScripts) ? card.regexScripts : []).map(thRegex), tavern_helper: helperOf(data.extensions) }),
   })
 }
 
@@ -96,6 +97,23 @@ export function applyThCharacter(doc, given, { rename = false } = {}) {
     for (const [part, field] of Object.entries(OWN)) if (!same(value?.[part], shown.extensions.cicatavern?.[part])) card[field] = read[field]
   }
   if (changed) doc.raw = raw
+  return doc
+}
+
+/**
+ * One field of the card's extensions set to `value`, or taken away (`unset`), as SillyTavern's writeExtensionField does:
+ * any of them, those Tavern Helper does not show too. `world` is the caller's (its lorebook).
+ */
+export function writeCardExtension(doc, key, value, unset = false) {
+  if (key === 'regex_scripts') return applyThCharacter(doc, { extensions: { regex_scripts: unset || !Array.isArray(value) ? [] : value } })
+  if (!UNSHOWN.includes(key) && !unset) return applyThCharacter(doc, { extensions: { [key]: value } })
+  if (key === 'tavern_helper' || key === 'cicatavern') return applyThCharacter(doc, { extensions: { [key]: key === 'cicatavern' ? {} : { scripts: [], variables: {} } } })
+  const raw = isRecord(doc.raw?.data) ? doc.raw : sillyTavernCard(doc.card, doc.raw ?? null)
+  const { [key]: _was, ...others } = isRecord(raw.data.extensions) ? raw.data.extensions : {}
+  raw.data.extensions = unset ? others : { ...others, [key]: value }
+  // The one of these the app uses itself.
+  if (key === 'depth_prompt') doc.card.depthPrompt = !unset && typeof value?.prompt === 'string' ? value.prompt : ''
+  doc.raw = raw
   return doc
 }
 

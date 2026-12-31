@@ -1,3 +1,4 @@
+// @ts-check
 import { lang, locale, t } from '/i18n.js'
 
 // Keep the setup path independent of ordinary release checks, including hosts without an in-app installer.
@@ -22,7 +23,7 @@ export async function smallFixes({ api, el, guard, render }) {
     pending = true
     if (action !== 'auto' && action !== 'ready') render()
     try {
-      state = await api(endpoint, { method: 'POST', body: { action, bootId: snapshot.bootId, wifi: navigator.connection?.type === 'wifi', ...options } })
+      state = await api(endpoint, { method: 'POST', body: { action, bootId: snapshot.bootId, wifi: /** @type {Navigator & { connection?: { type?: string } }} */ (navigator).connection?.type === 'wifi', ...options } })
       error = ''
     } catch (err) {
       if (err.status === 409) stale = true

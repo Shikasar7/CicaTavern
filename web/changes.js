@@ -1,3 +1,4 @@
+// @ts-check
 // 设置 → 更多 → 改动和回收站 (server/changes.mjs): what plugins and scripts changed, each taken back or all of one's at
 // once, and what was deleted, brought back or cleared for good. And the notice after a change, 「某插件 改了人设「阿青」 ·
 // 撤销」, which the rest of the app shows through here (web/app.js changesUi). Loaded when first needed.
@@ -23,6 +24,10 @@ function when(value) {
 
 /** 「人设「阿青」」 */
 const itemName = item => (NAMED[kindOf(item.key)] ?? String)(item.label || t`未命名`)
+
+/** What a sync deleted or replaced here: what a card's frames or a plugin keep has no name of its own. */
+const syncedName = item => (kindOf(item.key) === 'frame' ? (item.label ? t`「${item.label}」界面存的内容` : t`界面存的内容`)
+  : ['pdata', 'plocal'].includes(kindOf(item.key)) ? (item.label ? t`插件存的数据「${item.label}」` : t`插件存的数据`) : item.label || item.key)
 
 /** What a change is about: what only follows from the rest (the cards a deleted book was on) is left out. */
 function mainOf(change) {
@@ -251,9 +256,9 @@ export function initChanges({ api, el, toast, guard, getChat, onChat, onChanged 
         }) }),
       ]) : null,
       ...(list.length ? list.map(binRow) : [el('p', { class: 'hint changes-empty', text: t`空的。` })]),
-      synced.length ? el('h3', { class: 'changes-h', text: t`因为同步删掉的` }) : null,
+      synced.length ? el('h3', { class: 'changes-h', text: t`因为同步删掉或换下来的` }) : null,
       ...synced.map(item => el('div', { class: 'change-row' }, [
-        el('span', { class: 'change-what' }, [el('b', { text: item.label || item.key }), el('small', { class: 'hint', text: item.peer ? t`${when(item.at)} · 「${item.peer.name}」那边删的` : when(item.at) })]),
+        el('span', { class: 'change-what' }, [el('b', { text: syncedName(item) }), el('small', { class: 'hint', text: item.replaced ? t`换下来的旧数据 · ${when(item.at)} 两边都改过，留了较新的` : item.peer ? t`${when(item.at)} · 「${item.peer.name}」那边删的` : when(item.at) })]),
         el('button', { type: 'button', class: 'btn small', text: t`还原`, onclick: guard(async () => {
           await api('/api/sync/trash/restore', { method: 'POST', body: { batch: item.batch, key: item.key } })
           await onChanged([item.key])

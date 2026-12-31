@@ -1,3 +1,4 @@
+// @ts-check
 // JSON as models write it: read wherever an answer may have words around it, a comma too many, or quotes left open.
 
 /** JSON from a model's answer: fences and chatter around it are ignored. */

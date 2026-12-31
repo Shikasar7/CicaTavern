@@ -1,14 +1,17 @@
-// 读小说 in the page (server/novel-vn.mjs): a novel imported as a card and a chat, read a chapter at a time in the visual
-// novel mode. Here: the window a file is picked in (what it cuts into and what tidying it comes to), the book's 目录 (a
-// chapter to open, how far tidying is, what it is tidied with), and what the visual novel asks of a book: the chapter
-// after this one, and the CG of the chapter just opened.
+// @ts-check
+// 读小说 in the page (server/novel-vn.mjs): a novel imported as a card and a chat, read a chapter at a time, in the visual
+// novel mode or as plain text (web/novel-reader.js). Here: the window a file is picked in (what it cuts into and what
+// tidying it comes to), the book's 目录 for both (a chapter to open, how far tidying is, what it is tidied with), and what
+// the visual novel asks of a book: the chapter after this one, and the CG of the chapter just opened.
 import { t } from '/i18n.js'
 import { decodeTextFile } from '/shared/card-edit.js'
 import { readEpub } from '/shared/epub.js'
+import { chapterList } from '/novel-list.js'
 import { readModelContext, readModelPicker, rememberReadModel } from '/novel-read.js'
 
 const count = n => Number(n ?? 0).toLocaleString()
 const POLL_MS = 2500
+const HOW_KEY = 'cicatavern.novelHow' // 怎么读, as picked last: 'vn' or 'plain'
 const inflateRaw = async data => new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())
 
 /** A picked file as the server takes it: { name, text }, or an epub's { name, chapters }. */
@@ -55,6 +58,9 @@ export function initNovelVn(deps) {
     pick = await readModelContext(api)
     return pick
   }
+  const howLast = () => {
+    try { return localStorage.getItem(HOW_KEY) === 'plain' ? 'plain' : 'vn' } catch { return 'vn' }
+  }
   const fallbackModel = () => (pick?.helper?.includes('/') ? pick.helper : pick?.main ?? '')
 
   // ─── 导入 ───────────────────────────────────────────────────────────
@@ -76,12 +82,8 @@ export function initNovelVn(deps) {
     }) })
     const pickButton = el('label', { class: 'btn primary small' }, [t`选文件…`, picker])
     const intro = () => body.replaceChildren(
-      el('p', { text: t`导入一部小说，在视觉小说模式里一章一章地读：说话的人有名字、立绘和配音，到了新地方换背景，每章最要紧的一幕画成 CG。文字是原文，一个字不改。` }),
+      el('p', { text: t`导入一部小说，一章一章地读。可以只看文字，也可以放成视觉小说：说话的人有名字、立绘和配音，到了新地方换背景，每章最要紧的一幕画成 CG。文字是原文，一个字不改。` }),
       el('p', { class: 'hint', text: t`选一个 txt、md 或 epub（UTF-8 和 GBK 都认，最多 1000 万字）。选了只是切好章节、估出用量，什么都不发送。` }),
-      ...[readModelPicker(el, pick, pick?.last ?? '', ref => {
-        rememberReadModel(api, pick, ref)
-        intro()
-      }, { fallback: fallbackModel, note: t`每章整理一次请求，挑个便宜快的就行；读的时候在目录里也能换。` })].filter(Boolean),
       pickButton,
     )
     const picked = { file: null, sent: null, inspect: null }
@@ -101,7 +103,7 @@ export function initNovelVn(deps) {
       const { inspect, sent } = picked
       const name = el('input', { type: 'text', value: String(sent.name).replace(/\.(txt|md|text|epub)$/i, ''), maxlength: 60, 'aria-label': t`书名` })
       // The model picked last for reading a novel (here or in 从小说抽取) to begin with.
-      const chosen = { model: pick?.last ?? '', marking: 'auto', cg: true }
+      const chosen = { model: pick?.last ?? '', marking: 'auto', cg: true, how: howLast() }
       const modelRow = el('div', { class: 'novel-vn-model' })
       const drawModel = () => modelRow.replaceChildren(...[readModelPicker(el, pick, chosen.model, ref => {
         chosen.model = ref
@@ -125,6 +127,12 @@ export function initNovelVn(deps) {
               ? t`边读边整理：打开哪一章才整理哪一章（顺手把下一章也整理好），发给 ${estimate.model}。前 ${first.chapters} 章大约 ${costWords(first)}；整本 ${estimate.chapters} 章都读完大约 ${costWords(estimate)}。输出多少看模型想得多不多。`
               : t`边读边整理：打开哪一章才整理哪一章（顺手把下一章也整理好），发给 ${estimate.model}。整本 ${estimate.chapters} 章都读完大约 ${costWords(estimate)}。输出多少看模型想得多不多。`
       })
+      const plainNote = el('p', { class: 'hint', text: t`不发给模型，导入就能读。每章照样能配图、能朗读；以后随时可以切到视觉小说，切之前会先说要用多少。` })
+      // What is only the visual novel's (tidying, CG, the style they are drawn in) shows when it is read as one.
+      const drawHow = () => {
+        plainNote.hidden = chosen.how !== 'plain'
+        for (let row = plainNote.nextElementSibling; row && !row.matches('.row.end'); row = row.nextElementSibling) row.hidden = chosen.how === 'plain'
+      }
       const chapters = inspect.chapters
       const list = el('ol', { class: 'novel-vn-peek' }, [
         ...chapters.slice(0, 6).map(chapter => el('li', {}, [el('span', { text: chapter.title }), el('span', { class: 'hint', text: t`${count(chapter.chars)} 字` })])),
@@ -135,10 +143,12 @@ export function initNovelVn(deps) {
         start.disabled = true
         start.textContent = t`正在导入…`
         try {
-          const made = await api('/api/novel-vn', { method: 'POST', body: { ...sent, name: name.value.trim() || sent.name, model: chosen.model, marking: chosen.marking, cg: chosen.cg, style: style.value.trim() } })
+          const plain = chosen.how === 'plain'
+          const made = await api('/api/novel-vn', { method: 'POST', body: { ...sent, name: name.value.trim() || sent.name, model: chosen.model, marking: chosen.marking, cg: chosen.cg, style: style.value.trim(), reading: plain } })
           close()
-          toast(t`导入好了：第一章正在整理，先按原文显示，整理好说话人和立绘就跟上。目录在右下角。`, 7000)
-          await deps.showBook(made.cardId, made.chatId)
+          try { localStorage.setItem(HOW_KEY, chosen.how) } catch { /* private mode */ }
+          toast(plain ? t`导入好了：目录和翻章在底部。想看立绘和配音，点顶栏的「视觉小说」，会先说要用多少。` : t`导入好了：第一章正在整理，先按原文显示，整理好说话人和立绘就跟上。目录在右下角。`, 7000)
+          await deps.showBook(made.cardId, made.chatId, { vn: !plain })
         } finally {
           start.disabled = false
           start.textContent = t`导入并开始读`
@@ -149,6 +159,14 @@ export function initNovelVn(deps) {
         list,
         chapters.length < 2 ? el('p', { class: 'ce-outcome warn', text: t`没找到章节标题（「第一章」「Chapter 1」这样单独一行的），按长度切成了几节。` }) : null,
         el('label', { class: 'novel-vn-row' }, [el('span', { text: t`书名` }), name]),
+        el('div', { class: 'novel-vn-how', role: 'radiogroup', 'aria-label': t`怎么读` }, [
+          ['plain', t`普通阅读`, t`只看文字，一屏一章。不调用模型，不花钱`],
+          ['vn', t`视觉小说`, t`立绘、背景、配音，一句一句地读。边读边调用模型，会计费`],
+        ].map(([value, label, hint]) => el('label', {}, [
+          el('input', { type: 'radio', name: 'novel-how', value, checked: chosen.how === value, onchange: () => { chosen.how = value; drawHow() } }),
+          el('span', {}, [el('b', { text: label }), el('small', { text: hint })]),
+        ]))),
+        plainNote,
         el('label', { class: 'novel-vn-row' }, [el('span', { text: t`整理` }), el('select', { 'aria-label': t`整理`, onchange: event => { chosen.marking = event.target.value; drawEstimate() } }, [
           el('option', { value: 'auto', text: t`边读边整理（推荐）：模型标出谁在说话、表情、地点和新出场的人` }),
           el('option', { value: 'off', text: t`不整理：不花钱，说话人靠程序认` }),
@@ -162,6 +180,7 @@ export function initNovelVn(deps) {
       ].filter(Boolean))
       drawModel()
       drawEstimate()
+      drawHow()
     }
     // Closed from any step (before a file is picked there is no other way out but Esc).
     box.append(el('div', { class: 'preset-close' }, [el('button', { type: 'button', class: 'btn ghost icon', 'aria-label': t`关闭`, title: t`关闭`, html: ICON_CLOSE, onclick: close })]), el('h2', { text: t`读小说` }), body)
@@ -181,10 +200,11 @@ export function initNovelVn(deps) {
     const cardId = chat?.book?.cardId
     if (!cardId) return
     await loadModels()
-    const box = el('dialog', { class: 'dialog novel-vn-dialog contents' })
+    const vn = deps.isVn(cardId)
+    // Itself what the focus goes to as it opens: in the search field, a phone's keyboard would come up over the list.
+    const box = el('dialog', { class: `dialog novel-vn-dialog contents${vn ? '' : ' plain'}`, tabindex: '-1' })
     const body = el('div', { class: 'novel-vn-body' })
     let timer = 0
-    let shownAt = -1
     // Kept across the redraws while chapters are tidied: what was typed into the range, whether 整理设置 is open.
     const typed = { from: '', to: '' }
     let moreOpen = null
@@ -198,9 +218,9 @@ export function initNovelVn(deps) {
       took(answer.book)
       draw(answer.book)
     })()
-    const openAt = guard(async n => {
+    const openAt = guard(async (n, spot) => {
       close()
-      await openChapter(cardId, n)
+      await (vn ? openChapter(cardId, n) : deps.readAt(n, spot))
     })
     // 画图: the chapter's pictures; a chapter tidied first shows it here.
     const drawAt = async n => {
@@ -211,47 +231,58 @@ export function initNovelVn(deps) {
         draw(fresh)
       }
     }
+    const tools = (chapter, i) => {
+      // Read plainly, a chapter is only opened: what tidying and drawing are for is the visual novel's.
+      if (!vn) return []
+      const word = STATE_WORDS[chapter.state] ?? ''
+      const busy = Boolean(shown.job)
+      return [
+        el('span', { class: 'hint', text: t`${count(chapter.chars)} 字` }),
+        word ? el('span', { class: `novel-vn-state ${chapter.state}`, text: word, title: chapter.error ?? '' }) : null,
+        chapter.state === 'failed' || chapter.state === 'done'
+          ? el('button', { type: 'button', class: 'btn ghost small', text: chapter.state === 'failed' ? t`再试` : t`重新整理`, disabled: busy && chapter.state === 'done', title: chapter.state === 'done' ? t`说话人认错得多时用：重新整理这一章，原来的标注换掉（多花一次）` : chapter.error ?? '', onclick: () => call('/mark', { method: 'POST', body: { from: i + 1, to: i + 1, again: true } }) })
+          : null,
+        el('button', { type: 'button', class: 'btn ghost small', text: t`画图`, title: t`提前画这一章要用的背景、立绘和 CG（没整理的先整理）`, disabled: shown.marking === 'off' && chapter.state !== 'done', onclick: () => drawAt(i) }),
+      ]
+    }
+    const list = chapterList({ el, tools, onOpen: openAt, find: query => api(`/api/novel-vn/${cardId}/search?q=${encodeURIComponent(query)}`) })
+    // The list and its search stay as they are while the rest is drawn again (chapters being tidied): typing goes on.
+    const head = el('div')
+    const foot = el('div')
+    let shown = null
     function draw(book) {
+      shown = book
       const busy = Boolean(book.job)
-      const reading = book.chapters[book.at]
       const from = el('input', { type: 'number', min: 1, max: book.chapters.length, value: typed.from || Math.min(book.chapters.length, book.at + 2), 'aria-label': t`从第几章`, oninput: event => { typed.from = event.target.value } })
       const to = el('input', { type: 'number', min: 1, max: book.chapters.length, value: typed.to || Math.min(book.chapters.length, book.at + 11), 'aria-label': t`到第几章`, oninput: event => { typed.to = event.target.value } })
-      // The list's place, and the field being typed in, as they were before this redraw.
-      const scrolled = body.querySelector('.novel-vn-chapters')?.scrollTop ?? null
-      const focused = document.activeElement?.getAttribute?.('aria-label') ?? ''
+      // The field being typed in, as it was before this redraw.
+      const focused = foot.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') ?? '' : ''
       const status = book.job
         ? book.job.retry
           ? t`第 ${book.job.retry.chapter + 1} 章出错了：${book.job.retry.message}。一会儿自动再试。`
           : t`正在整理第 ${book.job.running.map(n => n + 1).join(t`、`)} 章${book.job.queued ? t`，还有 ${book.job.queued} 章排着` : ''}…`
         : ''
       const left = book.chapters.filter(chapter => chapter.state !== 'done').length
-      const rows = book.chapters.map((chapter, i) => {
-        const word = STATE_WORDS[chapter.state] ?? ''
-        const row = el('li', { class: `novel-vn-chapter${i === book.at ? ' current' : ''}${chapter.read ? ' read' : ''}` }, [
-          el('button', { type: 'button', class: 'novel-vn-open', title: t`读这一章`, onclick: () => openAt(i) }, [
-            el('span', { class: 'novel-vn-n', text: String(i + 1) }),
-            el('span', { class: 'novel-vn-title', text: chapter.title }),
-          ]),
-          el('span', { class: 'hint', text: t`${count(chapter.chars)} 字` }),
-          word ? el('span', { class: `novel-vn-state ${chapter.state}`, text: word, title: chapter.error ?? '' }) : null,
-          chapter.state === 'failed' || chapter.state === 'done'
-            ? el('button', { type: 'button', class: 'btn ghost small', text: chapter.state === 'failed' ? t`再试` : t`重新整理`, disabled: busy && chapter.state === 'done', title: chapter.state === 'done' ? t`说话人认错得多时用：重新整理这一章，原来的标注换掉（多花一次）` : chapter.error ?? '', onclick: () => call('/mark', { method: 'POST', body: { from: i + 1, to: i + 1, again: true } }) })
-            : null,
-          el('button', { type: 'button', class: 'btn ghost small', text: t`画图`, title: t`提前画这一章要用的背景、立绘和 CG（没整理的先整理）`, disabled: book.marking === 'off' && chapter.state !== 'done', onclick: () => drawAt(i) }),
-        ].filter(Boolean))
-        return row
-      })
-      const list = el('ol', { class: 'novel-vn-chapters' }, rows)
-      body.replaceChildren(...[
-        el('p', {}, [el('b', { text: book.name }), el('span', { class: 'hint', text: t` · ${count(book.chars)} 字 · ${book.chapters.length} 章${reading ? t` · 读到第 ${book.at + 1} 章` : ''}` })]),
-        // Up top, not in 整理设置: what the reading costs most is the model it is tidied with.
-        book.marking === 'off' ? null : readModelPicker(el, pick, book.model, ref => {
-          rememberReadModel(api, pick, ref)
-          call('', { method: 'PUT', body: { model: ref } })
-        }, { fallback: fallbackModel, note: t`整理到的下一章起用新选的模型。` }),
-        list,
-        el('details', { class: 'novel-vn-more', open: (moreOpen ?? busy) || undefined, ontoggle: event => { moreOpen = event.target.open } }, [
+      const model = book.marking === 'off' ? null : readModelPicker(el, pick, book.model, ref => {
+        rememberReadModel(api, pick, ref)
+        call('', { method: 'PUT', body: { model: ref } })
+      }, { fallback: fallbackModel, note: t`整理到的下一章起用新选的模型。` })
+      head.replaceChildren(...[
+        el('p', {}, [el('b', { text: book.name }), el('span', { class: 'hint', text: t` · ${count(book.chars)} 字 · ${book.chapters.length} 章${t` · 读到第 ${book.at + 1} 章`}` })]),
+        // Up top, not in 整理设置: what the reading costs most is the model it is tidied with. Read plainly it costs nothing.
+        vn ? model : null,
+      ].filter(Boolean))
+      list.update(book)
+      foot.replaceChildren(...[
+        el('details', { class: 'novel-vn-more', open: (moreOpen ?? (busy && vn)) || undefined, ontoggle: event => { moreOpen = event.target.open } }, [
           el('summary', { text: t`整理设置` }),
+          vn ? null : el('p', { class: 'hint', text: t`整理是让模型标出每句话是谁说的。普通阅读只在你点了朗读、又选了分角色读时才整理那一章；切到视觉小说后边读边整理。` }),
+          vn ? null : model,
+          el('label', { class: 'novel-vn-row' }, [el('span', { text: t`朗读` }), el('select', { 'aria-label': t`普通阅读时点朗读`, onchange: event => call('', { method: 'PUT', body: { aloud: event.target.value } }) }, [
+            el('option', { value: 'ask', text: t`没整理的章：先问我`, selected: book.aloud === 'ask' }),
+            el('option', { value: 'plain', text: t`没整理的章：直接读，对白一个声音`, selected: book.aloud === 'plain' }),
+            el('option', { value: 'cast', text: t`没整理的章：先整理，再分角色读`, selected: book.aloud === 'cast' }),
+          ])]),
           el('label', { class: 'novel-vn-row' }, [el('span', { text: t`整理` }), el('select', { 'aria-label': t`整理`, onchange: event => call('', { method: 'PUT', body: { marking: event.target.value } }) }, [
             el('option', { value: 'auto', text: t`边读边整理`, selected: book.marking !== 'off' }),
             el('option', { value: 'off', text: t`不整理（说话人靠程序认）`, selected: book.marking === 'off' }),
@@ -274,17 +305,13 @@ export function initNovelVn(deps) {
         status ? el('p', { class: 'hint novel-vn-status' }, [el('span', { class: 'dots' }), el('span', { text: status })]) : null,
         el('div', { class: 'row end' }, [
           busy ? el('button', { type: 'button', class: 'btn', text: t`停下`, title: t`整理好的章节都留着`, onclick: () => call('/stop', { method: 'POST' }) }) : null,
-          el('button', { type: 'button', class: 'btn', text: t`画图进度`, title: t`正在画的、排着的、画好的和没画成的背景、立绘和 CG`, onclick: () => deps.openArtProgress(cardId) }),
+          vn ? el('button', { type: 'button', class: 'btn', text: t`画图进度`, title: t`正在画的、排着的、画好的和没画成的背景、立绘和 CG`, onclick: () => deps.openArtProgress(cardId) }) : null,
           el('span', { class: 'grow' }),
           el('button', { type: 'button', class: 'btn primary', text: t`关闭`, onclick: close }),
         ].filter(Boolean)),
       ].filter(Boolean))
-      // The chapter being read in sight, once; after that the list stays where the player scrolled it.
-      if (shownAt !== book.at) {
-        shownAt = book.at
-        requestAnimationFrame(() => list.children[book.at]?.scrollIntoView({ block: 'center' }))
-      } else if (scrolled !== null) list.scrollTop = scrolled
-      if (focused) body.querySelector(`input[aria-label="${CSS.escape(focused)}"]`)?.focus()
+      if (!list.node.parentNode) body.replaceChildren(head, list.node, foot)
+      if (focused) foot.querySelector(`input[aria-label="${CSS.escape(focused)}"]`)?.focus()
       clearTimeout(timer)
       if (busy) timer = setTimeout(async () => {
         const fresh = await viewOf(cardId).catch(() => null)
@@ -304,9 +331,48 @@ export function initNovelVn(deps) {
     if (!book) return close()
     took(book)
     draw(book)
+    if (matchMedia('(hover: hover) and (pointer: fine)').matches) list.focus()
   }
 
-  /** 打开第 n 章: the server puts it (and those before it) in the chat; the visual novel shows it. */
+  /**
+   * On the way into the visual novel with a book read plainly till now: what tidying it as it is read takes, asked once a
+   * book. → false: it stays as it was.
+   */
+  async function beforeVn(chat) {
+    const { cardId } = chat.book
+    const book = await viewOf(cardId).catch(() => null)
+    if (!book || book.vnAsked || !book.plain || book.marking === 'off' || !book.estimate.model || book.chapters.every(chapter => chapter.state === 'done')) return true
+    const left = book.chapters.filter(chapter => chapter.state !== 'done').length
+    const choice = await new Promise(resolve => {
+      const box = el('dialog', { class: 'dialog book-voices' })
+      const done = answer => {
+        box.close()
+        box.remove()
+        resolve(answer)
+      }
+      box.append(
+        el('h2', { text: t`放成视觉小说，要边读边整理吗？` }),
+        el('p', { text: t`整理是让模型标出每句话是谁说的、什么表情、在哪里，立绘、背景和配音才跟得上。不整理也能看，说话的人靠程序认，会有认错的。` }),
+        el('p', { class: 'hint', text: t`打开哪一章才整理哪一章（顺手把下一章也整理好），发给 ${book.estimate.model}。剩下 ${left} 章都读完大约 ${costWords(book.estimate)}。立绘、背景和 CG 用「配图与朗读」里的画图方式画，付费接口另外计费。` }),
+        el('div', { class: 'row end' }, [
+          el('button', { type: 'button', class: 'btn', text: t`取消`, onclick: () => done('') }),
+          el('button', { type: 'button', class: 'btn', text: t`不整理，直接看`, onclick: () => done('off') }),
+          el('button', { type: 'button', class: 'btn primary', text: t`边读边整理`, onclick: () => done('auto') }),
+        ]),
+      )
+      box.addEventListener('cancel', event => {
+        event.preventDefault()
+        done('')
+      })
+      document.body.append(box)
+      box.showModal()
+    })
+    if (!choice) return false
+    await api(`/api/novel-vn/${cardId}`, { method: 'PUT', body: { vnAsked: true, marking: choice } })
+    return true
+  }
+
+  /** 打开第 n 章 in the visual novel: the server puts it in the chat, and has it tidied. */
   async function openChapter(cardId, n) {
     const answer = await api(`/api/novel-vn/${cardId}/open`, { method: 'POST', body: { chapter: n } })
     took(answer.book)
@@ -327,6 +393,8 @@ export function initNovelVn(deps) {
       deps.castChanged(book.cardId)
     }
     // A chapter whose tidying came in while it was read: its CG now.
+    // The rest is what the visual novel draws by itself: nothing is while the book is read plainly.
+    if (!deps.isVn(book.cardId)) return
     const chat = deps.getChat()
     const node = chat?.path.find(item => item.id === chat.book.at)
     const state = node?.chapter != null ? book.chapters[node.chapter]?.state : null
@@ -485,17 +553,25 @@ export function initNovelVn(deps) {
 
   return {
     bookPictures,
+    beforeVn,
     openImport: guard(openImport),
     openBook: guard(openBook),
-    /** A book's card: the book opened at the chapter it was left at (its chat made again when it was deleted). */
+    /** A book's card: the book opened at the chapter it was left at (its chat made again when it was deleted), as it is read on this device. */
     resumeBook: guard(async cardId => {
-      const book = await viewOf(cardId)
-      await openChapter(cardId, book.at ?? 0)
+      const { reading } = await api(`/api/novel-vn/${cardId}/reading`)
+      if (deps.isVn(cardId)) return openChapter(cardId, reading.at)
+      const opened = await api(`/api/novel-vn/${cardId}/open`, { method: 'POST', body: { chapter: reading.at, reading: true } })
+      await deps.showBook(cardId, opened.reading.chatId)
     }),
+    took,
     /** The visual novel opened a chapter: the book read again (and watched while it is tidied), its CG asked for. */
     bookOpened(chat, node) {
       const cardId = chat.book.cardId
-      viewOf(cardId).then(book => {
+      viewOf(cardId).then(async book => {
+        // Opened while the book was read plainly: tidied now that it is the visual novel's. Not one whose tidying was stopped.
+        if (book.plain && book.marking !== 'off' && book.chapters[node.chapter]?.state === 'none') {
+          book = (await api(`/api/novel-vn/${cardId}/open`, { method: 'POST', body: { chapter: node.chapter } })).book
+        }
         took(book)
         if (book.job) watch(cardId)
         const state = book.chapters[node.chapter]?.state

@@ -477,6 +477,24 @@ test('a closet in a pack that is not as it should be: what cannot be used is pas
   assert.deepEqual(closet, { moods: { [girl]: [{ id: 'xaaaaaaaaa', name: '坏笑', kind: 'face', tags: '' }] }, own: {}, dressed: {} })
 })
 
+test('取景 goes along in a pack; over a card, the pack\'s own comes first, else the player\'s stays', async t => {
+  const ctx = await setup(t)
+  const { call } = ctx
+  const author = await closetCard(ctx)
+  const framed = async (at, whole) => ok(call(`${at}/framing`, { method: 'PUT', body: { ids: ['girl01'], whole } }))
+  const wholeOf = async id => (await ok(call(`/api/cards/${id}/media`))).roster[0].whole
+  const silent = await packOf(ctx, author.id)
+  await framed(author.at, true)
+  const says = await packOf(ctx, author.id)
+  assert.equal(await wholeOf((await importPack(ctx, says)).id), true)
+  const mine = await closetCard(ctx, '另一张')
+  await framed(mine.at, false)
+  await importPack(ctx, silent, mine.id)
+  assert.equal(await wholeOf(mine.id), false)
+  await importPack(ctx, says, mine.id)
+  assert.equal(await wholeOf(mine.id), true)
+})
+
 test('over a card whose 衣柜 is full, the pack\'s outfits come first', async t => {
   const ctx = await setup(t)
   const { call } = ctx

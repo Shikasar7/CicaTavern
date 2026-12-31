@@ -1,3 +1,4 @@
+// @ts-check
 // 穿书 (创作角色卡 → 穿书): a card made from several novels, each read before into a worldbook (世界书 → 从小说抽取,
 // or 从小说开始), the player crossing between their worlds.
 //
@@ -61,15 +62,16 @@ const getvarOf = (path, initial) => `getvar(${JSON.stringify(`stat_data.${path}`
 /**
  * The books as entries of the card, after its own: the list, each book's 梗概 (while the player is in it), and its
  * entries at its detail that the card has not written itself, named after the book.
- * @param source - { books: [{ name, digest, digests, entries, tier }] }
- * @param written - the card's entries: [{ name, owner?, keywords?, order }]
- * @param world - { path, initial }: the variable that says which book
+ * @param {{ books?: any[] } | null | undefined} source - { books: [{ name, digest, digests, entries, tier }] }
+ * @param {{ name: string, owner?: string, keywords?: string[], order?: number }[]} written - the card's entries
+ * @param {{ world?: { path: string, initial: unknown } | null, english?: boolean }} [options] - `world`: the variable that says which book
  */
 export function crossbookEntries(source, written, { world, english = false } = {}) {
   const books = source?.books ?? []
   if (!books.length) return []
   const taken = new Set(written.flatMap(entry => [entry.owner, entry.name, ...(entry.keywords ?? [])]).map(keyOf).filter(Boolean))
   let order = Math.max(0, ...written.map(entry => Number(entry.order) || 0)) + 10
+  /** @type {{ name: string, keywords: string[], content: string, strategy: string, position: string, order: number }[]} */
   const out = [{ name: english ? 'Books' : '书目', keywords: [], content: bookList(books, english), strategy: 'constant', position: 'before', order: order++ }]
   for (const book of books) {
     const digest = tierDigest(book, book.tier)

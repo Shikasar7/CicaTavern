@@ -1,3 +1,4 @@
+// @ts-check
 // Who may open the app. Loopback is always allowed. LAN mode also allows the
 // machine's own addresses (Wi-Fi, Tailscale) but still rejects any other Host,
 // which is what stops a DNS-rebinding page from driving the API. A non-loopback
@@ -66,7 +67,7 @@ export function lanAddresses(interfaces = readInterfaces()) {
       const ip = info.address
       if (!ip || ip.startsWith('fe80')) continue
       names.add(ip.toLowerCase())
-      const v6 = info.family === 'IPv6' || info.family === 6
+      const v6 = info.family === 'IPv6' || /** @type {string | number} */ (info.family) === 6
       const kind = addressKind(adapter, ip)
       addresses.push({ host: v6 ? `[${ip}]` : ip, adapter, kind, primary: !v6 && ['wifi', 'wired', 'tailscale'].includes(kind) })
     }
@@ -127,6 +128,7 @@ export function loginPage(appName = 'CicaTavern') {
   <meta name="apple-mobile-web-app-title" content="${appName}">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <title>${appName}</title>
+  <script>if (window.top !== window.self) { window.stop(); document.documentElement.textContent = '' }</script>
   <style>
     :root { color-scheme: light dark; }
     body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #eceeea; color: #1c2427; font: 16px/1.6 "Songti SC", "Noto Serif SC", serif; }

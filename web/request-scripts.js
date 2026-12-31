@@ -1,3 +1,4 @@
+// @ts-check
 // The scripts on this page that change a turn's request as SillyTavern lets them: they listen for its events around the
 // request (CHAT_COMPLETION_PROMPT_READY, GENERATE_AFTER_DATA, CHAT_COMPLETION_SETTINGS_READY) and change what they are
 // given. The server asks this page once a request is put together (server/page-request.mjs); the frames that listen get
@@ -70,7 +71,11 @@ export function createRequestScripts({ el, api, frameListens, decision, decide, 
       if (on) hearing.add(frame)
       else hearing.delete(frame)
     },
-    /** A frame's answer: only for the request it was given. */
+    /**
+     * A frame's answer: only for the request it was given.
+     * @param {HTMLIFrameElement} frame
+     * @param {{ id?: string, request?: unknown, errors?: string[], ignored?: string[] }} [answer]
+     */
     answered(frame, { id, request = null, errors = [], ignored = [] } = {}) {
       const one = waiting.get(id)
       if (one?.frame === frame) one.settle({ request, errors, ignored })

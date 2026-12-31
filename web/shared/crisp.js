@@ -1,3 +1,4 @@
+// @ts-check
 // How far a picture is made smaller before it is shown small (web/crisp.js). Pure.
 
 /** A copy is worth making only when the picture is drawn at less than this of its own size. */

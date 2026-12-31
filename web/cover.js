@@ -1,3 +1,4 @@
+// @ts-check
 // 开场页: what a card shows above its opening before the story starts (web/shared/cover.js says what it holds). The
 // name comes in letter by letter, the lines one after another, and each of the card's openings is a door to pick
 // before the first reply is asked for. Pictures and colors are found by the page (web/card-art.js, the bar's three colors).
@@ -19,7 +20,8 @@ const LETTERS_MAX = 18
  *   (the id picked; `moving`: their face that moves, shown before the 立绘), onKeeper(id), doorPicture(title) → the address of an opening's picture or '' (画屏式), small(img) → it, shown well at a small size,
  *   values (开局选择: what the chat's variables say for each of cover.choices, '' for none yet), onChoose(index, option),
  *   choicePictures ([[{ src, moving } or null for each option] for each choice]: a choice with any is a row of faces, as 掌柜 is) }
- * @returns { node, mark(index): show which opening is the chat's, markChoices(values), fold(folded): fold it or open it }
+ * @returns {{ node: HTMLElement, mark(index: number): void, markKeeper(id: string): void, markChoices(values: string[]): void, fold(folded: boolean): void }}
+ *   mark(index): show which opening is the chat's; fold(folded): fold it or open it
  */
 export function coverPage(el, { name, by = '', cover, palette = null, skin = null, art = null, openings = [], picked = -1, canPick = true, onPick, always = false, foldable = false, onFold = null, look = '', doorPicture = null, keepers = [], keeper = '', onKeeper = null, small = image => image, values = [], onChoose = null, choicePictures = [] }) {
   const gallery = cover.layout === 'gallery'

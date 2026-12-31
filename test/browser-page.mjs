@@ -10,7 +10,23 @@ import path from 'node:path'
 // 更新了什么 (web/whatsnew.js) seen, in the app's own page only (a sandboxed frame may not touch storage).
 const SEEN = `try { if (window === window.top && !localStorage.getItem('cicatavern.seenVersion')) localStorage.setItem('cicatavern.seenVersion', JSON.stringify('999.0.0')) } catch {}`
 
+// Full Chrome/Edge with a new Windows profile can probe the local account on
+// every start. A machine that opts into the standalone test shell must never
+// silently fall back to a desktop browser if that installation is incomplete.
+export function windowsTestShell() {
+  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return ''
+  const base = path.join(process.env.LOCALAPPDATA, 'ChromeForTesting')
+  const shell = path.join(base, 'chrome-headless-shell-win64', 'chrome-headless-shell.exe')
+  if (existsSync(shell)) return shell
+  if (existsSync(path.join(base, 'headless-shell.required.json'))) {
+    throw new Error('Missing Chrome Headless Shell for Windows tests: ' + shell)
+  }
+  return ''
+}
+
 export function browserPath() {
+  const shell = windowsTestShell()
+  if (shell) return shell
   const env = process.env
   const places = [
     env.CHROME_PATH,
@@ -44,7 +60,16 @@ export function browserPath() {
  *   in between, what was waited for is empty for a moment).
  */
 export async function openPage(url, { width = 1200, height = 900, network = false, whatsNew = false, gpu = false } = {}) {
-  const profile = await mkdtemp(path.join(tmpdir(), 'browser-page-'))
+  // The profile is a folder of the same name inside a new one each time: on Windows Chrome registers its profile's last
+  // folder name in a table all programs share and never takes it out. With a new name each start, tests had filled it by
+  // 2026-12-26 (15,595 of its 16,384 places), and Windows' own permission window crashed.
+  const folder = await mkdtemp(path.join(tmpdir(), 'browser-page-'))
+  const profile = path.join(folder, 'browser-page')
+  // What Chrome puts in the temporary folder goes with it too: killed, it left the installer of its default apps there
+  // each time (24,000 files, 6 GB, by 2026-12-26), which --disable-default-apps keeps it from fetching at all. Windows'
+  // names only: TMPDIR this deep makes the path of Chrome's socket too long for a Mac.
+  const temp = path.join(folder, 'temp')
+  await mkdir(temp)
   // Downloads go to the profile's own folder from the browser's first moment: set over the debugging socket only, one
   // begun before that took hold, or cut off by the browser killed mid-way, was left in the user's 下载 as a <GUID>.tmp.
   const downloads = path.join(profile, 'downloads')
@@ -53,7 +78,7 @@ export async function openPage(url, { width = 1200, height = 900, network = fals
   await writeFile(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: downloads, prompt_for_download: false }, savefile: { default_directory: downloads } }))
   // MacAppCodeSignClone off: on a Mac each start of Chrome makes a copy of the whole app in the temporary folder, and
   // one that is killed leaves it there (4,366 of them, 7 GB, on the build Mac by 2026-12-22).
-  const child = spawn(browserPath(), ['--headless=new', '--disable-features=MacAppCodeSignClone', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', ...(gpu && process.platform === 'darwin' ? [] : ['--disable-gpu']), '--mute-audio', '--lang=zh-CN', '--accept-lang=zh-CN', `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  const child = spawn(browserPath(), ['--headless=new', '--disable-features=MacAppCodeSignClone', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--disable-default-apps', '--no-default-browser-check', ...(gpu && process.platform === 'darwin' ? [] : ['--disable-gpu']), '--mute-audio', '--lang=zh-CN', '--accept-lang=zh-CN', `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, TEMP: temp, TMP: temp } })
   // Once only: a page closed by its test and again by t.after waited for an exit that had come already (killed, the
   // child's exitCode stays null: signalCode says it), so the test hung until its timeout.
   let closing = null
@@ -61,7 +86,7 @@ export async function openPage(url, { width = 1200, height = 900, network = fals
     const gone = new Promise(resolve => (child.exitCode !== null || child.signalCode !== null ? resolve() : child.once('exit', resolve)))
     child.kill()
     await gone
-    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
+    await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
   })())
   try {
     const endpoint = await new Promise((resolve, reject) => {

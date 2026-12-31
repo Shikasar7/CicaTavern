@@ -1,18 +1,25 @@
+// @ts-check
 import { record } from '../web/shared/chat-delta.js'
 import { CHAT_FORM, CORE_FIELDS, NOTICE, ancestorOrder, chatContext } from './chat-form.mjs'
 import { bytes, candidate, savesSpace } from './chat-change.mjs'
 
+/** @import { Chat } from '../types/chat.d.ts' */
+/** @import { Prior } from './chat-change.mjs' */
+
 // Return the original first-form object when compression cannot pay for its
 // own envelope. Nothing here changes the live tree, including a shared base.
+/** @param {Chat} chat @returns {any} what goes in the file: `chat` itself, or its second form (chat-form.mjs) */
 export function packChat(chat) {
   if (Object.hasOwn(chat, 'packed') || Object.hasOwn(chat, 'storedAs') || !chat.nodes?.root) return chat
+  /** @type {string[]} */
   let order
   try {
     order = ancestorOrder(chat.nodes)
   } catch (error) {
-    if (error.code === 'CHAT_BROKEN') return chat // older, noncanonical tree: never change its representation
+    if (/** @type {any} */ (error).code === 'CHAT_BROKEN') return chat // older, noncanonical tree: never change its representation
     throw error
   }
+  /** @type {Record<string, any>} */
   const nodes = { ...chat.nodes }
   const notice = { root: { id: 'root', parent: null, role: 'assistant', text: NOTICE, display: NOTICE, state: {}, sel: null, createdAt: chat.createdAt } }
   const packed = { fields: CORE_FIELDS, same: { display:'text' }, context: chatContext(chat), nodes }
@@ -27,6 +34,7 @@ export function packChat(chat) {
     }
   }
   for (const field of CORE_FIELDS) {
+    /** @type {Map<string | null, Prior>} */
     const nearest = new Map()
     for (const id of order) {
       const node = chat.nodes[id]
@@ -42,7 +50,7 @@ export function packChat(chat) {
       next.id = id
       nearest.set(id, next)
       let encoded = next.encoded
-      if (encoded) saved += next.saved
+      if (encoded) saved += /** @type {number} */ (next.saved)
       else if (record(value) && Object.hasOwn(value, '$from')) {
         encoded = { $from: null, $c: ['=', value] }
         saved -= bytes(encoded) - (next.size ?? bytes(value))

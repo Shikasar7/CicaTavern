@@ -1,3 +1,4 @@
+// @ts-check
 import YAML from 'yaml'
 import { applyStateUpdates } from './state.mjs'
 

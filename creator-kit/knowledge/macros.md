@@ -2,10 +2,10 @@
 title: 宏
 summary: CicaTavern 认哪些 `{{宏}}`、在卡字段、世界书、预设、正则、开场白、玩家输入里各展开哪些，名字和变量从哪来
 since: 3.0.0
-checked: 4.0.0
+checked: 4.0.1
 help: [macros, chat-greeting-pick, book-variable-macros, preset-import, preset-prefix-turn, preset-post-mode, writing-persona, forge-player-name, game-heroes, risu-cards, card-check]
 sources: [server/macros.mjs, server/prompt.mjs, server/presets.mjs, web/shared/vars.js, server/chats.mjs, server/engine.mjs, web/render.js, server/worldbook.mjs, server/cards.mjs, server/turn-globals.mjs]
-fingerprint: 17ec0fcaf7c7
+fingerprint: 8165b8869531
 ---
 
 # 宏

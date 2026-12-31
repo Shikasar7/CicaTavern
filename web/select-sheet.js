@@ -1,3 +1,4 @@
+// @ts-check
 // 手机上的下拉框: a phone's own list for a <select> (Android's is a plain system dialog in a large font) gives way to
 // a sheet that slides up from the bottom in the page's own look. A tap on a select is caught as the finger lifts
 // (touchend, default prevented: no click, so the system list does not open); a drag that scrolls the page is left
@@ -140,7 +141,7 @@ function openSheet(select) {
   document.body.append(sheet)
   sheet.showModal()
   // The sheet's own first button would take the focus: the list starts at the chosen one instead, in sight.
-  const current = list.querySelector('[aria-selected="true"]')
+  const current = /** @type {HTMLElement | null} */ (list.querySelector('[aria-selected="true"]'))
   if (current) {
     current.focus({ preventScroll: true })
     const top = current.offsetTop - list.clientHeight / 2 + current.offsetHeight / 2

@@ -1,3 +1,4 @@
+// @ts-check
 // 游戏规则 in play: what the page shows of them. Loaded only for a chat whose card has rules, or that
 // has used them. The sums are in shared/game/, the same the server makes, so the die lands on what the
 // model is told.
@@ -339,7 +340,7 @@ function encounterWarning(foes) {
   return foes.some(foe => foe.noEscape) ? t`差距太大，硬打赢不了，也逃不掉。想想别的办法。` : t`差距太大，硬打赢不了。打不过就逃，或者想想别的办法。`
 }
 
-export function encounterCards(el, setup, shown = () => ({ picture: '' }), words = {}) {
+export function encounterCards(el, setup, /** @type {(name: string) => { picture: string }} */ shown = () => ({ picture: '' }), words = {}) {
   const kinds = new Map()
   const foes = foeSheets(setup)
   for (const foe of foes) {

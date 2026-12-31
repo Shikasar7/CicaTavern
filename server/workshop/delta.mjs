@@ -217,6 +217,10 @@ export async function deltaTo(base, dest, { sha, size, fetchRange, stopped = () 
       out.destroy()
       await once(out, 'close').catch(() => {})
     }
-    await rm(part, { force: true }).catch(() => {})
+    // Windows may still hold a file just closed (a virus scan): tried a few times (node's own retries are for folders only).
+    for (let tries = 0; tries < 10; tries++) {
+      if (await rm(part, { force: true }).then(() => true, () => false)) break
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
   }
 }

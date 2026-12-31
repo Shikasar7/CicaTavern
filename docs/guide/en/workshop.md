@@ -20,6 +20,7 @@ You don't need to sign in to browse or install. You do need to sign in to like, 
 | Card | Find it among the cards in the left pane and start playing |
 | Lorebook, regex set | It does nothing until it is on a card. Tick the cards when you install, or click “Put on cards…” later under “Installed” |
 | Plugin | It is off after installing. Turn it on in **Settings → More → Plugins** |
+| Extension | It is on at once, on this device only. Switch it on yourself on the others. See [Extensions](extensions.md) |
 | Mod | An add-on for one particular card, and it stays with that card. If you don't have the card, it is installed too |
 | Preset, writing style, theme | Choose it in the settings for that feature |
 
@@ -43,6 +44,8 @@ Cards, presets, lorebooks and styles you delete go to the recycle bin. Restore t
 ## What to check before installing
 
 Cards and plugins can contain scripts, which are small programs that run by themselves. The “Scripts” section on an item's page lists what they can do and which addresses they connect to. The app blocks any connection that isn't listed.
+
+Extensions are different: they change the app itself, and the app cannot hold them back. “What it uses” on an extension's page was checked against its code at the review. Read [Extensions](extensions.md) before you install one.
 
 Look at the badge first. “Reviewed” means someone looked at it and found no problem at the time. It is not a guarantee. “Third-party · not reviewed” means nobody has checked it for you.
 
@@ -79,7 +82,7 @@ To update a work later, publish it again with a new version number and a note on
 
 The first time you publish, the app creates an author key. You need it to update your work. It exists only on this device, and backups don't include it. Before you change devices, click “Export key” and keep the file somewhere safe.
 
-You can't publish a card you installed from the Workshop as your own work, but you can turn your changes into a mod: choose “Make a mod…” in the card's “⋯”. To write a plugin, see the developer tutorial on the publishing page, or the plugin reference. [Details](../reference/workshop.md#plugins-make)
+You can't publish a card you installed from the Workshop as your own work, but you can turn your changes into a mod: choose “Make a mod…” in the card's “⋯”. To write a plugin, see the developer tutorial on the publishing page, or the plugin reference. [Details](../reference/workshop.md#plugins-make) You can publish extensions too. Someone reads all of the code at the review, so it takes longer: see [Making extensions, in Chinese](../reference/extensions.md#extensions-make).
 
 ## Common problems
 

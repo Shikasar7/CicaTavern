@@ -1,3 +1,4 @@
+// @ts-check
 // 剧情向导's own talk (plans/21): the player asking about the story beside it, never in it. Kept in
 // data/guides/<chatId>.json, not in the chat file: a chat saved tells every open page to draw it again and moves it up the
 // list, and the guide is saved at each question. The plan the player takes from it is the chat's (chat.guide, http.mjs
@@ -28,7 +29,8 @@ export const cleanGuideModel = value => (value === 'chat' || value === 'helper' 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}\n……` : text)
 
 /**
- * @param engine - createEngine(): askInContext for the chat's own model, sideCall for the others.
+ * @param {import('./store.mjs').Store} store
+ * @param {{ engine?: any }} [parts] - engine: createEngine(): askInContext for the chat's own model, sideCall for the others.
  */
 export function createGuide(store, { engine } = {}) {
   const dir = path.join(store.dirs.root, 'guides')
@@ -200,7 +202,7 @@ export function createGuide(store, { engine } = {}) {
   return {
     view,
     /** Asks the guide `text`; an earlier question left without an answer is dropped. */
-    async ask(chatId, { text } = {}) {
+    async ask(chatId, /** @type {{ text?: unknown }} */ { text } = {}) {
       const asked = String(text ?? '').trim()
       if (!asked) throw httpError(400, msg`先写点什么`)
       if (asked.length > MAX_ASK) throw httpError(400, msg`一次最多 ${MAX_ASK} 字`)

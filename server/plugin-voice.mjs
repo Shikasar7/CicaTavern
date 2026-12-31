@@ -1,3 +1,4 @@
+// @ts-check
 // A plugin reading aloud (CicaTavern.voice, plans/56 第五节): in a voice the player set, at most VOICE_LIMITS.perMinute
 // times a minute and VOICE_LIMITS.chars characters a time per plugin, counted here. A voice from a cloud service costs
 // the player: the first time a plugin uses one, the page asks; the answer, by plugin and service, is kept in a file of

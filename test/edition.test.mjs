@@ -10,11 +10,15 @@ import { cleanProxySetting, createProxy, parseWindowsProxy, proxyOverride } from
 async function tavern(t, options = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'tavern-edition-'))
   const app = createApp({ dataRoot: root, ...options })
+  // Successful settings writes return before their activity log has reached disk.
+  const notes = t.mock.method(app.diagnostics, 'note')
   const server = await app.listen({ port: 0 })
   t.after(async () => {
+    await app.sync.stop()
     app.network.stop()
     server.closeAllConnections?.()
-    server.close()
+    await new Promise(resolve => server.close(resolve))
+    await Promise.all(notes.mock.calls.map(call => call.result))
     await rm(root, { recursive: true, force: true })
   })
   const base = `http://127.0.0.1:${server.address().port}`

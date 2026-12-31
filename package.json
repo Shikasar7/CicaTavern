@@ -1,6 +1,6 @@
 {
   "name": "cicatavern",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "private": true,
   "description": "用自己的模型 API 游玩 SillyTavern 角色卡",
   "license": "AGPL-3.0-only",
@@ -21,6 +21,7 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
+    "@types/node": "^18.19.130",
     "esbuild": "^0.28.2",
     "opencc-js": "^1.4.2",
     "typescript": "6.0.3",

@@ -17,6 +17,8 @@
 7. 装上后先关着。玩家看过它能做什么，在 设置 → 更多 → 插件（从工坊装的，也可以在 工坊 → 已安装）里自己打开。没经过官方审核的标「未审核」，打开前多问一句。
 8. 用到「自己发送」「调用模型」「联网」「改写请求和回复」的，投稿时每项要写一句理由。
 9. 要在发给模型之前改请求、在回复存下之前改回复、或者回复断掉时补救，用服务器沙盒里的 `CicaTavern.transport.register`（第 4.4 节），只有插件能用。
+10. 要决定每一轮带哪些记忆、或者把插件自己存的记忆带给模型，用 `CicaTavern.memory.provideRecall`（第 4.5 节，4.0.1 起）：存进对话、重新生成照用，比在请求钩子里塞文字好。
+11. 要在页面关着时也自己做事（每几轮整理一次、停下来以后查资料），用后台任务 `CicaTavern.background.register`（第 4.6 节，4.0.1 起）。服务器上只有它能联网。
 
 ---
 
@@ -156,12 +158,15 @@ injectPrompts([...])                      ✓
 | `memoryWrite` | 往记忆簿里加、改、删条目（4.0.0 起） | `CicaTavern.memory.add` `.update` `.remove` | | 被拦 |
 | `model` | 自己调用模型（每次都计费） | `CicaTavern.model`（4.0.0 起）、`generate( `generateRaw(` `generateText(` `SillyTavern.generateQuietPrompt(` | `/gen` `/genraw` | 被拦 |
 | `net` | 连接网络 | `fetch(` `XMLHttpRequest` `new WebSocket` `new EventSource` `$.ajax` `$.get` `$.post` `$.getJSON` `axios` `sendBeacon` | | 经 CicaTavern 转发被拦；浏览器直连本来就只能连声明过的主机 |
-| `presets` | 新建、修改、切换和删除预设（4.0.0 起） | `CicaTavern.presets`；`createPreset` `createOrReplacePreset` `replacePreset` `updatePresetWith` `setPreset` `deletePreset` `renamePreset` `loadPreset` `importRawPreset` | | 被拦 |
+| `presets` | 新建、修改、切换和删除预设（4.0.0 起） | `CicaTavern.presets`；`createPreset` `createOrReplacePreset` `replacePreset` `updatePresetWith` `setPreset` `deletePreset` `renamePreset` `loadPreset` `importRawPreset`；酒馆自己的 `getPresetManager()`（4.0.1 起；`getPresetManager('reasoning')` 不算） | | 被拦 |
 | `personas` | 新建、修改、切换和删除你的人设（4.0.0 起） | `CicaTavern.personas`；`createPersona` `createOrReplacePersona` `replacePersona` `updatePersonaWith` `deletePersona`；`getPersona(…)` 读的不是 `'current'` 时 | | 被拦 |
-| `characters` | 新建、修改和删除角色卡，不删对话（4.0.0 起） | `CicaTavern.characters`；`createCharacter` `createOrReplaceCharacter` `replaceCharacter` `updateCharacterWith` `deleteCharacter` `importRawCharacter` `importRawChat`；`getCharacter(…)` 读的不是 `'current'` 时 | | 被拦 |
-| `books` | 新建、修改和删除世界书，改哪些书在用（4.0.0 起） | `CicaTavern.books`；`deleteWorldbook` `deleteLorebook` `rebindGlobalWorldbooks` `rebindCharWorldbooks` `setCurrentCharLorebooks` `setLorebookSettings` `importRawWorldbook` | | 被拦 |
+| `characters` | 新建、修改和删除角色卡，不删对话（4.0.0 起） | `CicaTavern.characters`；`createCharacter` `createOrReplaceCharacter` `replaceCharacter` `updateCharacterWith` `deleteCharacter` `importRawCharacter` `importRawChat`；`getCharacter(…)` 读的不是 `'current'` 时；酒馆自己的 `writeExtensionField`（4.0.1 起） | | 被拦 |
+| `books` | 新建、修改和删除世界书，改哪些书在用（4.0.0 起） | `CicaTavern.books`；`deleteWorldbook` `deleteLorebook` `rebindGlobalWorldbooks` `rebindCharWorldbooks` `setCurrentCharLorebooks` `setLorebookSettings` `importRawWorldbook`；酒馆自己的 `loadWorldInfo` `saveWorldInfo`（4.0.1 起） | | 被拦 |
 | `transport` | 改写发给模型的请求和收到的回复 | 脚本里调用 `CicaTavern.transport.register(`（完整名字；`CicaTavern?.transport?.register?.(`、`CicaTavern['transport'].register(`、`CicaTavern?.['transport']?.['register']?.(`、模板字符串 `${…}` 里的也认）。注释、字符串、正则字面量里的，叫 `transport` 的普通变量都不算；只有插件的脚本算，卡和预设里一样的代码不算 | | 钩子不调用（第 4.4 节） |
 | `system` | 读剧情存档和记忆簿 | 代码里 `CicaTavern.context`、`CicaTavern.memory`、`CicaTavern.vn`、`CicaTavern.voice.onSpeak`（3.2.0 起；只有插件的算） | | 读接口被拒、通知收不到 |
+| `recall` | 读这段对话和记忆簿，决定每轮想起哪些（4.0.1 起） | 脚本里调用 `CicaTavern.memory.provideRecall(`（认法和 `transport` 一样）；同时会列出 `system` | | 不调用，用应用自己挑的（第 4.5 节） |
+| `background` | 页面关着时也自己运行（每几轮，或空闲时）（4.0.1 起） | 脚本里调用 `CicaTavern.background.register(`（认法和 `transport` 一样） | | 不登记，不运行（第 4.6 节） |
+| `compact` | 代替应用写剧情存档，会读到要压缩的剧情（4.0.1 起） | 代码里 `CicaTavern.compaction` | | 登记不上，由应用写（第 5.4 节） |
 | `remote` | 从网上加载代码运行 | `<script src="https://…">`、`import('https://…')`、`$.getScript('https://…')` 加载的不是常见库，或者 `eval(await fetch(...))` | | 官方工坊直接退回 |
 | `overlay` | 独立悬浮窗 | 带 `pages.overlay` | 开启插件 | 不创建小窗 |
 | `navigationRead` | 卡片和对话摘要 | `CicaTavern.navigation.cards/chats/current/recent/avatar/onChange`（悬浮页以外 4.0.0 起） | | 不返回列表或通知 |
@@ -232,7 +237,7 @@ try {
 | 项 | 什么时候问 | 说明 |
 | --- | --- | --- |
 | 自己发送 | 插件不是在玩家刚点过它之后，就要把输入框里的内容发出去 | 玩家刚在插件的框架里点过一下，算玩家自己发的，不问。两次发送至少隔 3 秒。 |
-| 调用模型 | 页面框架里第一次调 `generate` / `generateRaw` / `CicaTavern.model.generate` | `CicaTavern.model.generate` 按插件算：同时 2 次、每分钟 10 次，回复正在写时也能调。`generate` / `generateRaw`：页面上同一时间只能跑一个，每分钟最多 10 次（所有卡、预设、脚本和插件合起来算），正在写回复时不能调。服务器沙盒里的脚本不问玩家：要先在「权限…」里允许「调用模型」，否则调用报错，记进错误日志。允许以后，服务器沙盒里每个插件每分钟最多 6 次、每个事件最多 3 次。 |
+| 调用模型 | 页面框架里第一次调 `generate` / `generateRaw` / `CicaTavern.model.generate` | `CicaTavern.model.generate` 按插件算：同时 2 次、每分钟 10 次，回复正在写时也能调。`generate` / `generateRaw`：页面上同一时间只能跑一个，每分钟最多 10 次（所有卡、预设、脚本和插件合起来算），正在写回复时不能调。服务器沙盒里的脚本不问玩家：要先在「权限…」里允许「调用模型」，否则调用报错，记进错误日志。允许以后，服务器沙盒里每个插件每分钟最多 6 次、每个事件最多 3 次。有后台任务的插件，第一次发送前（或玩家点「现在跑一次」时）就问这同一个问题（第 4.6 节，4.0.1 起）。 |
 | 改写请求和回复 | 有 `transport` 钩子的插件开着时，第一次发送前 | 回答记在运行酒馆的那台电脑或手机的数据目录里，多端同步不带，连到同一台酒馆的页面共用。 |
 
 **经 CicaTavern 联网不再问。** 浏览器直接连不上（多半是对方不允许网页直接调用）时，改由应用替它连：只能连声明过的主机，玩家在「权限…」里拦掉的除外。GET/HEAD 会自动重发；其他请求这一次不重发，玩家要再点一次。写的是域名、实际却指向这台电脑或局域网时，还是问一次。
@@ -305,6 +310,8 @@ try {
 
 没有对话开着时，脚本都不跑。设置页和整页例外：它们不依赖对话。
 
+另外有两种脚本在服务器上各有自己的沙盒：请求钩子和挑记忆（第 4.4、4.5 节），一轮里跑，最多几秒，没有网络；后台任务（第 4.6 节），回复存好以后跑，能联网、能调模型，页面关着也跑。
+
 启动顺序和酒馆一样：全局脚本（包括插件的）先，然后预设的，最后卡的。
 
 ### 4.2 页面框架里的环境
@@ -328,7 +335,7 @@ try {
 
 `getChatHistoryBrief` `getChatHistoryDetail` `createCharacter` `createOrReplaceCharacter` `replaceCharacter` `updateCharacterWith` `deleteCharacter` `retrieveDisplayedMessage` `installExtension` `uninstallExtension` `reinstallExtension` `updateExtension` `importRawCharacter` `importRawChat` `importRawPreset` `importRawWorldbook` `importRawTavernRegex` `getLorebookSettings` `setLorebookSettings` `setCurrentCharLorebooks` `deleteLorebook` `createPersona` `createOrReplacePersona` `replacePersona` `updatePersonaWith` `deletePersona` `getPresetNames` `getLoadedPresetName` `loadPreset` `getPreset` `createPreset` `createOrReplacePreset` `replacePreset` `updatePresetWith` `setPreset` `deletePreset` `renamePreset` `updateTavernHelper` `updateFrontendVersion` `rebindGlobalWorldbooks` `rebindCharWorldbooks` `deleteWorldbook`
 
-服务器沙盒里另外还没有页面：不能碰 DOM；`fetch` 直接拒绝，不能联网。
+服务器沙盒里另外还没有页面：不能碰 DOM；`fetch` 直接拒绝，不能联网。要在服务器上联网，用后台任务（第 4.6 节）。
 
 ### 4.4 请求钩子：`CicaTavern.transport.register`
 
@@ -373,6 +380,8 @@ CicaTavern.transport.register({
 
 **`afterResponse(ctx)`：** 整轮写完（自动续写、补救也拼完）、存进对话之前。输入 `{ meta, text, calls, reasoning, stopReason }`：`text` 是要存下的整段正文，继续生成时前面原有的那段也在里面（`meta.isContinue` 为 `true`）；`calls` 是最后一段请求里插件工具的调用。返回新的整段正文字符串，或者 `null` 保持原样。多个插件依次处理。改过的正文就是存下的，回复写完时页面刷新成它。
 
+4.0.1 起，模型只写了思考、没写正文时也会调它：`text` 是空字符串，`reasoning` 是思考全文（不看玩家有没有开「显示模型的思考过程」），`stopReason` 照实。返回了正文，就是普通的一轮；都没返回，这一楼留着，标「只有思考，没有正文」，玩家可以自己从思考里取。继续生成、用过文件工具或查过资料的回合不这样，照旧报「没有返回正文」。
+
 **插件自己的工具：** 这一轮用的是插件给的 `tools`、模型只回了调用没写正文时，不报错，也不进应用的工具循环（应用不会去执行），把 `calls` 交给 `afterResponse`。有插件返回了非空的正文，就当这一轮的回复照常显示、存下；都没给，报「模型只返回了工具调用，插件没有给出正文」。
 
 **`onInterrupted(ctx)`：**
@@ -386,6 +395,129 @@ CicaTavern.transport.register({
 **不做的：** 为了躲开服务商内容检测而改写文字（可逆编码、把正文塞进工具参数、遇到审核换写法重发）。审核会退回这样的插件。
 
 **预览：** 「查看当前对话的提示词」不跑钩子，下面注一句哪些插件会在发送时改写。
+
+### 4.5 挑记忆：`CicaTavern.memory.provideRecall`（4.0.1 起）
+
+每一轮新的话发出去之前，应用从记忆簿里挑出相关的几条，放进这一轮消息的 `<往事>`。插件可以换掉这份名单，也可以放进自己存的记忆。
+
+```js
+CicaTavern.memory.provideRecall(ctx => {
+  // 还没兑现的约定，这一轮提到了就排在最前面；后面照应用挑的。
+  const open = ctx.getEntries().filter(one => one.story?.state === 'open' && ctx.input.includes(one.title))
+  return [...open.map(one => one.id), ...ctx.picked]
+}, { priority: 100 })
+```
+
+调用了它的脚本和请求钩子跑在同一个沙盒里（第 4.4 节：没有页面和网络，按对话分开，变量留着），不在页面上跑；同一段脚本两个都写也行。不问玩家，玩家能在「权限…」里关掉。`priority` 小的先跑，默认 100，一样的按安装顺序；后一个插件从 `ctx.picked` 看到前一个挑的。
+
+**`ctx`：**
+
+| 成员 | 内容 |
+| --- | --- |
+| `chatId` | 对话编号 |
+| `turn` | 这是故事的第几轮，和条目的 `from`、`to` 同一种数法 |
+| `compactedTurns` | 已经压缩掉几轮，没压缩过是 0 |
+| `enabled` | 玩家开没开「长期记忆」 |
+| `budget` | 玩家设的「每轮最多想起多少字」 |
+| `input` | 玩家这一轮说的话 |
+| `picked` | 到现在为止的名单：条目编号，或 `{ title, text }` |
+| `getEntries()` | 整本记忆簿的副本：`{ id, kind, title, keys, text, story?, from?, to?, pinned?, edited?, source?, sent?, inContext? }`。`sent`：上次压缩以后已经带过；`inContext`：说的是还没压缩掉的剧情。标了仅留档的不在里面。长期记忆关着时是空数组 |
+| `getMessages(limit = 20)` | 模型还看得到原文的最近几条 `{ role, text }`，旧的在前，不含这一轮，也没有隐藏和删除的 |
+| `getLineage()` | `{ native, path, floors, first, nativeTurns }`，和请求钩子的 `ctx.memoryLineage` 一样，给自己存记忆的插件核对分支 |
+| `getStorage(key)`、`getChatStorage(key)` | 和请求钩子里一样，只读 |
+
+四个 `get…` 用到才取，不用就不花时间。
+
+**返回：**
+
+- `null` 或不返回：不改。
+- 数组：就是这一轮的名单，前面的优先。每一项是条目编号（把 `getEntries()` 给的条目原样放进来也行），或者 `{ title, text }`，插件自己的记忆。空数组是这一轮什么都不带。
+- `{ entries: 上面那种数组, viewers: ['沈砚'] }`：多说一句这一轮谁在说话。填了「知情人」的条目，只有 `viewers` 里的人全在知情人里才带；不写就不带这类条目。
+- 别的形状：当这个插件没改，记进错误日志。
+
+**应用怎么用这份名单：** 从头往后装，一条都不截断，装不下的跳过，接着试后面的；合计不超过玩家设的字数（默认 1500，最多能设 20000）。没有「最多 8 条」的限制。编号已经不在记忆簿里的跳过，一样的只带一次，仅留档的不带。`title` 去掉换行，最多 40 字；没有标题或正文的那一项跳过。带过的、原文还在的，也可以再带。
+
+**什么时候跑：** 只在新的一轮。重新生成、继续生成用这一轮存下的那份，不再问插件；预览显示应用自己挑的；直连对话没有记忆，不跑。没压缩过、长期记忆关着时也跑：这时只有插件自己的记忆能带。
+
+**时限：** 和请求钩子合用一轮 3000 毫秒，每次最多 1500 毫秒。抛错、超时、格式不对，就用前面那份名单，这一轮照常发。用了多久看「最近运行」。
+
+带进去的字跟着玩家那条消息存下来，一直留在上下文里，直到下次压缩。每轮都带很多字会越来越贵：看 `sent`，带过的别反复带。回复下面的「想起」会写「由「你的插件」挑选」。
+
+应用里有没有它，不能在页面脚本里用 `CicaTavern.has` 问（它只在服务器沙盒里有）。插件文件里写 `"requires": { "app": "4.0.1" }`，旧应用会提示先更新。
+
+### 4.6 后台任务：`CicaTavern.background.register`（4.0.1 起）
+
+每隔几轮，或者玩家停下来几分钟后，插件在服务器上自己做一件事：整理摘要、查资料、写记忆簿。页面关着、手机切到别的应用也照做，应用本身要开着。它在回复存好以后才开始，回复不等它。
+
+```js
+// 单独一段脚本。不要和请求钩子、斜杠命令、按钮写在同一段里。
+CicaTavern.background?.register({
+  id: 'digest',        // 必填：英文字母开头，字母、数字、_、-，最多 40 个字符，一个插件里不能重复
+  title: '整理摘要',    // 可选，40 字以内：玩家在「后台任务」里看到的名字
+  everyTurns: 5,       // 每几轮一次，1–1000 的整数
+  idleMinutes: 3,      // 停下来几分钟后一次，1–120 的整数。这两个至少写一个
+  async run(ctx) {
+    const { messages } = await CicaTavern.chat.messages({ from: -10 })
+    const { text, cut } = await CicaTavern.model.generate({ context: 'none', prompt: '用两句话记下：' + messages.map(one => one.text).join('\n') })
+    if (cut) throw new Error('没写完')
+    await CicaTavern.plugin.storage.write([['turn-' + ctx.turn, text]])
+    await CicaTavern.plugin.post({ type: 'noted' })   // 告诉开着的面板
+  },
+})
+```
+
+调用了它的脚本只在服务器上这个插件自己的沙盒里跑（`server/background.mjs`，kind `background`），不在页面上跑。和 `transport.register` 写在同一段里时，那一段算请求钩子，后台任务不登记，投稿前的检查会提醒。写错了（`id` 不对、两个时间都没写……）这段脚本不加载，原因写在错误日志和「后台任务」一栏里。一个插件最多 20 个任务。完整的样板见工具包的 `templates/plugin-background`。
+
+**`ctx`：**
+
+| 成员 | 内容 |
+| --- | --- |
+| `task` | 任务的 `id` |
+| `reason` | `'turns'`、`'idle'`，或 `'manual'`（玩家点了「现在跑一次」） |
+| `chatId`、`nodeId` | 哪段对话；开始时最新的那条回复 |
+| `turn` | 现在是第几轮 |
+| `lastTurn` | 这个任务在这条分支上，上次**做完**时是第几轮，没有就是 0。要处理的是 `lastTurn + 1` 到 `turn` |
+| `getStorage(key)` | 插件 `localStorage` 的快照（设置页存的设置），只读，没有就是 `null` |
+
+**能用什么。** 名字、参数、返回值、要的能力都和页面上一样（5.4）：
+
+| 接口 | 要的能力 |
+| --- | --- |
+| `CicaTavern.plugin.storage.usage / read / write / remove`（带 `scope`）、`plugin.post`、`has`、`apiVersion` | 无 |
+| `CicaTavern.chat.messages` | `history` |
+| `CicaTavern.chat.info`、`context.usage / archive`、`memory.list / recalled` | `system` |
+| `CicaTavern.chat.addVersion` | `messages` |
+| `CicaTavern.memory.add / update / remove` | `memoryWrite` |
+| `CicaTavern.model.list / generate`（没有 `onText`） | `model`，而且玩家选了「允许」 |
+| `fetch(url, { method, headers, body })` | `net`，而且主机在代码里写了完整地址 |
+| `setTimeout`、`clearTimeout`、`URL`、`TextEncoder`、`atob` 这类 | 无 |
+
+没有页面、`import`、酒馆助手的函数、MVU、斜杠命令。
+
+**什么时候跑：**
+
+- `everyTurns`：回复完整存好、边玩边整理也做完以后才看到没到。从装上后第一次见到这段对话时数起，不会一装上就对着几百轮的旧对话跑。大于 1 时，重新生成同一轮不会再跑一次；写 `1` 是每条新回复都跑，重新生成、继续生成也算。玩家退回去换一条路走，从那条分支上次做到的地方数。
+- 「只有思考」的回复补上正文时不算新回复，不会触发；到下一轮，`lastTurn` 会把它带上。
+- `idleMinutes`：最后一轮结束后过了这么久，期间哪段对话都没有在写，跑一次；同一轮只跑一次。手机上划掉应用、电脑上关掉页面后服务器退出，这次就没有了：不能漏的事用 `everyTurns`。
+- 一个插件同时只跑一个任务，别的排队；不同的插件互不影响。
+- 出错的不会马上重试，等下一次，用 `ctx.lastTurn` 把漏的补上。`lastTurn` 只记在这台设备上：最好把「做到哪一楼」（`nodeId`）和内容一起存，样板就是这么写的。
+
+**要守的几条：**
+
+- 每次运行是一个新的沙盒，变量不留到下一次。要留的写进 `plugin.storage`。
+- 异步调用都要 `await`。`run` 一返回，没等的请求全部停下。
+- 连续计算不能超过 3 秒（中间等一次应用的接口或 `setTimeout` 就重新算），整次最多 10 分钟，内存 64 MB。iPhone 上沙盒慢几十倍，重活要在 iPhone 上量。
+- 写记忆簿、加版本时，如果正在写回复，应用会等它写完再写。这时玩家已经换到别的分支，就不写，抛 `changed`。
+
+**联网：** `fetch` 和浏览器里的用法一样，返回 `ok`、`status`、`headers.get()`、`text()`、`json()`，正文只有文字。只能连代码里写了完整地址的主机，而且要是公网的：指向这台电脑、局域网的一律连不上，抛 `private-address`。请求和回答的正文分别最多 2 MB 和 4 MB，一次最多 30 秒。连不上才抛错，`error.code` 有 `undeclared`、`not-allowed`、`private-address`、`timeout`、`too-large`、`network`、`stopped`。
+
+**调用模型：** 花钱，所以玩家要允许过。插件同时有 `background` 和 `model`、玩家还没回答过时，应用在玩家下一次发送前（或点「现在跑一次」时）问那个「调用模型」的问题，只问一次；没允许就抛 `not-allowed`，不记错误日志。同时最多 2 次、每分钟 10 次。跑的时候没有提示，所以 `about` 里要写明多久跑一次、每次调几次模型。
+
+**告诉面板：** `CicaTavern.plugin.post(data)` 发给这个插件正开着的面板、脚本、设置页、整页和悬浮页，它们用 `plugin.onMessage` 收；只有正开着这段对话的页面收得到，一次最多 100 KB。没有页面开着、手机切走时就收不到，所以内容要存进 `plugin.storage`，面板打开时、回到前台时自己读一遍。
+
+**玩家在哪里看：** 设置 → 更多 → 插件 → 展开插件 →「后台任务」：每个任务什么时候跑，在打开的这段对话里上次什么时候跑的、做没做完、为什么没做完、调了几次模型、连了哪些主机。「现在跑一次」不管到没到时候都跑，写插件时用它试；正在跑的可以「停下」。运行时不弹提示，出错的记进错误日志。
+
+插件文件里写 `"requires": { "app": "4.0.1" }`，旧应用会提示先更新。页面脚本里 `CicaTavern.has('background.register')` 是 `false`：它只在服务器沙盒里有。
 
 ---
 
@@ -455,10 +587,11 @@ CicaTavern.transport.register({
 | `CicaTavern.commands.register(…)` / `.list()` | 登记一个斜杠命令，玩家在输入框里打、脚本用 `triggerSlash` 调（4.0.0 起，见下）。卡也能用 | 无 |
 | `CicaTavern.events.on(kind, fn)` / `.kinds` | 应用里发生了什么：生成开始和结束、楼层增删改、面板开合、前后台（4.0.0 起，见下）。卡也能用 | 无 |
 | `CicaTavern.context.usage()` | 这段对话上下文用了多少 `{ used, window, threshold, auto, source }`，和顶栏同一个数（3.2.0 起，下同） | `system` |
-| `CicaTavern.context.archive()` | 当前分支最新一份剧情存档 `{ summary, turns, at, model, kept }`，没有是 `null` | `system` |
+| `CicaTavern.context.archive()` | 当前分支最新一份剧情存档 `{ summary, turns, at, model, kept, by }`，没有是 `null`。`by` 是写它的插件的名字（4.0.1 起），应用写的是 `null` | `system` |
 | `CicaTavern.memory.list({ kind?, since? })` | 当前分支生效的条目，`from`、`to` 为轮次，`story` 为可选的剧情标注；关闭长期记忆时返回空数组 | `system` |
 | `CicaTavern.memory.recalled()` | 上轮想起的标题；不是条目编号，同名时不能据此认定是哪一条。先核对当前列表，列表为空时不要单独展示旧标题 | `system` |
 | `CicaTavern.vn.state()` | 视觉小说开没开、当前地点、台上的人、读到第几句 | `system` |
+| `CicaTavern.compaction.provide(fn)` / `.run()` | 替应用写剧情存档、现在就压缩一次（4.0.1 起，见下） | `compact`；由应用写的 `run()` 另要 `model` |
 | `CicaTavern.context.onCompaction(fn)` / `memory.onChange(fn)` / `vn.onChange(fn)` | 存档、记忆簿、视觉小说变了时通知（只说变了，不带内容；返回取消函数） | `system` |
 | `CicaTavern.voice.speak(text, { voice? })` / `.stop()` | 用玩家设好的音色读一段话 / 停下 | `audio` |
 | `CicaTavern.voice.onSpeak(fn)` | 应用自己的朗读开始、结束 | `system` |
@@ -489,8 +622,8 @@ async function rewrite(advice) {
 - **模型是玩家选的**：`'chat'` 是这段对话的模型，`'helper'` 是「配图与朗读」里的辅助模型，`'own'` 是玩家给你的插件单独选的。你只看得到名字，看不到供应商和密钥，也不能自己指定某个供应商的模型。玩家刚点过你的插件时调 `model.pick()`，应用会弹出选择框；玩家也能在「权限…」里改。
 - **选的那个没有时报 `no-model`，不会换成别的**，免得玩家以为用的是便宜的那个。先看 `ready`，或者自己决定退到哪一个。
 - `context: 'chat'`（默认）带上角色卡、世界书、文风和剧情，不用自己拼；换成别的模型时没有缓存，整段按全价算。只处理一小段文字时用 `context: 'none'`，只发你写的 `system` 和 `prompt`，便宜得多。
-- **改正文优先用 `chat.addVersion`，不要用 `setChatMessage` 盖掉**：原来那版还在，玩家左右翻就能换回，变量和游戏照原来那版。正文里的变量更新块不会再执行一次，要保留就自己接在后面。写上开始时的 `nodeId`，玩家中途重新生成或翻了页，就报 `changed`，不会写错地方。
-- Claude 订阅写的回复不能加版本（`subscription`），这时才用 `setChatMessage`。
+- **改正文优先用 `chat.addVersion`，不要用 `setChatMessage` 盖掉**：原来那版还在，玩家左右翻就能换回，变量和游戏照原来那版。正文里的变量更新块不会再执行一次，要保留就自己接在后面。例外（4.0.1 起）：最新一楼只有思考、没有正文时，加进去的就是这一轮的正文，变量更新块和模板照新回复执行一次，之后发 `MESSAGE_RECEIVED`。写上开始时的 `nodeId`，玩家中途重新生成或翻了页，就报 `changed`，不会写错地方。
+- 有的回复不支持加版本，会报 `subscription`，这时才用 `setChatMessage`。
 - **记忆簿**：你写的条目标着「插件写的」，玩家在「最近修改与撤销」里能撤。玩家改过、固定、限定知情的条目，和玩家删过的标题，都不能动（`protected`）。它是给模型回忆剧情用的，自己的数据放 `plugin.storage`。
 - 跨对话共用的数据（名册、设置）：`plugin.storage.read({ scope: 'plugin' })`、`write(entries, revision, { scope: 'plugin' })`、`remove(keys, revision, { scope: 'plugin' })`，和按对话存的分开放，容量合着算。3.x 不认 `scope`，会存进当前对话，用前先看 `CicaTavern.has?.('model.list')`。
 
@@ -687,6 +820,27 @@ const remove = await CicaTavern.commands.register({
 - 命令在页面上运行。一段在服务器上跑的脚本（听 MVU 事件、不碰页面）也登记命令时，两边各跑一份：服务器那份照常处理事件、改变量，页面那份只管命令，服务器已经处理的事件和按钮它不再收。**两份不共用脚本里的变量**，命令要用的状态放进对话变量。请求钩子和命令要分成两段脚本。
 - 酒馆的写法也接到同一处：`SillyTavern.getContext()` 上的 `SlashCommandParser.addCommandObject(SlashCommand.fromProps({ … }))`、`SlashCommandArgument`、`SlashCommandNamedArgument`、`ARGUMENT_TYPE`、`registerSlashCommand(…)`、`executeSlashCommandsWithOptions(…)`。回调收到 `(具名参数, 其余的字)`，闭包是 `{ rawText, execute() }`。名字用不了时没有返回值可看，写在控制台和错误日志里。`import` 酒馆自己的脚本文件（`/scripts/slash-commands/…`）在这里不行。
 
+**写剧情存档（`CicaTavern.compaction`，4.0.1 起）。** 压缩以后，模型只读剧情存档和最近两轮原文。登记以后，存档由你的插件来写；写不成就换回应用写，对话不动。
+
+```js
+await CicaTavern.compaction?.provide(async task => {
+  // task.instruction 是应用自己会发给模型的完整说明，在后面加上你的要求就行
+  const { text, cut } = await CicaTavern.model.generate({ prompt: task.instruction + '\n\n伏笔单独列一段。', maxTokens: 16000 })
+  if (cut) throw new Error('存档没写完') // 写到上限断了：缺的正是最新的剧情
+  return text // 模型的原话，标签和记忆条目由应用取
+})
+```
+
+- **在页面上跑**（脚本、面板、整页都行，独立悬浮页没有）。登记只跟着这个框架，每次加载登记一次，不存盘。和 `transport.register`、`memory.provideRecall`、`background.register` 不能写在同一段脚本里：那一段只在服务器上跑。
+- **什么时候调：** 玩家点「压缩上下文」，窗口里「写存档的模型」会列出你的插件，默认就选它；换模型前压缩、「压缩后重试」、你自己调 `run()` 也是。上下文快满时的自动压缩也先问你：玩家刚发的那句话在等，最多等 180 秒，到时间、抛错、太短或者框架没了，都改由应用写，这一轮照常发出；`task.by` 这时是 `'auto'`，尽量写快一点。装了几个这样的插件，用最后装的；玩家可以在「设置 → 模型 → 上下文压缩」的「谁来写剧情存档」里指定一个，或者改回应用自己。
+- **`task` 里有什么：** `turns` 只有上次压缩以后的每一轮，更早的在 `archive` 里，新的存档要把它也写进去；第一次压缩时 `archive` 是 `null`，开场在 `opening`。隐藏、删除的和思考都不在里面。`direct` 是 `true` 时是直连对话，不是故事。
+- **调模型：** 这时 `context: 'chat'` 带着要压缩的全部剧情，玩家让重写一份存档时，读到的也是旧存档之前的原文。对话太长、模型一次读不下时会报错；想分段写，就用 `task.turns` 自己拼，配 `context: 'none'`。`model: 'chat'` 报 `no-model` 时，改用 `'helper'` 或 `'own'`。
+- **返回什么：** 存档的文字，至少 200 字（直连对话 30 字），最多 6 万字，太短太长都不收。`null` 是这次不接，由应用写。抛错时玩家看到你写的原因。手动压缩不限时，但玩家能停：听 `task.signal`，停了就别再做。
+- **写记忆：** 压缩时 `memory.add` 会报 `busy`。声明了 `memoryWrite`、玩家开着长期记忆时，`task.memory` 不是 `null`，`instruction` 里也会要记忆条目：把模型的原话整段返回就行。自己整理的，返回 `{ summary, memory: { entries: [{ kind, title, text, keys }], removed: ['标题'] } }`，没有要记的写空数组。`kind` 是 `person`、`event`、`thing`、`promise`；标题超过 40 字会截短，正文超过 600 字的那条跳过；玩家改过和固定的不动。什么都没交时，应用会再调一次模型来记。
+- **写的时候剧情变了**（别的窗口或设备上改了一句、多写了一轮），这份存档不会写入，`run()` 报 `changed`。只是记忆变了不要紧。
+
+`CicaTavern.compaction.run()` 现在就压缩一次，比如一章写完时，返回 `{ turns, chars, by }`。自己登记过就由自己写；没登记，或者这次返回了 `null`，由应用写，花的是玩家的钱，所以还要声明 `model`，第一次用时问玩家。不到 2 轮新剧情时报 `too-few`。
+
 **事件（`CicaTavern.events`，4.0.0 起）。**
 
 ```js
@@ -731,6 +885,8 @@ await CicaTavern.characters.update(card.id, { description: '书店的店主，�
 - 卡的头像写 `Blob`，PNG、JPG、WebP 都行。卡里的脚本、正则在 `extensions` 里，读出来改过再写回去就生效：正开着这张卡时，改过的脚本马上重新开始。
 - 删角色卡不删对话。应用自带的两个预设能读能用，不能改（`builtin`）：想改就照 `presets.get` 读到的新建一个，规则都在条目里，以后应用更新时它不跟着变；最后一个人设不能删（`last`）。
 - 每个函数的参数、返回值和 `error.code` 见创作者工具包的 `api/cicatavern.md`；照着改的样板是 `templates/plugin-library`。
+
+**酒馆自己的接口**（4.0.1 起）：`SillyTavern.getContext()` 上的 `getPresetManager()`、`loadWorldInfo`、`saveWorldInfo`、`getWorldInfoNames`、`writeExtensionField` 也接到同一处，数据是酒馆文件的样子，要的能力、改动记录和撤销都一样。哪些和酒馆不同，写在创作者工具包的 `knowledge/st-compat.md`。新写的插件用上面按编号的那几组。
 
 **酒馆助手的同名函数**也都能用，参数和返回值照酒馆助手。和酒馆里不一样的：
 
@@ -778,13 +934,23 @@ try {
 
 旧版应用里没有这些接口：先看 `window.CicaTavern?.context` 在不在，插件文件里写 `"requires": { "app": "3.2.0" }`。
 
-分批存储每批最多 100 对、约 64,000 字，和 `localStorage` 合计默认 500,000 字，玩家可以在「数据与容量」里放宽到 5,000,000 字。数据只在这台设备上，不随多端同步；删掉对话、卸载插件时一起删。参数、失败时的 `error.code` 和示例见创作者工具包的 `api/cicatavern.md`。
+分批存储每批最多 100 对、约 64,000 字，和 `localStorage` 合计默认 5,000,000 字，玩家可以在「数据与容量」里放宽到 10,000,000 字（4.0.x 是 500,000 和 5,000,000）。删掉对话、卸载插件时一起删。参数、失败时的 `error.code` 和示例见创作者工具包的 `api/cicatavern.md`。
+
+**多端同步（4.0.1 起）。** 两台设备都装了这个插件，它存的东西就自动同步，不用声明，接口也没变：`localStorage`、跨对话共用的（`scope: 'plugin'`）、按对话存的都在内。更早的版本里分批存储只在本机。写的时候照这几条来：
+
+- **一条数据一个键。** 两台设备都改过时按键合：不同的键都留下，同一个键用较新的，不通知插件。一条记忆、一个联系人各用一个键，合起来谁也不丢；把整个名册塞进一个键，两台同时加人，就只剩一边的。被换下的旧数据在玩家的同步回收站里留 30 天。
+- **新旧看的是这段对话的数据最后一次改动的时间**，不是每个键各看各的。所以没变的东西不要反复重写。
+- **`localStorage` 不拆开合**：两边改的键有重叠，就整份用较新的一边。会在两台设备上各自增加的数据放分批存储。
+- 同步写进来以后 `revision` 会变。带着旧的 `revision` 写会得到 `conflict`，重新读再写就行；不带的话，写的那几个键会盖掉刚同步来的。
+- 键要两台算出来一样：用楼层的节点编号、人物的名字，不要用这台设备才有的编号。`plugins.list` 里的 `id` 每台不同。
+- 刚装上或重装以后，先读再写默认值也行，直接写也不会丢：两台里早就装着的那台有同一个键，就用那台的。
+- 后台任务的进度（`lastTurn`）每台各记各的，任务存进来的东西照样同步。写的键固定下来，另一台再做一遍也只是同一条。
 
 **接口版本和弃用（4.0.0 起）。**
 
 - `CicaTavern.has(name)`：这个应用在这里有没有某个接口，返回 `true` / `false`，不会抛错。`name` 不带 `CicaTavern.`，如 `'memory.list'`、`'scriptWindow.open'`。4.0.0 之前的应用没有 `has`，所以写成 `CicaTavern.has?.('…')`，得到 `undefined` 就当没有；3.x 就有的接口照旧看 `window.CicaTavern?.context` 这样在不在。
 - `has` 只说有没有，**不说能不能用**：插件没声明要的能力、玩家没同意、没打开对话时，接口在，调用照样失败。
-- `CicaTavern.apiVersion`：整数，4.0.0 是 `1`。哪一版应用加了接口或改了已有接口的行为，就加一，和应用版本分开。平时用 `has`；同一个接口多了选项时才看这个数。
+- `CicaTavern.apiVersion`：整数，4.0.0 是 `1`，4.0.1 是 `2`。哪一版应用加了接口或改了已有接口的行为，就加一，和应用版本分开。平时用 `has`；同一个接口多了选项时才看这个数。
 - 插件和卡的框架、独立悬浮页、服务器沙盒（跟着 MVU 事件的脚本、改写请求的脚本）里都有这两个，各说各处有的接口。比如服务器沙盒里 `has('panel.open')` 是 `false`。
 - 应用发布过的接口不会直接去掉。要换掉一个时先标「弃用」：创作者工具包的接口表和 `CicaTavern.help()` 里写明从哪版起、改用什么（`deprecated: { since, use }`），之后至少再留一个小版本（4.1 弃用的，最早 4.3 去掉）。现在没有弃用的接口。
 - 直接找应用自己的页面元素（`parent.document` 里的按钮、类名）不算接口：能找到也不保证下一版还在。缺什么接口，提给我们加。

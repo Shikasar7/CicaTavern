@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.0 的代码生成（server/workshop/checks.mjs CHECK_CODES），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.1 的代码生成（server/workshop/checks.mjs CHECK_CODES），不要手改：改应用代码再生成。 -->
 
 # 检查代码
 
@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | `file-ref-unpacked` | error（投不了稿） | 用创作者工具包打包：node tools/cica-workshop.mjs pack <文件夹>，它会把每个 @file 换成那个文件的内容；投打包出来的文件。 |
 | `abyss-closed` | error（投不了稿） | 深渊区暂未开放：18+ 的作品在 NSFW 全性向、NSFW 男性向、NSFW 女性向三个分区里选一个。 |
-| `type-unknown` | error（投不了稿） | 种类只能是 card、mod、plugin、palette、theme、look、genre、preset、regex、worldbook、style 之一。 |
+| `type-unknown` | error（投不了稿） | 种类只能是 card、mod、plugin、extension、palette、theme、look、genre、preset、regex、worldbook、style 之一。 |
 | `file-too-big` | error（投不了稿） | 减小文件：压缩图片、去掉用不到的素材；卡的文件包和 mod 的上限比单个文件大。 |
 | `card-unreadable` | error（投不了稿） | 角色卡要是带 chara 或 ccv3 数据的 PNG、角色卡 JSON，或者用 pack 打出来的 .cicapack。 |
 | `pack-manifest` | error（投不了稿） | 文件包里要有 cicatavern-pack.json，format 写 cicatavern-card-pack，card 写 card.json 或 card.png：pack 会补一个最小的。 |
@@ -39,6 +39,8 @@
 | `plugin-release` | warn（多半有问题） | release 可以不写；要写就照 spec/plugin.md：id 是条目名（不带作者短名），version 写成 1.0.0 这样，changes 最多 600 字。写错的那一项会被忽略，不影响安装。 |
 | `plugin-requires` | warn（多半有问题） | 在插件文件顶层写 "requires": { "app": "x.y.z" }：比它旧的应用（认得这个字段的）不装这个插件，工坊也照它挡住旧版应用。不写也能装，只是在旧版应用里用到新能力的地方会失败。 |
 | `plugin-provides` | warn（多半有问题） | provides 写成 [{ "type": "contacts.list", "about": "给玩家看的一句话" }]，最多 32 项。写错的那一项会被忽略，别的插件就问不到它。 |
+| `plugin-compaction-mixed` | warn（多半有问题） | 把 CicaTavern.compaction 单独放一段脚本：和 transport.register、memory.provideRecall 或 background.register 写在同一段里，那一段只在服务器上运行，页面找不到它来写剧情存档。 |
+| `plugin-background-mixed` | warn（多半有问题） | 把 CicaTavern.background.register 单独放一段脚本：和 transport.register 或 memory.provideRecall 写在同一段里，后台任务不会登记。 |
 | `plugin-code` | info（审核时人会看） | 审核时会读全部脚本和页面，和写的理由对照。 |
 | `json-unreadable` | error（投不了稿） | 这种作品的文件要是 UTF-8 的 JSON。 |
 | `pack-runs-code` | error（投不了稿） | 预设、正则集、世界书、文风里不能带会运行的脚本或网页；要脚本的话做成卡或插件。 |
@@ -70,5 +72,25 @@
 | `theme-invalid` | error（投不了稿） | 主题文件要是 format 为 cicatavern-theme 的 JSON，ui（界面）和 vn（视觉小说）至少有一个，图片写在 pictures 里。 |
 | `theme-unused` | warn（多半有问题） | pictures 里有图没被用到，应用装上时会去掉：删掉它，或者在 wall、frame 里写上它的名字。 |
 | `palette-invalid` | error（投不了稿） | 配色文件要是 format 为 cicatavern-palette 的 JSON，浅色、深色的 12 个颜色都要有。 |
+| `extension-unreadable` | error（投不了稿） | 照 tutorial/12-扩展.md 的「文件」一节改，再用 pack 打包。 |
+| `extension-remote-code` | error（投不了稿） | 代码要全部放在包里：把从网上加载的脚本下载下来放进包，不要取回文字再执行。取数据和图片可以。 |
+| `extension-access` | error（投不了稿） | 在 manifest.json 里写 access（用到什么、为什么）、hosts（连接哪些地址）和 release：看 tutorial/12-扩展.md 的「投到工坊」一节。 |
+| `extension-access-local` | warn（多半有问题） | 只发文件给别人用不写也行；要投工坊就得写：看 tutorial/12-扩展.md 的「投到工坊」一节。 |
+| `extension-use-unsaid` | warn（多半有问题） | 真的用到就在 access 里补上这一项和原因；没用到的话，投稿时写一句说明。 |
+| `extension-host-unsaid` | warn（多半有问题） | 真的会连就写进 hosts；只是给人看的网址不用管，投稿时写一句说明。 |
+| `extension-code-dynamic` | warn（多半有问题） | 能不用就不用：把代码写成包里的文件，用固定的地址 import。一定要用的，投稿时说明为什么。 |
+| `extension-guarded` | warn（多半有问题） | 不要动安全模式、扩展管理页、工坊的源和下架提示，也不要替玩家安装、更新或打开别的扩展。 |
+| `extension-opaque` | warn（多半有问题） | 投打包前的源码：不混淆，不把代码或数据藏在长字符串里。一定要打包的，在 source 写源码地址，投稿时写明对应的提交。 |
+| `extension-library-unknown` | warn（多半有问题） | 是第三方库就保留开头写着名字和版本的注释，或者把版本写进文件名；是自己写的就放没压缩过的源码。 |
+| `extension-no-activate` | warn（多半有问题） | 写 export function activate(ctx) { … }；从别的文件转出来的话不用管。 |
+| `extension-not-tested` | warn（多半有问题） | 写上 app.tested，比如 "tested": "4.0"。应用出了更高的大版本后，会先停用没在上面测过的扩展。 |
+| `extension-no-about` | warn（多半有问题） | 写一两句它做什么、会改哪里。 |
+| `extension-long` | warn（多半有问题） | 工坊开头只收自己写的代码不超过 5000 行的扩展，为的是审核时读得完。超过的先来问。 |
+| `extension-code` | info（审核时人会看） | 审核时会读完自己写的全部代码，和 access 对照。 |
+| `extension-address-built` | info（审核时人会看） | 审核时会看这个地址从哪来；能写成固定的地址就写成固定的。 |
+| `extension-library` | info（审核时人会看） | 审核时会拿它和公开发布的文件对指纹：用原样的文件，不要改。 |
+| `extension-carrier` | info（审核时人会看） | 审核时会读里面的代码；不需要就去掉。 |
+| `extension-unseen` | info（审核时人会看） | access 和 hosts 只写真的用到的。 |
+| `extension-note` | info（审核时人会看） | 作者写给审核的人的说明。 |
 | `kit-outdated` | warn（多半有问题） | 这个检查工具比文件的格式旧：下载最新的创作者工具包再查。 |
 | `schema-skipped` | info（审核时人会看） | 要查卡里 MVU 变量规则，在工具旁边运行 npm i quickjs-emscripten 再查；不装的话导入 CicaTavern 后用「检查这张卡」。 |

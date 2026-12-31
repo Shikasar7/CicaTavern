@@ -5,6 +5,7 @@
 // chat's copy). Nothing reaches a plot until the player takes it.
 import path from 'node:path'
 import { rm } from 'node:fs/promises'
+import { workModel } from './story-session.mjs'
 import { activePath, booksForCard } from './chats.mjs'
 import { msg } from './i18n.mjs'
 import { currentProgress, jsonIn } from './plot.mjs'
@@ -391,7 +392,7 @@ export function createPlotDraft(store, { engine, forgeCard = null, forgeModel = 
     if (SMALL_KINDS.has(kind)) return { preferred: null, source: '' }
     const scope = key.slice(0, key.indexOf('-'))
     const id = key.slice(key.indexOf('-') + 1)
-    const fallback = async picked => picked || (await store.getSettings()).model || null
+    const fallback = async picked => picked || (await workModel(store)) || null
     if (model) return { preferred: model, source: 'forge' }
     if (scope === 'forge') return { preferred: forgeModel ? await fallback(await forgeModel(id)) : null, source: 'forge' }
     const from = scope === 'chat' ? id : chatId
@@ -475,6 +476,7 @@ export function createPlotDraft(store, { engine, forgeCard = null, forgeModel = 
         if (found) job.model = { label: found.label, source: found.from === 'preferred' ? source : found.from === 'helper' ? 'helper' : 'default' }
         const answer = await engine.sideCall(context.chat, preferred, { ...request, whole: true }, {
           signal: job.controller.signal,
+          kind: 'create',
           onText: delta => {
             job.partial += delta
           },

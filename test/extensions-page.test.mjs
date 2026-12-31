@@ -93,7 +93,7 @@ const manage = async page => {
   await page.evaluate("document.querySelector('.extensions-dialog[open]')?.close()")
   await page.evaluate("document.getElementById('open-settings').click()")
   await page.until("document.querySelector('#settings-dialog[open]')")
-  const found = "[...document.querySelectorAll('#settings-dialog button, #settings-dialog [role=button]')].find(one => /^扩展/.test(one.textContent.trim()) && one.textContent.includes('只从本地文件安装'))"
+  const found = "[...document.querySelectorAll('#settings-dialog button, #settings-dialog [role=button]')].find(one => /^扩展/.test(one.textContent.trim()) && one.textContent.includes('从工坊或本地文件安装'))"
   if (!(await page.evaluate(`Boolean(${found}?.offsetParent)`))) await page.clickWhen("[...document.querySelectorAll('#settings-dialog button')].find(one => /^更多/.test(one.textContent.trim()))")
   await page.clickWhen(found)
   await page.until("document.querySelector('.extensions-dialog[open]')")

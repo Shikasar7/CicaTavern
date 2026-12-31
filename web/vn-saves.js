@@ -1,3 +1,4 @@
+// @ts-check
 // 存档 / 读档 in the visual novel mode (server/saves.mjs): eighteen slots on
 // three pages, a quick save (F5, F9 to load it) and an auto save each turn, all
 // per card. A slot shows a small picture of the stage, where and when, the line
@@ -8,11 +9,16 @@ import { locale, t } from '/i18n.js'
 const PAGE = 6
 
 /**
- * @param deps.current - () → what a save keeps now ({ cardId, chatId, chatTitle, nodeId, line, place, time, text }), or null.
- * @param deps.snapshot - () → a JPEG data URL of the stage.
- * @param deps.cardId - () → the card the mode shows.
- * @param deps.busy - () → true while a turn is being written (no loading then).
- * @param deps.open - (save, chatView) shows that chat at the save's line.
+ * @param {object} deps
+ * @param {any} deps.api
+ * @param {any} deps.el
+ * @param {any} deps.toast
+ * @param {any} deps.guard
+ * @param {() => { cardId: string, chatId: string, chatTitle: string, nodeId: string, line: number, place: string, time: string, text: string } | null} deps.current - () → what a save keeps now ({ cardId, chatId, chatTitle, nodeId, line, place, time, text }), or null.
+ * @param {() => Promise<string>} deps.snapshot - () → a JPEG data URL of the stage.
+ * @param {() => string | null} deps.cardId - () → the card the mode shows.
+ * @param {() => boolean} deps.busy - () → true while a turn is being written (no loading then).
+ * @param {(save: any, chatView: any) => Promise<void>} deps.open - (save, chatView) shows that chat at the save's line.
  */
 export function initVnSaves({ api, el, toast, guard, current, snapshot, cardId, busy, open }) {
   let dialog = null

@@ -23,7 +23,9 @@ import path from 'node:path'
 import { DIRECT_HOSTS, complete, fetchBytes, geminiSafety, googleRequest, isProviderRef, postJson, providerError, providerRequest, refLabel, resolveRef, unreadReply, withCode } from './providers.mjs'
 import { placeDraftRequest, parsePlaceDraft, placesInBooks } from './places.mjs'
 import { chatMaterial, cleanFrame, cleanLora, cleanRoster, cleanStrength, countTags, draftMaterial, mergeDrafts, rosterBatches, flattenFrame, frameFormat, isFramePrompt, isRosterId, keptBeside, leadOf, lookWordsRequest, naiCharacters, parseFrame, parseLookWords, parseRosterChat, parseRosterDraft, parseWardrobeDraft, rosterBrief, rosterChatRequest, rosterDraftRequest, withSomeone, wardrobeDraftRequest } from './roster.mjs'
+import { forStoriesOnly } from './story-session.mjs'
 import { httpError, newId } from './store.mjs'
+import { naiReference } from './nai-reference.mjs'
 import { imageKind } from './appearance.mjs'
 import { blockRequest } from './blockwords.mjs'
 import { toolNote, withToolNote } from './context.mjs'
@@ -99,8 +101,9 @@ export const DEFAULT_MEDIA = Object.freeze({
   sdNegative: 'lowres, bad anatomy, bad hands, text, error, missing fingers, worst quality, low quality, jpeg artifacts, signature, watermark, blurry',
   naiModel: 'nai-diffusion-5-full',
   naiQuality: 'very aesthetic, masterpiece, no text', // appended to every NovelAI prompt
-  naiReference: true, // a frame with one cast member who has a reference picture: V4.5 with it (+5 Anlas)
-  naiRefFidelity: 0.8,
+  naiReference: true, // a frame with one cast member who has a reference picture: drawn by it (+5 Anlas)
+  naiRefFidelity: 0.8, // V4.5 only
+  naiRefStrength: 1, // V5 only: 0 to 5
   naiRefStyle: false, // also take the reference picture's drawing style
   naiV5Empty: 'v45', // V5 allowance used up: 'v45' draws with V4.5 (free on Opus), 'anlas' spends Anlas on V5
   naiNegative: 'lowres, artistic error, scan artifacts, worst quality, bad quality, jpeg artifacts, multiple views, very displeasing, too many watermarks, negative space, blank page',
@@ -387,6 +390,10 @@ export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_M
   if (typeof source.naiRefFidelity === 'number' || typeof source.naiRefFidelity === 'string') {
     const fidelity = Number(source.naiRefFidelity)
     if (Number.isFinite(fidelity)) value.naiRefFidelity = Math.min(1, Math.max(0, Math.round(fidelity * 100) / 100))
+  }
+  if (typeof source.naiRefStrength === 'number' || typeof source.naiRefStrength === 'string') {
+    const strength = Number(source.naiRefStrength)
+    if (Number.isFinite(strength)) value.naiRefStrength = Math.min(5, Math.max(0, Math.round(strength * 100) / 100))
   }
   if (typeof source.naiQuality === 'string') value.naiQuality = source.naiQuality.trim().slice(0, 400)
   if (typeof source.naiNegative === 'string') value.naiNegative = source.naiNegative.trim().slice(0, 1500)
@@ -1458,6 +1465,14 @@ const STICKER_FRAMES = {
   full: { tags: 'full body, chibi, two-head-tall', words: 'full-body chibi two heads tall, a lively exaggerated pose' },
   head: { tags: 'portrait, face focus, big head', words: 'just a big head, the face filling the picture' },
 }
+/** What someone wears, as their picture shows it: all of it in a whole figure (取景), no shoes and socks above the thighs. */
+const clothesShown = (entry, outfit) => (entry.whole ? String(outfit ?? '').trim() : spriteOutfit(outfit))
+/** The scene of someone's 立绘, by their 取景: as tags or in words; `pose`: a 动作, which says itself how they stand. */
+function spriteScene(entry, { tags, pose = false }) {
+  if (entry.whole) return tags ? WHOLE_SCENE : WHOLE_SCENE_NATURAL
+  const scene = tags ? SPRITE_SCENE : SPRITE_SCENE_NATURAL
+  return pose ? POSED(scene) : scene
+}
 export const spriteOutfit = outfit => String(outfit ?? '').split(/[,，、;；]/).map(part => part.trim()).filter(part => part && !FOOTWEAR.test(part)).join(', ')
 
 // ─── NovelAI ────────────────────────────────────────────────────────────
@@ -1499,21 +1514,29 @@ export function naiRequest({ model, prompt, negative, width, height, seed, chara
       v4_negative_prompt: { caption: { base_caption: negative, char_captions: characters.map(c => ({ char_caption: '', centers: centers(c) })) }, legacy_uc: false },
     },
   }
-  // Character reference (V4.5): primary strength 1, secondary 1 − fidelity, as the site sends it.
+  // 精准参考, as the site sends it. V4.5: strength 1, secondary 1 − fidelity. V5 (since 2026-11-24): a strength and no
+  // fidelity, and a word for whether the clothes in the picture come along (V4.5 has none for it).
   if (reference) {
+    const v5 = isV5(model)
+    const what = reference.style
+      ? v5 && !reference.keepOutfit ? 'character&style_anyoutfit' : 'character&style'
+      : v5 && reference.keepOutfit ? 'character_mainoutfit' : 'character'
     Object.assign(body.parameters, {
       director_reference_images: [reference.image],
-      director_reference_descriptions: [{ caption: { base_caption: reference.style ? 'character&style' : 'character', char_captions: [] }, legacy_uc: false }],
-      director_reference_strength_values: [1],
-      director_reference_secondary_strength_values: [Math.round((1 - reference.fidelity) * 100) / 100],
+      director_reference_descriptions: [{ caption: { base_caption: what, char_captions: [] }, legacy_uc: false }],
+      director_reference_strength_values: [v5 ? reference.strength : 1],
+      director_reference_secondary_strength_values: [v5 ? 0 : Math.round((1 - reference.fidelity) * 100) / 100],
       director_reference_information_extracted: [1],
     })
   }
   return body
 }
 
-/** The V4.5 model to use with a reference picture (V5 has no character reference yet). */
-export function referenceModel(model) {
+/** Whether a model can draw by a reference picture: V4.5 and V5, not the older ones. */
+export const takesReference = model => /^nai-diffusion-(4-5|5)-/.test(model)
+
+/** The V4.5 model in place of one that takes no reference picture, or of V5 with its allowance used up. */
+export function v45Model(model) {
   return /curated/.test(model) ? 'nai-diffusion-4-5-curated' : 'nai-diffusion-4-5-full'
 }
 
@@ -1652,7 +1675,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
  * @param history - createDrawHistory() (抽图历史): a reference picture drawn or
  *   uploaded again keeps the one before, and an avatar drawn is kept until taken.
  */
-export function createMedia(store, { proxy = null, askInContext = null, novelai = {}, voiceUrls = {}, features = null, ownBackends = [], history = null, comfyTimes = {}, eyeTimes = {} } = {}) {
+export function createMedia(store, { proxy = null, askInContext = null, novelai = {}, voiceUrls = {}, features = null, ownBackends = [], history = null, naiRetry = 4000, comfyTimes = {}, eyeTimes = {} } = {}) {
   // 立绘微动's eye edits (plans/33): how long one may take before it is given up and tried once more.
   const eyeWait = { edit: 3 * 60 * 1000, ...eyeTimes }
   // ComfyUI: how often a picture is looked for, how long it may run, and how long it may wait its turn behind others.
@@ -1861,9 +1884,10 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   /** Helper model: the configured one, else the chat's own model when that is a provider. */
   async function helperTarget(chat, media) {
     const fallback = (await store.getSettings()).model
-    const ref = media.helperModel || (isProviderRef(chat.model) ? chat.model : '') || (isProviderRef(fallback) ? fallback : '')
+    const providers = await store.getProviders()
+    const ref = [media.helperModel, chat.model, fallback].find((one, i) => one && (i === 0 || isProviderRef(one)) && !forStoriesOnly(one, providers))
     if (!ref) throw httpError(400, msg`还没选写画面提示词的辅助模型：在「配图与朗读」里选一个供应商的模型`)
-    return resolveRef(ref, await store.getProviders())
+    return resolveRef(ref, providers)
   }
 
   /** @param moment - `reply` is the part to picture (画 CG), so a prompt written in the chat's own context is told it too. */
@@ -1910,7 +1934,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
           anchor,
         }
       }
-      note = msg`这段剧情是 Claude 订阅写的，借不了它的上下文，这次用辅助模型写。`
+      note = ![node.model, chat.model || (await store.getSettings()).model].some(ref => forStoriesOnly(ref, providers)) ? msg`这段剧情是 Claude 订阅写的，借不了它的上下文，这次用辅助模型写。` : msg`写这段剧情的模型只写正文，借不了它的上下文，这次用辅助模型写。`
     }
     const { provider, modelId } = await helperTarget(chat, media)
     // The card and the story go to a model here too: with the 屏蔽词, as a turn sends them.
@@ -2539,6 +2563,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     if (status === 401) return msg`NovelAI 不认这个令牌：在 NovelAI 网页重新生成持久令牌，再到「配图与朗读」里粘贴。（${text}）`
     if (status === 402) return msg`NovelAI 要求付费：订阅没生效，或者这张超出了 Opus 的免费范围而 Anlas 不够。（${text}）`
     if (status === 429) return msg`NovelAI 一个账号同时只画一张，上一张还没画完，稍等再画。`
+    if (/director reference/i.test(text)) return msg`NovelAI 读不了一起发去的人设图或立绘：把那张图重新上传一次（会存成 PNG）再画。（${text}）`
     if ((status === 400 || status === 404 || status >= 500) && /model/i.test(text)) return msg`NovelAI 不认模型 ${model}：在「配图与朗读」里换成 V4.5 试试。（${text}）`
     return providerError({ name: 'NovelAI' }, error)
   }
@@ -2573,20 +2598,23 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
    * it is empty NovelAI takes Anlas instead. Read it before each V5 picture:
    * empty → V4.5 (free on Opus) unless the settings say to spend Anlas; low →
    * a note under the picture. When the lookup fails, draw as asked.
+   * `referred`: a reference picture goes along, which costs its Anlas on either.
+   * → { model, note, empty }: `empty` whether the allowance is used up, undefined when not known.
    */
-  async function v5Plan(media, model, token, base = null) {
+  async function v5Plan(media, model, token, base = null, referred = false) {
     if (!isV5(model)) return { model, note: '' }
     const account = await naiSubscription(token, 8000, base).catch(() => null)
     const v5 = account?.v5
     if (!v5) return { model, note: '' }
     const next = v5.nextPercentMinutes ? msg`，${waitText(v5.nextPercentMinutes)}后回 1%` : ''
     if (v5.empty) {
-      if (media.naiV5Empty === 'anlas' && account.anlas > 0) return { model, note: msg`V5 额度用完了${next}，这张扣 Anlas 画（还剩 ${account.anlas}）。` }
+      if (media.naiV5Empty === 'anlas' && account.anlas > 0) return { model, empty: true, note: msg`V5 额度用完了${next}，这张扣 Anlas 画（还剩 ${account.anlas}）。` }
       const why = media.naiV5Empty === 'anlas' ? msg`，Anlas 也没了` : ''
-      return { model: referenceModel(model), note: msg`V5 额度用完了${next}${why}，这张改用 V4.5 画（Opus 不扣 Anlas）。` }
+      if (referred) return { model: v45Model(model), empty: true, note: msg`V5 额度用完了${next}${why}，这张改用 V4.5 画。` }
+      return { model: v45Model(model), empty: true, note: msg`V5 额度用完了${next}${why}，这张改用 V4.5 画（Opus 不扣 Anlas）。` }
     }
-    if (v5.percent <= V5_LOW) return { model, note: msg`V5 额度只剩 ${v5.percent}%${next}。用完后${media.naiV5Empty === 'anlas' ? msg`扣 Anlas 画` : msg`自动改用 V4.5`}。` }
-    return { model, note: '' }
+    if (v5.percent <= V5_LOW) return { model, empty: false, note: msg`V5 额度只剩 ${v5.percent}%${next}。用完后${media.naiV5Empty === 'anlas' ? msg`扣 Anlas 画` : msg`自动改用 V4.5`}。` }
+    return { model, empty: false, note: '' }
   }
 
   async function naiImage(media, prompt, signal, cast = null, cardId = '', { scenery = false } = {}) {
@@ -2606,21 +2634,18 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const base = scene ? [countTags(scene.characters), scene.scene].filter(Boolean).join(', ') : unstyled(prompt, card.style)
     const positive = [card.style ? `{{${card.style}}}` : '', base.replace(/[,，\s]+$/, ''), media.naiQuality].filter(Boolean).join(', ')
     const negative = [media.naiNegative, card.styleNegative].filter(Boolean).join(', ')
-    let model = media.naiModel
-    let reference = null
-    // A model picked for this one picture is used as picked: a reference picture only goes along when it can take one (V4.5).
-    const canRefer = !media.naiModelPicked || /^nai-diffusion-4-5-/.test(model)
+    // A model picked for this one picture is used as picked: a reference picture only goes along when it can take one.
+    const canRefer = !media.naiModelPicked || takesReference(media.naiModel)
     const picture = media.naiReference && canRefer && cast?.lead ? await refFor(cardId, cast.lead) : null
-    if (picture) {
-      model = referenceModel(model)
-      reference = { image: picture.toString('base64'), fidelity: media.naiRefFidelity, style: media.naiRefStyle }
-    }
+    let reference = picture ? { strength: media.naiRefStrength, fidelity: media.naiRefFidelity, style: media.naiRefStyle, keepOutfit: Boolean(media.naiKeepOutfit) } : null
+    let model = picture && !takesReference(media.naiModel) ? v45Model(media.naiModel) : media.naiModel
     const characters = cast ? naiCharacters(cast) : []
     const seed = randomInt(1, 2 ** 32 - 1)
-    const plan = await v5Plan(media, model, token, naiAt)
+    const plan = await v5Plan(media, model, token, naiAt, Boolean(reference))
     model = plan.model
     let note = plan.note
     for (let attempt = 0; ; attempt++) {
+      if (reference) reference.image = await naiReference(picture, isV5(model))
       const body = naiRequest({ model, prompt: positive, negative, width, height, seed, characters, reference })
       const label = `NovelAI · ${model}${reference ? msg` · 人设图：${cast.lead.name}` : ''}`
       try {
@@ -2630,22 +2655,32 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
         if (signal?.aborted || error.status) throw error
         // One generation at a time per account: wait for the one in flight.
         if (error.providerStatus === 429 && attempt < 2) {
-          await sleep(4000)
+          await sleep(naiRetry)
           continue
         }
-        // A reference picture costs Anlas even on Opus: without any, draw it plain rather than not at all.
+        // A reference picture costs Anlas even on Opus. V5 past its allowance costs more than that: V4.5 with the
+        // picture first, which asks for the picture's 5 only.
+        if (error.providerStatus === 402 && reference && isV5(model) && plan.empty !== false) {
+          note = msg`V5 额度用完、Anlas 也不够，这张改用 V4.5 画。`
+          model = v45Model(model)
+          await sleep(naiRetry)
+          continue
+        }
+        // Not even those: drawn plain rather than not at all, by V5 again where its allowance may have some left.
         if (error.providerStatus === 402 && reference) {
-          note = msg`NovelAI 的 Anlas 不够（带人设图每张 5 Anlas），这张没带「${cast.lead.name}」的人设图。`
           reference = null
-          model = media.naiModel
-          await sleep(4000)
+          if (!takesReference(media.naiModel)) model = media.naiModel
+          else if (plan.empty === undefined) model = plan.model
+          const switched = isV5(media.naiModel) && !isV5(model) ? note : ''
+          note = [switched, msg`NovelAI 的 Anlas 不够（带人设图每张 5 Anlas），这张没带「${cast.lead.name}」的人设图。`].filter(Boolean).join(' ')
+          await sleep(naiRetry)
           continue
         }
         // V5 past its allowance with no Anlas left (or the lookup missed it): V4.5 is free on Opus.
         if (error.providerStatus === 402 && isV5(model)) {
-          note = msg`V5 额度用完、Anlas 也不够，这张改用 V4.5 画。`
-          model = referenceModel(model)
-          await sleep(4000)
+          note = [picture ? note : '', msg`V5 额度用完、Anlas 也不够，这张改用 V4.5 画。`].filter(Boolean).join(' ')
+          model = v45Model(model)
+          await sleep(naiRetry)
           continue
         }
         throw httpError(502, error.providerStatus ? naiError(error, model, Boolean(nai.url)) : msg`NovelAI：${String(error.message).slice(0, 200)}`)
@@ -2682,7 +2717,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     return data
   }
 
-  /** A picture from the page (already padded to NovelAI's reference canvas there) as a data URL. */
+  /** A picture from the page as a data URL, padded there to one of V4.5's canvases (nai-reference.mjs fits it to V5's). */
   async function saveRosterRef(cardId, entryId, dataUrl) {
     await store.getCard(cardId)
     const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl ?? ''))
@@ -3047,8 +3082,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     if (!entry.looks) throw httpError(400, msg`先在「配图与朗读 → 角色名册」里写${entry.name}的长相，再画立绘`)
     const media = await settingsFor(choice)
     const tags = media.promptStyle === 'tags'
-    const framing = entry.whole ? (tags ? WHOLE_SCENE : WHOLE_SCENE_NATURAL) : tags ? SPRITE_SCENE : SPRITE_SCENE_NATURAL
-    const cast = { scene: [style, framing].filter(Boolean).join(', '), characters: [{ entry, action: [spriteOutfit(entry.outfit), tags && !entry.whole ? 'standing' : ''].filter(Boolean).join(', '), position: '' }], solo: entry, lead: entry }
+    const cast = { scene: [style, spriteScene(entry, { tags })].filter(Boolean).join(', '), characters: [{ entry, action: [clothesShown(entry, entry.outfit), tags && !entry.whole ? 'standing' : ''].filter(Boolean).join(', '), position: '' }], solo: entry, lead: entry }
     const plain = { ...media, comfyPurpose: 'sprite', imageShape: 'portrait', naiNegative: [media.naiNegative, SPRITE_NEGATIVE].filter(Boolean).join(', '), sdNegative: [media.sdNegative, SPRITE_NEGATIVE].filter(Boolean).join(', ') }
     return render(plain, cardId, cast, cast, '', signal, { negative: SPRITE_NEGATIVE })
   }
@@ -3102,7 +3136,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const scene = withStyle(text, cardMedia.style, media.promptStyle)
     const ref = entry ? await refFor(cardId, entry) : null
     const cast = entry?.looks ? { scene, characters: [{ entry, action: '', position: '' }], solo: entry, lead: entry } : null
-    const plain = { ...media, imageShape: 'landscape', ...(ref ? {} : { imageReference: false, naiReference: false, geminiReference: false }), naiNegative: [media.naiNegative, SKILL_NEGATIVE].filter(Boolean).join(', '), sdNegative: [media.sdNegative, SKILL_NEGATIVE].filter(Boolean).join(', ') }
+    const plain = { ...media, naiKeepOutfit: true, imageShape: 'landscape', ...(ref ? {} : { imageReference: false, naiReference: false, geminiReference: false }), naiNegative: [media.naiNegative, SKILL_NEGATIVE].filter(Boolean).join(', '), sdNegative: [media.sdNegative, SKILL_NEGATIVE].filter(Boolean).join(', ') }
     const drawn = await render(plain, cardId, cast, cast, scene, signal, { references: ref ? 'cast' : 'none', negative: SKILL_NEGATIVE })
     return { ...drawn, prompt: scene }
   }
@@ -3121,11 +3155,11 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const tags = media.promptStyle === 'tags'
     const fresh = !picture || !(await drawsFromPicture(media))
     if (fresh && !entry.looks) throw httpError(400, msg`先给${entry.name}画或上传立绘，或者写上长相`)
-    const clothes = spriteOutfit(outfit.tags)
+    const clothes = clothesShown(entry, outfit.tags)
     const edit = tags
-      ? `${SPRITE_SCENE}, same character, same face, same pose`
+      ? `${spriteScene(entry, { tags })}, same character, same face, same pose`
       : fresh
-        ? SPRITE_SCENE_NATURAL
+        ? spriteScene(entry, { tags })
         : `Edit the reference picture of ${entry.name}: keep the same character, face, hair, pose, framing, art style and the plain white background; change only the clothes, to: ${clothes}`
     const scene = [style, edit].filter(Boolean).join(', ')
     const lead = { ...entry, ...(picture ? { picture } : {}) }
@@ -3160,23 +3194,22 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     // Drawn anew (no editing from the 立绘): as the 立绘 was, its outfit and framing, the face changed.
     // Asked to edit a picture it never got, Krea 2 drew close-ups in outfits of its own.
     const fresh = !(await drawsFromPicture(media))
-    const framing = pose ? (entry.whole ? WHOLE_SCENE : POSED(SPRITE_SCENE)) : SPRITE_SCENE
-    const framingNatural = pose ? (entry.whole ? WHOLE_SCENE_NATURAL : POSED(SPRITE_SCENE_NATURAL)) : SPRITE_SCENE_NATURAL
+    const framing = spriteScene(entry, { tags, pose })
     const edit = tags
       ? `${framing}, same character, same outfit${pose ? '' : ', same pose'}`
       : fresh
-        ? framingNatural
+        ? framing
         : pose
           ? `Edit the reference picture of ${entry.name}: keep the same character, face, hair, outfit, framing, art style and the plain white background; change the pose and the facial expression, to: ${look.words}`
           : `Edit the reference picture of ${entry.name}: keep the same character, face, hair, outfit, pose, framing, art style and the plain white background; change only the facial expression, to ${look.words}`
     const scene = [style, edit].filter(Boolean).join(', ')
     const lead = { ...entry, picture }
-    const clothes = spriteOutfit(outfit ? outfit.tags : entry.outfit)
+    const clothes = clothesShown(entry, outfit ? outfit.tags : entry.outfit)
     const shown = pose ? look.words : `with ${look.words}`
     // An edit is told the clothes only where they are not the ones the cast list says: the picture has them already.
     const action = tags ? [clothes, look.tags].filter(Boolean).join(', ') : fresh ? [clothes, shown].filter(Boolean).join(', ') : [outfit && clothes ? `wearing ${clothes}` : '', shown].filter(Boolean).join(', ')
     const cast = { scene, characters: [{ entry: lead, action, position: '' }], solo: lead, lead }
-    const plain = { ...media, comfyPurpose: 'sprite', imageShape: 'portrait', imageReference: true, geminiReference: true, naiReference: true, naiNegative: [media.naiNegative, SPRITE_NEGATIVE].filter(Boolean).join(', '), sdNegative: [media.sdNegative, SPRITE_NEGATIVE].filter(Boolean).join(', ') }
+    const plain = { ...media, comfyPurpose: 'sprite', imageShape: 'portrait', imageReference: true, geminiReference: true, naiReference: true, naiKeepOutfit: true, naiNegative: [media.naiNegative, SPRITE_NEGATIVE].filter(Boolean).join(', '), sdNegative: [media.sdNegative, SPRITE_NEGATIVE].filter(Boolean).join(', ') }
     const result = await render(plain, cardId, cast, cast, '', signal, { references: 'cast', negative: SPRITE_NEGATIVE })
     const note = !fresh ? '' : pose ? msg`这种画图方式不能照着立绘改，动作是按长相重新画的，可能和立绘不太一样。` : msg`这种画图方式不能照着立绘改，表情是按长相重新画的，可能和立绘不太一样。`
     return { ...result, note: [result.note, note].filter(Boolean).join(' ') }
@@ -3209,7 +3242,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
       : [fresh ? spriteOutfit(entry.outfit) : '', `with ${said}`, extra].filter(Boolean).join(', ')
     const cast = { scene, characters: [{ entry: lead, action, position: '' }], solo: lead, lead }
     const negative = `${SPRITE_NEGATIVE}, realistic, photo`
-    const plain = { ...media, comfyPurpose: 'sprite', imageShape: 'square', imageReference: true, geminiReference: true, naiReference: true, naiNegative: [media.naiNegative, negative].filter(Boolean).join(', '), sdNegative: [media.sdNegative, negative].filter(Boolean).join(', ') }
+    const plain = { ...media, comfyPurpose: 'sprite', imageShape: 'square', imageReference: true, geminiReference: true, naiReference: true, naiKeepOutfit: true, naiNegative: [media.naiNegative, negative].filter(Boolean).join(', '), sdNegative: [media.sdNegative, negative].filter(Boolean).join(', ') }
     const result = await render(plain, cardId, cast, cast, '', signal, { references: 'cast', negative })
     const note = fresh ? msg`这种画图方式不能照着立绘画，表情包是按长相重新画的，可能不太像。` : ''
     return { ...result, note: [result.note, note].filter(Boolean).join(' ') }
@@ -3231,7 +3264,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
    * that takes no reference.
    */
   async function sendsPicture(media) {
-    if (media.imageBackend === 'novelai' && media.naiModelPicked && !/^nai-diffusion-4-5-/.test(media.naiModel)) return false
+    if (media.imageBackend === 'novelai' && media.naiModelPicked && !takesReference(media.naiModel)) return false
     if (media.imageBackend === 'openai' && !editsImages(media.imageEditModel || media.imageModel)) return false
     return drawsFromPicture(media)
   }

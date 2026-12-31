@@ -1,3 +1,4 @@
+// @ts-check
 // 悬案 (`book.mysteries`): something that happened before the story began, found out a piece at a time. A piece is a
 // clue, had with a mark (`flag`) an event's option leaves; two clues that belong together can be put side by side by
 // the player, and what they come to is a mark of its own, which later events may ask for. The model is told the whole

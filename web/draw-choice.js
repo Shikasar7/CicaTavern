@@ -1,3 +1,4 @@
+// @ts-check
 // 这一张怎么画: the 画图方式 and model for one drawing (修改角色卡 → 生成头像,
 // 角色名册 → 画一张, 创作角色卡's avatar, 重画 under a reply's picture), in a small
 // window that opens on the saved ones. Methods not set up are greyed out with
@@ -45,8 +46,9 @@ export function initDrawChoice({ api, el, guard, openSettings }) {
    * Ask how to draw one picture. `title` names what is drawn. Resolves to
    * { body, label } (body {} = as the settings say; label for the waiting
    * frame), or null when closed without drawing.
+   * @param {{ title?: string, action?: string, note?: string, batch?: boolean }} [options] - `batch`: for several
+   *   pictures (做成视觉小说): the note says so.
    */
-  /** @param options.batch - for several pictures (做成视觉小说): the note says so. */
   async function pick({ title, action = t`画`, note = '', batch = false } = {}) {
     const choices = await load()
     dialog = dialog ?? (document.body.appendChild(el('dialog', { class: 'dialog draw-choice', 'aria-label': t`这一张怎么画` })))
@@ -75,6 +77,7 @@ export function initDrawChoice({ api, el, guard, openSettings }) {
           return modelBox.replaceChildren(el('label', { class: 'dc-field' }, [el('span', { text: t`模型` }), select]))
         }
         // OpenAI-compatible and Gemini: any model name, with the known ones to pick from.
+        /** @type {(string | string[])[]} */
         let listed = method.models
         const input = el('input', { value: chosen.model, spellcheck: 'false', placeholder: t`例如 gpt-image-1`, 'aria-label': t`模型`, oninput: () => (chosen.model = input.value.trim()) })
         const modelPick = comboBox(el, { input, options: () => listed, empty: t`点「获取」列出模型，也可以直接填写` })
@@ -147,8 +150,10 @@ export const keptItems = (cardId, entries, label = '') => (entries ?? []).map(en
 
 /**
  * The row, or null when there is nothing kept.
+ * @param el - the page's element helper.
  * @param items - [{ src, file, at, backend, source, prompt, label }], newest first.
- * @param options - { onPick(item), onRemove(item) } (each guarded by the caller), `title`.
+ * @param {{ onPick?: (item: any) => unknown, onRemove?: (item: any) => unknown, title?: string }} [options] - onPick and
+ *   onRemove each guarded by the caller.
  */
 export function historyStrip(el, items, { onPick, onRemove, title = t`旧图` } = {}) {
   if (!items?.length) return null

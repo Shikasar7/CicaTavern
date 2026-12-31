@@ -18,7 +18,7 @@ const CODE_CHARS = 6000
 const ALL_CODE_CHARS = 16000
 
 const clip = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
-const KINDS = new Set(['mvu', 'schema', 'schema-remote', 'upkeep', 'updater', 'hooks', 'transport', 'custom'])
+const KINDS = new Set(['mvu', 'schema', 'schema-remote', 'upkeep', 'updater', 'hooks', 'transport', 'recall', 'background', 'custom'])
 // MVU's events: what a script that follows the story's variables listens to.
 // And what the app says of a story to a plugin's server scripts (plans/56): an archive or the 记忆簿 saved.
 const HOOKS = /\bMvu\.events\b|\bmag_(?:variable_|command_parsed|before_message_update)|\beventOn\s*\(\s*['"`](?:compacted|memoryChanged)['"`]/
@@ -27,18 +27,22 @@ const HOST_PAGE = /\b(?:parent|top)\.document\b|\bwindow\.(?:parent|top)\b(?!\s*
 
 /**
  * Whether a script runs in the server's sandbox: it follows MVU's events and leaves SillyTavern's page alone, or registers
- * request hooks. One that registers a slash command too also runs on the page, where the input box is, for that alone
+ * request hooks or background tasks, or picks the memories. One that registers a slash command too also runs on the page, where the input box is, for that alone
  * (shared/th-api.js runsOnPage).
  */
 export function runsOnServer(code) {
   const text = String(code ?? '')
-  return (HOOKS.test(text) && !HOST_PAGE.test(text)) || registersTransport(text)
+  return (HOOKS.test(text) && !HOST_PAGE.test(text)) || registersTransport(text) || registersRecall(text) || registersBackground(text)
 }
 
 // 插件请求钩子 (plans/53 第 2 节, server/transport.mjs): a call of CicaTavern.transport.register, the whole name, with or
 // without optional chaining, a name in brackets read as one. Not the word `transport` alone, nor the call where it is
 // only written about (a comment) or quoted (a string, a regular expression); one in a template literal's `${…}` is one.
 const TRANSPORT_CALL = /\bCicaTavern\s*(?:\?\.|\.)\s*transport\s*(?:\?\.|\.)\s*register\s*(?:\?\.\s*)?\(/
+// 插件挑记忆 (plans/91): a call of CicaTavern.memory.provideRecall, read the same way. It runs in the same sandbox.
+const RECALL_CALL = /\bCicaTavern\s*(?:\?\.|\.)\s*memory\s*(?:\?\.|\.)\s*provideRecall\s*(?:\?\.\s*)?\(/
+// 插件的后台任务 (plans/91): a call of CicaTavern.background.register, read the same way. It runs in server/background.mjs.
+const BACKGROUND_CALL = /\bCicaTavern\s*(?:\?\.|\.)\s*background\s*(?:\?\.|\.)\s*register\s*(?:\?\.\s*)?\(/
 // A name in brackets, read as a name: `['register']`, `?.['register']` (its `?.` with it).
 const BRACKET_WORD = /(?:\?\.\s*)?\[\s*(['"`])([A-Za-z_$][\w$]*)\1\s*\]/g
 const MAX_READ = 2_000_000
@@ -133,6 +137,18 @@ export function registersTransport(code) {
   if (!/transport/.test(text)) return false
   return TRANSPORT_CALL.test(codeOnly(text.replace(BRACKET_WORD, '.$2')))
 }
+/** Whether code picks the memories of a turn (CicaTavern.memory.provideRecall(...)): what a plugin needs `recall` for. */
+export function registersRecall(code) {
+  const text = String(code ?? '').slice(0, MAX_READ)
+  if (!/provideRecall/.test(text)) return false
+  return RECALL_CALL.test(codeOnly(text.replace(BRACKET_WORD, '.$2')))
+}
+/** Whether code registers background tasks (CicaTavern.background.register(...)): what a plugin needs `background` for. */
+export function registersBackground(code) {
+  const text = String(code ?? '').slice(0, MAX_READ)
+  if (!/background/.test(text)) return false
+  return BACKGROUND_CALL.test(codeOnly(text.replace(BRACKET_WORD, '.$2')))
+}
 // Slash commands (web/slash-commands.js), by every way in: CicaTavern.commands, SillyTavern's SlashCommandParser and its
 // older registerSlashCommand. Read as the hooks above are: not where they are only written about.
 const COMMANDS = /\bCicaTavern\s*(?:\?\.|\.)\s*commands\b|\{[^{}]*\bcommands\b[^{}]*\}\s*=\s*(?:window\s*\.\s*)?CicaTavern\b|\baddCommandObject(?:Unsafe)?\s*(?:\?\.\s*)?\(|\bSlashCommandParser\s*(?:\?\.|\.)\s*addCommand\s*\(|\bregisterSlashCommand\s*(?:\?\.\s*)?\(/
@@ -142,6 +158,10 @@ export function registersCommands(code) {
   if (!/addCommand|registerSlashCommand|\bcommands\b/.test(text)) return false
   return COMMANDS.test(codeOnly(text.replace(BRACKET_WORD, '.$2')))
 }
+// Writing the story archive (web/plugin-compaction.js), which only the page asks for: read the same way.
+const COMPACTION = /\bCicaTavern\s*(?:\?\.|\.)\s*compaction\b|\{[^{}]*\bcompaction\b[^{}]*\}\s*=\s*(?:window\s*\.\s*)?CicaTavern\b/
+/** Whether code writes the story archive, or asks for a compaction (CicaTavern.compaction). */
+export const usesCompaction = code => /\bcompaction\b/.test(code) && COMPACTION.test(codeOnly(code.slice(0, MAX_READ).replace(BRACKET_WORD, '.$2')))
 // SillyTavern's own page, by the parts of it a script reaches for (its message list, its menus and panels): a card
 // frame has its own page instead, with only the input box standing in for SillyTavern's.
 const ST_PAGE = /['"`](?:#chat\b|\.mes(?:_text|_block)?\b|#sheld\b|#form_sheld|#send_form|#leftSendForm|#rightSendForm|#extensionsMenu|#extensions_settings2?\b|#top-settings-holder|#top-bar|#movingDivs|#options\b|#character_popup|#WorldInfo|#rm_[a-z_]+|#left-nav-panel|#right-nav-panel)/
@@ -158,6 +178,7 @@ const USES = [
   ['messages', /setChatMessages?\b|createChatMessages|deleteChatMessages/],
   ['page', /\$\(\s*['"`]|\bcreateApp\b|\bdocument\.|\bparent\.document\b/],
   ['commands', { test: registersCommands }],
+  ['compaction', { test: usesCompaction }],
   // registerMacroLike with a function (plans/58 第 1.5 节): a script on the page puts it in only while the page is open.
   ['fnMacro', /\bregisterMacroLike\s*\(\s*(?:\/|new\s+RegExp\b)/],
 ]
@@ -183,6 +204,9 @@ function kindOf(name, code, urls, remote, buttons) {
   if (remote && urls.some(url => /世界书强制|自动开启角色卡局部正则|删除角色卡时删除绑定/.test(url))) return 'upkeep'
   // A plugin's request hooks run in a sandbox of their own (transport.mjs), nowhere else; a card's or a preset's nowhere.
   if (!remote && registersTransport(code)) return 'transport'
+  if (!remote && registersRecall(code)) return 'recall'
+  // Its background tasks too, in another (background.mjs); beside request hooks in one script they are not registered.
+  if (!remote && registersBackground(code)) return 'background'
   if (!remote && runsOnServer(code)) return 'hooks'
   return 'custom'
 }
@@ -421,6 +445,8 @@ const KIND_WORDS = {
   updater: '检查作者更新的工具，这里不会自动更新',
   hooks: '跟着变量更新执行的脚本，这个应用在服务器的沙盒里照样运行',
   transport: '插件的请求钩子（改写发给模型的请求和收到的回复），只在插件里、玩家允许后运行；卡和预设里的不运行',
+  recall: '替应用挑每一轮想起哪些记忆的脚本，只在插件里运行；卡和预设里的不运行',
+  background: '页面关着时也自己运行的后台任务，只在插件里运行；卡和预设里的不运行',
   custom: '打开对话时在页面上运行，和同一张卡（或同一个预设）的其他页面脚本在同一个隔离框架里',
 }
 

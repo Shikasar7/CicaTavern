@@ -1,3 +1,4 @@
+// @ts-check
 // 头像 (plans/19 第十三节 4): what the page may hand in, and the copies kept here of others' avatars. The page never loads
 // one from the backend: it asks this server (/api/workshop/avatar/<sha256>), which fetches it once and keeps it, checked
 // against its name (the sha256 of its bytes) and its kind (a webp or png by its first bytes), as the workshop's pictures

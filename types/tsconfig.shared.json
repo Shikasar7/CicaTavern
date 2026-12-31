@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "lib": ["ES2020"] },
+  "include": ["../web/shared/**/*.js", "runtime-page.d.ts", "runtime-shared.d.ts"],
+  "exclude": ["../web/shared/vendor/**"]
+}

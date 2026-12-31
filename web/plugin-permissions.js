@@ -1,3 +1,4 @@
+// @ts-check
 // 插件的「权限…」 (设置 → 更多 → 插件; plans/86): every ability the plugin declared, in one window. The three that cost
 // money or speak for the player (发送、调用模型、改写请求) keep their three answers, asked when first used; the rest are
 // switches, on as it was installed. One turned off is refused when the plugin asks for it (`not-allowed`), without a
@@ -19,7 +20,8 @@ export function initPluginPermissions({ api, el, guard, permissions, cardName, p
     send: t`你没有点它、它自己发出去的时候；每发一次按一轮对话计费。点它的按钮发送算你自己发的，不用问。`,
     model: t`每次按一次对话计费，内容不进对话。它在服务器上运行的部分没法当场问你，要先选「允许」。`,
     transport: t`它看得到每次发出的全部内容；回复断掉时它可以续写或重发，多发的照常计费。这一项只管这台酒馆。`,
-    net: plugin.hosts.length ? t`会连接：${plugin.hosts.join(t`、`)}` : t`它没有写要连接的地址，应用一个都不让它连`,
+    background: t`关掉后它的后台任务都不跑，面板和按钮照常。`,
+    net: plugin.hosts.length ? (plugin.background ? t`会连接：${plugin.hosts.join(t`、`)}。包括它在后台运行时` : t`会连接：${plugin.hosts.join(t`、`)}`) : t`它没有写要连接的地址，应用一个都不让它连`,
     vars: t`关掉后它改的数值不保存，现在的数值它还是读得到。`,
     messages: t`关掉后它改不了消息，页面上最近的几条它还是读得到。`,
     inject: t`关掉时，它加过的指示一起清掉。`,
@@ -33,7 +35,7 @@ export function initPluginPermissions({ api, el, guard, permissions, cardName, p
     const fresh = plugin.added ?? []
     const all = abilityWords({ t })
     const nameOf = code => wordsOf(code, all).words
-    const notes = NOTES({ hosts: plugin.offHosts ?? plugin.hosts ?? [] })
+    const notes = NOTES({ hosts: plugin.offHosts ?? plugin.hosts ?? [], background: declared.includes('background') })
     let off = plugin.off ?? []
     let transport = plugin.transportGrant ?? null
 

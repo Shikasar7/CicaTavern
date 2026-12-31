@@ -1,3 +1,4 @@
+// @ts-check
 // What a recorded change touched, in words (changes.mjs): each part's name as its own window calls it, and its two texts
 // where it was changed again since, for the player to choose between.
 import { msg } from './i18n.mjs'
@@ -64,7 +65,8 @@ export function bothTexts(now, before) {
   // Entries: only what differs, each line named, or one field's text alone.
   const words = ENTRY_FIELDS()
   const both = isRecord(now) && isRecord(before)
-  const fields = both ? [...new Set([...Object.keys(before), ...Object.keys(now)])].filter(field => JSON.stringify(now[field]) !== JSON.stringify(before[field])) : null
+  // Read below only when both are there.
+  const fields = /** @type {string[]} */ (both ? [...new Set([...Object.keys(before), ...Object.keys(now)])].filter(field => JSON.stringify(now[field]) !== JSON.stringify(before[field])) : null)
   const side = value => {
     if (!isRecord(value)) return show(value)
     const own = value.content ?? value.text ?? value.replaceString

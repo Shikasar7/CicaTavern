@@ -12,6 +12,7 @@ import { createEngine } from '../server/engine.mjs'
 import { memoryOf, cleanEntry, memoryWorldFile, memoryRequest, mergeEntries, parseEntries, recallEntries } from '../server/memory.mjs'
 import { normalizeProvider } from '../server/providers.mjs'
 import { createStore } from '../server/store.mjs'
+import { initTemplates } from '../server/template.mjs'
 
 const textOf = content => (typeof content === 'string' ? content : content.map(part => part.text ?? '').join(''))
 const lastText = request => textOf(request.messages.at(-1).content)
@@ -42,7 +43,7 @@ async function fakeModel(t, answer = () => null) {
   return { baseURL: `http://127.0.0.1:${server.address().port}/v1`, requests }
 }
 
-async function setup(t, { memory = { enabled: true }, answer } = {}) {
+async function setup(t, { memory = { enabled: true }, answer, transport = null, card: cardData = {}, settings = {} } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'tavern-memory-'))
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }))
   const store = createStore(root)
@@ -50,10 +51,10 @@ async function setup(t, { memory = { enabled: true }, answer } = {}) {
   const fake = await fakeModel(t, answer)
   const provider = normalizeProvider({ name: 'Fake', api: 'openai-completions', baseURL: fake.baseURL, apiKey: 'sk-test', models: [{ id: 'm1' }, { id: 'helper' }] })
   await store.saveProviders([provider])
-  await store.saveSettings({ model: `${provider.id}/m1`, subscription: 'off', memory, media: { helperModel: `${provider.id}/helper` } })
-  const card = normalizeCard({ spec: 'chara_card_v2', data: { name: '林雪', description: '林雪是邮局职员。', first_mes: '雪下了一整夜。' } })
+  await store.saveSettings({ model: `${provider.id}/m1`, subscription: 'off', memory, media: { helperModel: `${provider.id}/helper` }, ...settings })
+  const card = normalizeCard({ spec: 'chara_card_v2', data: { name: '林雪', description: '林雪是邮局职员。', first_mes: '雪下了一整夜。', ...cardData } })
   await store.saveCard(card)
-  const engine = createEngine(store, { proxy: null })
+  const engine = createEngine(store, { proxy: null }, null, { transport })
   const chat = await createChat(store, card.id)
   const turn = async input => {
     const tip = activePath(await store.getChat(chat.id)).at(-1)
@@ -459,4 +460,88 @@ test('边玩边整理 of a big book merges old entries it was shown by number', 
   const book = memoryOf(activePath(await store.getChat(chat.id)))
   assert.equal(book.entries.length, 48)
   assert.ok(!book.entries.some(e => ['e21', 'e22', 'e23'].includes(e.id)))
+})
+
+/** A stand-in for transport.mjs with one plugin that picks the memories: `pick(ctx, reads)` is its hook. */
+function picking(pick) {
+  const asked = []
+  const turn = {
+    names: [], notes: [], released: 0, has: name => name === 'provideRecall',
+    chain(name, start, inputOf, check, onFailure, reads) {
+      const ctx = inputOf(start)
+      asked.push(ctx)
+      const value = check(pick(ctx, reads), start) ?? start
+      return { value, by: value === start ? [] : ['挑记忆'] }
+    },
+    first: () => null,
+    release: () => (turn.released += 1),
+  }
+  return { asked, turn, recalls: async () => true, forTurn: async () => turn, note() {} }
+}
+
+test('a plugin picks the memories of a turn: what it chose is sent and kept; asked once though the prompt is made twice, not by a preview or a regenerate', async t => {
+  await initTemplates()
+  let choose = () => null
+  const transport = picking((ctx, reads) => choose(ctx, reads))
+  // A constant entry of a new long text each turn: its copies pile up, and the prompt is made again without them.
+  const { store, engine, chat, turn, fake } = await setup(t, {
+    answer: compactionAnswer(), transport, settings: { dynamicStrip: 'often' },
+    card: { character_book: { entries: [{ keys: [], constant: true, enabled: true, comment: '天气', content: '<%- "雪".repeat(11000) + Math.random() %>' }] } },
+  })
+  await turn('收下怀表')
+  await turn('回家睡觉')
+  await engine.compactChat(chat.id)
+  assert.deepEqual([transport.asked[0].turn, transport.asked[0].compactedTurns, transport.asked[0].enabled, transport.asked[0].budget, transport.asked[0].input], [1, 0, true, 1500, '收下怀表'])
+
+  // It leaves the list alone: the app's own, and no name with it.
+  await turn('那块怀表还在走吗')
+  let asked = activePath(await store.getChat(chat.id)).at(-2)
+  assert.deepEqual([asked.recalledTitles, asked.recalledBy], [['祖母的怀表'], undefined])
+  assert.match(lastText(fake.requests.at(-1)), /<往事>\n以下是更早剧情里和这一轮有关的记忆（那部分对话已经收起/)
+  assert.equal(transport.asked.at(-1).picked.length, 1, 'what the app chose')
+  await turn('天气真冷')
+  await turn('坐一会儿')
+
+  let read
+  choose = (ctx, reads) => {
+    read = { entries: reads.entries(), messages: reads.messages(3), lineage: reads.lineage() }
+    return [...read.entries.filter(one => one.title === '林雪').map(one => one.id), { title: '归还之约', text: '三天后还怀表。' }]
+  }
+  const before = transport.asked.length
+  const events = []
+  const tip = activePath(await store.getChat(chat.id)).at(-1)
+  await engine.previewTurn(chat.id, { parentId: tip.id, input: '出门' })
+  assert.equal(transport.asked.length, before, 'a preview asks no plugin')
+  await engine.runTurn(chat.id, { parentId: tip.id, input: '出门' }, event => events.push(event))
+  assert.ok(events.find(event => event.type === 'start').compacted?.changed, 'the prompt was made twice')
+  assert.equal(transport.asked.length, before + 1)
+  const sent = lastText(fake.requests.at(-1))
+  assert.match(sent, /<往事>\n以下是更早剧情里和这一轮有关的记忆。用来[^\n]*\n【人物｜林雪】[^\n]*\n【归还之约】三天后还怀表。\n<\/往事>/)
+  asked = activePath(await store.getChat(chat.id)).at(-2)
+  assert.deepEqual([asked.recalled.length, asked.recalledTitles, asked.recalledBy], [1, ['林雪', '归还之约'], ['挑记忆']])
+  assert.deepEqual(chatView(await store.getChat(chat.id)).path.at(-2).recalledBy, ['挑记忆'])
+  assert.deepEqual(read.entries.map(one => [one.title, one.sent, one.inContext]), [['林雪', undefined, undefined], ['祖母的怀表', true, undefined]])
+  assert.deepEqual(read.messages.map(one => one.role), ['assistant', 'user', 'assistant'])
+  assert.equal(read.messages[1].text, '坐一会儿')
+  assert.equal(read.lineage.path.length, 5)
+
+  await engine.runTurn(chat.id, { userNodeId: asked.id }, () => {})
+  assert.equal(transport.asked.length, before + 1, 'a regenerate sends the prompt kept')
+  assert.equal(lastText(fake.requests.at(-1)), sent)
+  assert.ok(transport.turn.released > 0)
+})
+
+test('messages the model still reads right after a compaction: the few turns kept with the archive', async t => {
+  let read
+  const transport = picking((ctx, reads) => void (read = reads.messages(20)))
+  const { engine, chat, turn } = await setup(t, { answer: compactionAnswer(), transport })
+  for (const input of ['一', '二', '三']) await turn(input)
+  assert.deepEqual(read.filter(one => one.role === 'user').map(one => one.text), ['一', '二'])
+  assert.equal(read[0].text, '雪下了一整夜。')
+  await engine.compactChat(chat.id)
+  await turn('四')
+  assert.deepEqual(read.map(one => one.role), ['user', 'assistant', 'user', 'assistant'])
+  assert.deepEqual(read.filter(one => one.role === 'user').map(one => one.text), ['二', '三'])
+  await turn('五')
+  assert.equal(read.length, 6)
 })

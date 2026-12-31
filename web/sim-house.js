@@ -1,3 +1,4 @@
+// @ts-check
 // The board of a venue that makes by the batch and sells by the guest (web/shared/sim/yield.js, patrons.js, deeds.js,
 // next.js): the 下一步 plate, what opens at a place (its 单子, its 菜单), the 地契, the store by kinds, and how the day is
 // reckoned. web/sim-board.js draws the rest and calls here only for such a card. `tools`: { el, push, goodOf }.

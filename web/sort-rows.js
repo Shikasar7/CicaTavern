@@ -1,3 +1,4 @@
+// @ts-check
 // Drag a row by its handle to another place in its list (预设条目, 世界书条目): a mouse, a pen and a finger alike,
 // by pointer events on the handle (touch-action: none there, so a finger on the rest of the row still scrolls).
 // The list scrolls itself when the row is held near its top or bottom edge. Loaded when a list is first drawn

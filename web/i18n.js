@@ -1,3 +1,4 @@
+// @ts-check
 // The page's interface language (设置 → 界面语言). The server picks it when it
 // sends index.html (already translated) and says which on <html data-ui-lang>;
 // the scripts write their text in Chinese behind t`…`, looked up in
@@ -6,7 +7,7 @@
 import { createTag, joined, LANGUAGES, pickLanguage } from '/shared/i18n.js'
 
 const said = document.documentElement.dataset.uiLang
-export const lang = LANGUAGES.includes(said) ? said : pickLanguage('', navigator.languages ?? [navigator.language])
+export const lang = LANGUAGES.includes(said) ? said : pickLanguage('', /** @type {string[]} */ (navigator.languages ?? [navigator.language]))
 /** For toLocaleString and the like. */
 export const locale = lang === 'en' ? 'en-US' : lang === 'zh-Hant' ? 'zh-TW' : 'zh-CN'
 

@@ -56,10 +56,10 @@ export async function realBackend(t) {
   return made
 }
 
-/** The app on a data folder of its own, reading `sources`, its workshop at `backendUrl`. → { app, dataRoot, root, call, ok } */
-export async function tavern(t, { sources, backendUrl }) {
+/** The app on a data folder of its own, reading `sources`, its workshop at `backendUrl`; `version`: what it says it is, for what asks for a newer app. → { app, dataRoot, root, call, ok } */
+export async function tavern(t, { sources, backendUrl, version = null }) {
   const dataRoot = await scratch(t, 'tavern-app-')
-  const app = createApp({ dataRoot, proxy: 'off', edition: 'release', workshop: { ...(sources ? { sources } : { sources: [] }), backend: [backendUrl] } })
+  const app = createApp({ dataRoot, proxy: 'off', edition: 'release', workshop: { ...(sources ? { sources } : { sources: [] }), ...(version ? { testAppVersion: version } : {}), backend: [backendUrl] } })
   const server = await app.listen({ port: 0 })
   t.after(() => {
     app.network.stop()

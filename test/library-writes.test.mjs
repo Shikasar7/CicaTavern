@@ -19,7 +19,7 @@ const presetFile = (name, style = '写得简短。') => ({
     { identifier: 'main', name: '主提示', role: 'system', content: '你是叙述者。' },
     { identifier: 'worldInfoBefore', name: 'World Info (before)', marker: true },
     { identifier: 'charDescription', name: 'Char Description', marker: true },
-    { identifier: 'personaDescription', name: 'Persona Description', marker: true },
+    { identifier: 'personaDescription', name: 'Persona Description', role: 'user', marker: true },
     { identifier: 'chatHistory', name: 'Chat History', marker: true },
     { identifier: 'style', name: '文风', role: 'system', content: style },
   ],
@@ -418,6 +418,12 @@ test('lorebooks by id, the one in a card itself by card-<id>', async t => {
   assert.doesNotMatch((await saved()).systemPrompt, /改过的设定/)
   assert.equal(await refused('books.setCard', [card.id, ['nope']]), 'not-found')
   assert.equal(await refused('books.setGlobal', [[value.id, 'nope']]), 'not-found')
+  // One id by itself is that one book; what is no list at all is refused, and nothing is taken off for it.
+  assert.deepEqual((await write('books.setGlobal', [value.id])).value, { ids: [value.id] })
+  for (const none of [{}, 7, true]) assert.equal(await refused('books.setGlobal', [none]), 'invalid')
+  assert.equal((await get('books.list')).find(one => one.id === value.id).global, true)
+  assert.deepEqual((await write('books.setGlobal', [null])).value, { ids: [] })
+  await write('books.setGlobal', [[value.id]])
   assert.equal(await refused('books.replace', [value.id, 'x']), 'invalid')
   await write('books.replace', [`card-${card.id}`, [{ name: '自带', content: '卡里的话', strategy: { type: 'constant' } }]])
   assert.match((await saved()).systemPrompt, /卡里的话/)
@@ -470,6 +476,180 @@ test('importRaw…: into the library, one of the same name replaced and taken ba
   assert.equal((await ok(`/api/chats/${value.chatId}`)).cardId, card.id)
   assert.equal(await refused('importRawChat', ['旧档', text], { chatId: '' }), 'no-chat')
   assert.equal(await refused('importRawChat', ['旧档', 'x']), 'invalid')
+})
+
+test('SillyTavern\'s own preset file: read, saved back with no change, an entry changed, taken back', async t => {
+  const { write, refused, get, preset, ok, read, undo, library, saved } = await tavern(t)
+  // What SillyTavern's file has no words for: the player's own switches.
+  await ok(`/api/presets/${preset.id}`, { method: 'PUT', body: { quick: ['style'], postMode: 'prefix', uses: { compact: ['style'] }, reasoningTags: ['dream'], effort: 'high' } })
+  const kept = await read(`presets/${preset.id}.json`)
+  const before = await library()
+  const st = await get('getCompletionPresetByName', ['细写'])
+  assert.deepEqual(st.prompt_order, [{ character_id: 100001, order: ['main', 'style', 'worldInfoBefore', 'charDescription', 'personaDescription', 'chatHistory'].map(identifier => ({ identifier, enabled: true })) }])
+  assert.deepEqual(st.prompts.map(p => [p.identifier, p.marker, p.content]).slice(0, 3), [['main', false, '你是叙述者。'], ['style', false, '写得简短。'], ['worldInfoBefore', true, undefined]])
+  assert.deepEqual([st.extensions.regex_scripts[0].findRegex, st.extensions.tavern_helper.scripts[0].name, st.reasoning_effort, 'temperature' in st], ['/\\*/g', '面板', 'high', false], 'a setting it does not have is not made up')
+  assert.deepEqual(await get('getCompletionPresetByName', ['in_use']), st)
+  // As it was read: nothing changed, nothing recorded.
+  assert.deepEqual([(await write('savePreset', ['细写', st])).changeId, await library()], [null, before])
+
+  // What scripts do: an entry's text, another put in, one switched off, a setting, a field of their own.
+  const next = structuredClone(st)
+  next.prompts.find(p => p.identifier === 'style').content = '多写景。'
+  next.prompts.push({ identifier: 'mine', name: '我的', role: 'user', content: '别忘了伞。', injection_position: 1, injection_depth: 2 }, { identifier: 'aside', name: '没排进去', content: '放着' })
+  next.prompt_order[0].order.splice(1, 0, { identifier: 'mine', enabled: true })
+  next.prompt_order[0].order.find(one => one.identifier === 'personaDescription').enabled = false
+  next.temperature = 0.7
+  next.extensions.helperTool = { on: true }
+  const done = await write('savePreset', ['细写', next])
+  assert.deepEqual([done.value, done.change.items.map(item => [item.op, item.label])], [true, [['edit', '细写']]])
+  const after = await get('getCompletionPresetByName', ['细写'])
+  assert.deepEqual(after.prompt_order[0].order.map(one => [one.identifier, one.enabled]), [['main', true], ['mine', true], ['style', true], ['worldInfoBefore', true], ['charDescription', true], ['personaDescription', false], ['chatHistory', true], ['aside', false]])
+  assert.deepEqual([after.prompts.find(p => p.identifier === 'style').content, after.prompts.find(p => p.identifier === 'mine').injection_depth, after.temperature, after.extensions.helperTool], ['多写景。', 2, 0.7, { on: true }])
+  const now = await read(`presets/${preset.id}.json`)
+  for (const key of ['id', 'name', 'quick', 'postMode', 'uses', 'reasoningTags', 'effort', 'formats', 'regexScripts', 'helperList', 'importedAt']) assert.deepEqual(now[key], kept[key], key)
+  assert.match((await saved()).systemPrompt, /别忘了伞/, 'the open chat follows')
+
+  // An entry left out goes, with what named it; settings and extensions it does not name stay.
+  const { extensions: _extensions, temperature: _temperature, reasoning_effort: _effort, ...less } = structuredClone(after)
+  less.prompts = less.prompts.filter(p => p.identifier !== 'style')
+  less.prompt_order[0].order = less.prompt_order[0].order.filter(one => one.identifier !== 'style')
+  await write('savePreset', ['细写', less])
+  const short = await read(`presets/${preset.id}.json`)
+  assert.deepEqual([short.prompts.some(p => p.id === 'style'), short.quick, short.uses, short.params.temperature, short.effort, short.regexScripts.length, short.extensions], [false, [], undefined, 0.7, 'high', 1, { helperTool: { on: true } }])
+  // The edits of a moment are one record: taken back whole.
+  await undo((await write('savePreset', ['细写', next])).changeId)
+  assert.deepEqual(await library(), before)
+
+  // A new one, and this chat over to it as SillyTavern does; taken back, the chat has the one it had.
+  const made = await write('savePreset', ['新的', st, { select: true }])
+  assert.deepEqual([made.change.items.map(item => [item.op, item.label]), made.chat.presetName], [[['create', '新的']], '新的'])
+  assert.deepEqual((await get('getCompletionPresetByName', ['新的'])).extensions, st.extensions)
+  await undo(made.changeId)
+  assert.equal((await saved()).presetId, preset.id)
+
+  assert.equal(await refused('savePreset', ['基础预设', st]), 'builtin')
+  assert.equal(await refused('savePreset', ['', st]), 'invalid')
+  assert.equal(await refused('savePreset', ['细写', { temperature: 1 }]), 'invalid')
+  assert.equal(await refused('savePreset', ['细写', { prompts: [{ name: '没有编号', content: 'x' }] }]), 'invalid')
+  const own = await get('getCompletionPresetByName', ['基础预设'])
+  assert.ok(own.prompts.some(p => p.identifier === 'chatHistory' && p.marker))
+  assert.deepEqual((await write('savePreset', ['抄自带的', own])).value, true)
+})
+
+test('SillyTavern\'s lorebook file: the library\'s, the card\'s own and one of the chat\'s, read, changed, saved', async t => {
+  const { write, refused, get, card, book, ok, read, undo, library, saved, chat } = await tavern(t)
+  // An entry with fields only SillyTavern has, in a list whose order is not its numbers'.
+  const file = { entries: { 7: { uid: 7, key: ['甲'], content: '甲文', order: 100, constant: true, sticky: 3, displayIndex: 9 }, 2: { uid: 2, key: ['乙'], content: '乙文', order: 100, constant: true, group: '组', displayIndex: 1 } } }
+  await write('importRawWorldbook', ['江湖', JSON.stringify(file)])
+  await ok(`/api/worldbooks/${book.id}`, { method: 'PUT', body: { arrange: ['7', '2'] } })
+  const before = await library()
+  const was = await read(`worldbooks/${book.id}.json`)
+  const st = await get('loadWorldInfo', ['江湖'])
+  assert.deepEqual([st.entries[7].sticky, st.entries[2].group, st.entries[7].content], [3, '组', '甲文'])
+  assert.deepEqual([(await write('saveWorldInfo', ['江湖', st])).changeId, await library()], [null, before], 'as it was read: no change')
+  st.entries[2].content = '乙文改了'
+  st.entries[8] = { uid: 8, key: ['丙'], keysecondary: [], comment: '新条目', content: '丙文', order: 100, position: 0, disable: false }
+  const done = await write('saveWorldInfo', ['江湖', st])
+  assert.deepEqual(done.change.items.map(item => [item.op, item.label]), [['edit', '江湖']])
+  const now = await read(`worldbooks/${book.id}.json`)
+  assert.deepEqual(now.entries.map(e => [e.uid, e.content]), [['7', '甲文'], ['2', '乙文改了'], ['8', '丙文']], 'the list keeps its order')
+  assert.deepEqual([now.entries[0], now.entries[1].extra], [was.entries[0], was.entries[1].extra], 'the rest of them as it was')
+  assert.match((await saved()).systemPrompt, /乙文改了/)
+  const { 7: _gone, ...left } = (await get('loadWorldInfo', ['江湖'])).entries
+  const { changeId } = await write('saveWorldInfo', ['江湖', { entries: left }])
+  assert.deepEqual(Object.keys((await get('loadWorldInfo', ['江湖'])).entries), ['2', '8'])
+  await undo(changeId)
+  assert.deepEqual(await library(), before)
+
+  assert.equal(await get('loadWorldInfo', ['没有的']), null)
+  const fresh = await write('saveWorldInfo', ['新书', { entries: { 0: { uid: 0, key: ['灯'], content: '灯亮着。' } } }])
+  assert.deepEqual(fresh.change.items.map(item => [item.op, item.label]), [['create', '新书']])
+  assert.equal(await refused('saveWorldInfo', ['新书', { 条目: [] }]), 'invalid')
+
+  // The card's own: in the card, not a second book of its name.
+  await write('books.replace', [`card-${card.id}`, [{ name: '客栈', content: '客栈在渡口。', strategy: { type: 'constant' } }]])
+  const { name: own } = await get('books.get', [`card-${card.id}`])
+  const mine = await get('loadWorldInfo', [own])
+  mine.entries[0].content = '客栈搬了。'
+  const changed = await write('saveWorldInfo', [own, mine])
+  assert.deepEqual([changed.change.items[0].key, (await ok('/api/worldbooks')).length], [`card:${card.id}`, 2])
+  assert.equal((await get('loadWorldInfo', [own])).entries[0].content, '客栈搬了。')
+  assert.match((await saved()).systemPrompt, /客栈搬了/)
+  await undo(changed.changeId)
+  assert.equal(await get('loadWorldInfo', [own]), null, 'as before the book was put in it, a moment ago')
+
+  // One a script made in this chat: the chat's, as its other changes are, and none in the library.
+  const frame = body => ok(`/api/chats/${chat.id}/worldbook`, { method: 'PUT', body })
+  await frame({ action: 'create', name: '记忆' })
+  assert.deepEqual(await get('loadWorldInfo', ['记忆']), { name: '记忆', entries: {} })
+  const noted = await write('saveWorldInfo', ['记忆', { entries: { 0: { uid: 0, content: '她记得那把伞。', constant: true, order: 100, position: 0 } } }])
+  assert.deepEqual([noted.changeId, noted.rebuilt, (await ok('/api/worldbooks')).length], [null, true, 2])
+  assert.match((await saved()).systemPrompt, /她记得那把伞/)
+  assert.equal((await frame({ action: 'get', name: '记忆' })).entries[0].content, '她记得那把伞。')
+  assert.equal((await get('loadWorldInfo', ['记忆'])).entries[0].content, '她记得那把伞。')
+})
+
+test('a lorebook saved back by SillyTavern\'s function: the very one it was read from, no entry of it lost, the cache kept', async t => {
+  const { write, get, ok, read } = await tavern(t)
+  // A name as its file has it (an import keeps two spaces; a new book here has one), and one longer than a new one's may be.
+  for (const name of ['江湖  志', '很长的名字'.repeat(25)]) {
+    await ok('/api/worldbooks/import', upload({ name, entries: { 0: { uid: 0, key: ['灯'], content: '旧的' } } }, 'w.json'))
+    const world = await get('loadWorldInfo', [name])
+    world.entries[0].content = '新的'
+    assert.deepEqual((await write('saveWorldInfo', [name, world])).change.items.map(item => [item.op, item.label]), [['edit', name]])
+    assert.equal((await get('loadWorldInfo', [name])).entries[0].content, '新的')
+  }
+  // Entries that all say they are number 0.
+  const twice = await ok('/api/cards/import', upload({ spec: 'chara_card_v2', data: { name: '同号', first_mes: '。', character_book: { name: '同号书', entries: ['甲', '乙', '丙'].map(content => ({ id: 0, keys: [content], content })) } } }, 'c.json'))
+  const its = { chatId: (await ok('/api/chats', { method: 'POST', body: { cardId: twice.id } })).id }
+  const world = await get('loadWorldInfo', ['同号书'], its)
+  assert.deepEqual(Object.values(world.entries).map(entry => entry.content), ['甲', '乙', '丙'])
+  assert.equal((await write('saveWorldInfo', ['同号书', world], its)).changeId, null)
+  world.entries[1].content = '乙改了'
+  await write('saveWorldInfo', ['同号书', world], its)
+  assert.deepEqual(Object.values((await get('loadWorldInfo', ['同号书'], its)).entries).map(entry => entry.content), ['甲', '乙改了', '丙'])
+
+  // One of the chat's own, a keyword entry: the fixed prefix holds nothing of it and stays (built again, its dice are cast anew).
+  const dice = await ok('/api/cards/import', upload({ spec: 'chara_card_v2', data: { name: '掷骰', first_mes: '。', description: Array(8).fill('{{random:1,2,3,4,5,6,7,8,9}}').join(' ') } }, 'd.json'))
+  const { id: chatId } = await ok('/api/chats', { method: 'POST', body: { cardId: dice.id } })
+  const prefix = async () => (await read(`chats/${chatId}.json`)).systemPrompt
+  await ok(`/api/chats/${chatId}/worldbook`, { method: 'PUT', body: { action: 'create', name: '记忆' } })
+  const before = await prefix()
+  const noted = await write('saveWorldInfo', ['记忆', { entries: { 0: { uid: 0, key: ['伞'], content: '伞是蓝的。' } } }], { chatId })
+  assert.deepEqual([noted.rebuilt, await prefix() === before, (await get('loadWorldInfo', ['记忆'], { chatId })).entries[0].content], [false, true, '伞是蓝的。'])
+})
+
+test('writeExtensionField: any field of the card\'s extensions, set, taken away, and undone', async t => {
+  const { write, refused, get, card, ok, undo, library, book } = await tavern(t)
+  // hook-scripts.json is made again from the card by itself.
+  const files = async () => Object.entries(await library()).filter(([name]) => !name.endsWith('hook-scripts.json'))
+  const before = await files()
+  const extensions = () => ok(`/api/cards/${card.id}/extensions`)
+  const was = await extensions()
+  const done = await write('writeExtensionField', ['current', 'my_tool', { 开: true }])
+  assert.deepEqual([done.value, done.change.items.map(item => [item.op, item.label])], [null, [['edit', '阿青']]])
+  assert.deepEqual(await extensions(), { ...was, my_tool: { 开: true } })
+  assert.equal((await write('writeExtensionField', [card.id, 'my_tool', { 开: true }])).changeId, null, 'the same again')
+  // One Tavern Helper does not show.
+  await write('writeExtensionField', [card.id, 'talkativeness', 0.8])
+  await write('writeExtensionField', [card.id, 'depth_prompt', { prompt: '记得下雨。', depth: 4, role: 'system' }])
+  assert.deepEqual([(await extensions()).talkativeness, (await extensions()).depth_prompt.prompt], [0.8, '记得下雨。'])
+  assert.match(JSON.stringify(await ok(`/api/cards/${card.id}/sillytavern`)), /记得下雨/)
+  await write('writeExtensionField', [card.id, 'my_tool', null, true])
+  assert.equal('my_tool' in await extensions(), false)
+  await undo(done.changeId)
+  assert.deepEqual(await files(), before)
+  // Its regex, in SillyTavern's shape; the name of its lorebook.
+  const { regex_scripts: regex } = was
+  await write('writeExtensionField', [card.id, 'regex_scripts', [...regex, { ...regex[0], id: 'c2', scriptName: '第二条' }]])
+  assert.deepEqual((await get('getCharacter', ['current'])).extensions.regex_scripts.map(one => one.script_name), ['卡的', '第二条'])
+  await write('writeExtensionField', [card.id, 'world', ''])
+  assert.deepEqual((await get('characters.get', [card.id])).worldbook_ids, [])
+  await write('writeExtensionField', [card.id, 'world', '江湖'])
+  assert.deepEqual((await get('characters.get', [card.id])).worldbook_ids, [book.id])
+  assert.equal(await refused('writeExtensionField', ['没有的', 'x', 1]), 'not-found')
+  assert.equal(await refused('writeExtensionField', [card.id, '', 1]), 'invalid')
+  assert.equal(await refused('writeExtensionField', [card.id, 'regex_scripts', 'x']), 'invalid')
 })
 
 test('a deletion and a replacement by a script are taken back file by file', async t => {

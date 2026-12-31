@@ -1,3 +1,4 @@
+// @ts-check
 // What a package brings with it: a build made for one card (a 内测包) carries `bundled/` beside server/, with
 // bundled.json { id } and data/, laid out as the data folder is. The first start puts it there, before anything is read.
 // A later package with another id brings its cards up to date; what the player has of their own is never touched:

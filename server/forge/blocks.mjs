@@ -1,3 +1,4 @@
+// @ts-check
 // The tagged blocks a 对话修改 answer is written in (修改角色卡 edit.mjs, a
 // worldbook book-edit.mjs, a preset preset-edit.mjs): a <reply> to the user,
 // then each changed piece written out in full, e.g.

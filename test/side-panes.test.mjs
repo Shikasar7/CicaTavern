@@ -59,7 +59,7 @@ test('the story width is drawn before the first paint, within what is kept', () 
 
 test('a folded pane is drawn folded before the first paint', () => {
   // index.html reads what togglePane writes.
-  assert.match(read('app.js'), /localStorage\.setItem\(`fold-\$\{side\}`/)
+  assert.match(read('panes.js'), /localStorage\.setItem\(`fold-\$\{side\}`/)
   assert.match(read('index.html'), /localStorage\.getItem\('fold-' \+ side\)/)
   assert.match(css, /:root\[data-fold-left\] \.pane\.left \{/)
   assert.match(css, /:root\[data-fold-right\] \.pane\.right \{/)

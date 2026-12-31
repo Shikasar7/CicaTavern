@@ -1,3 +1,4 @@
+// @ts-check
 // 背景音乐 (游戏规则): the player's own tracks for a card. cards/<id>/music.json, the files in cards/<id>/music/. Nothing
 // of it ships with the app and nothing of it leaves with the card: what a player uploads is theirs to have the rights to.
 import { randomBytes } from 'node:crypto'
@@ -47,7 +48,7 @@ export function createMusic(store) {
       const id = randomBytes(8).toString('hex')
       const file = `${id}.${ext}`
       await mkdir(dir(cardId), { recursive: true })
-      await writeFile(path.join(dir(cardId), file), Buffer.from(match[2], 'base64'))
+      await writeFile(path.join(dir(cardId), file), Buffer.from(/** @type {RegExpExecArray} */ (match)[2], 'base64'))
       const track = { id, name: clip(name, 80) || file, use: clip(use, 40) || 'story', file }
       return { tracks: [...tracks, track], result: track }
     })

@@ -1,3 +1,4 @@
+// @ts-check
 // What a file the player gives the app is (plans/44): read before anything is imported, by the page (拖进窗口, 导入, 从文件更新…)
 // and the server (/api/cards/inspect, /api/cards/import) alike, so a file that is no card never becomes an empty one.
 // First its `format` (this app's own files say what they are), then its shape (SillyTavern's say nothing).

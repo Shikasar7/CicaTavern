@@ -1,3 +1,4 @@
+// @ts-check
 // A text file's bytes as text and back, unchanged where nothing was changed: its encoding (UTF-8, GBK), its byte order
 // mark and its line ends stay. And what a change comes to, line by line, for the player to look at before it is made.
 import { createHash } from 'node:crypto'

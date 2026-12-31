@@ -1,3 +1,4 @@
+// @ts-check
 // 隐私与网络: the connections nobody configured, and their switches. The public
 // builds (features.privacyNotice) list them once at the first start, before
 // any of them is made: until then the page loads no card library and the update

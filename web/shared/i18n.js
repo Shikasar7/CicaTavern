@@ -1,3 +1,4 @@
+// @ts-check
 // The interface's languages (设置 → 界面语言), shared by the page and the server.
 // Chinese is the source: text is written in Chinese behind a tag (t`…` on the
 // page, msg`…` on the server) and English is looked up by that text, each ${…}
@@ -93,6 +94,7 @@ const escapeAttr = text => escapeText(text).replace(/"/g, '&quot;')
  * @returns {{ text, kind: 'text'|'attr', start, end, line }[]} start/end of the trimmed text
  */
 export function htmlTexts(html) {
+  /** @type {ReturnType<typeof htmlTexts>} */
   const out = []
   const lineAt = index => html.slice(0, index).split('\n').length
   const addText = (from, to) => {

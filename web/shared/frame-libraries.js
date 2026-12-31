@@ -1,3 +1,4 @@
+// @ts-check
 // Which of the libraries Tavern Helper preloads a frame's code seems to use (web/compat.js LIBRARIES has their tags).
 // Shared so the server can say it of a card's 卡片界面代码 (@frame-ui), which the page never sees before the frame
 // loads it (server/http.mjs frameUiOf).

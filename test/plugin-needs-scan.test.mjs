@@ -18,6 +18,7 @@ import { BUTTON_CHARS, SLASH_INPUT, TH_FUNCTIONS, buttonLabel, buttonName, frame
 import { PLUGIN_FORMAT } from '../server/plugins.mjs'
 import { browserPath, openPage } from './browser-page.mjs'
 import { PRELUDE, cardScriptsFor } from '../server/card-scripts.mjs'
+import { BACKGROUND_NEEDS, PRELUDE as BACKGROUND } from '../server/background.mjs'
 import { scanPieces } from '../server/workshop/scan.mjs'
 import { cleanHelperList, helperSummary } from '../server/helper-scripts.mjs'
 import { createApp } from '../server/http.mjs'
@@ -44,6 +45,10 @@ test('everything a frame does that is checked of a plugin, the scan finds in the
   assert.ok(names.length > 100, String(names.length))
   // What the frame reaches of SillyTavern's page: the input box and its send button.
   const snippets = [...names.flatMap(name => ARGS.map(args => call(name, args))), "parent.$('#send_but').click()", "parent.document.querySelector('#send_but')?.click()", "parent.$('#send_but').get(0).click()", "parent.$('#send_but').first().click()", "parent.$('#send_textarea').first().val('出发')", "parent.document.querySelector('#send_textarea').value = '出发'", "fetch('https://scores.example/x')", "fetch('https://scores.example/x', { method: 'POST', body: '1' })"]
+  // SillyTavern's own ways to the player's presets, lorebooks and cards.
+  const manager = "SillyTavern.getContext().getPresetManager()"
+  snippets.push(...['savePreset("x", { prompts: [] })', 'savePreset("x")', 'getCompletionPresetByName("x")', 'deletePreset("x")', 'renamePreset("x")', 'writePresetExtensionField({ path: "a", value: 1 })'].map(one => `${manager}.${one}`),
+    'SillyTavern.loadWorldInfo("x")', 'SillyTavern.saveWorldInfo("x", { entries: {} })', 'SillyTavern.writeExtensionField("x", "a", 1)')
   const missed = []
   const checked = new Set()
   for (const code of snippets) {
@@ -87,6 +92,27 @@ test('everything a script in the server\'s sandbox does that is checked of a plu
   }
   assert.deepEqual([...new Set(missed)], [])
   assert.deepEqual([...checked].sort(), ['audio', 'book', 'inject', 'model'])
+})
+
+test('everything a background task does that is checked of its plugin, the scan finds in the same code', async () => {
+  const asked = []
+  const context = vm.createContext({ __hostAsync: async op => (asked.push(op), 'null') })
+  vm.runInContext(BACKGROUND, context)
+  const names = ['fetch']
+  for (const [group, members] of Object.entries(context.CicaTavern)) for (const [name, fn] of Object.entries(members)) if (typeof fn === 'function' && group !== 'background') names.push(`CicaTavern.${group}.${name}`)
+  const checked = new Set()
+  for (const name of names) {
+    const code = call(name, name === 'fetch' ? ['https://a.example/x'] : name.endsWith('generate') ? [{ prompt: 'x' }] : ['x'])
+    asked.length = 0
+    vm.runInContext(code, context).catch(() => {})
+    await settle(2)
+    assert.equal(asked.length, 1, code)
+    const need = BACKGROUND_NEEDS[asked[0]]
+    if (!need) continue
+    checked.add(asked[0])
+    assert.ok(finds(code, need), `${code} needs ${need}`)
+  }
+  assert.deepEqual([...checked].sort(), Object.keys(BACKGROUND_NEEDS).sort())
 })
 
 // What app.js says when it stops a plugin (pluginNeeds: 「插件「…」没有声明「…」，没有执行」), by ability.

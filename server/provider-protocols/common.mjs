@@ -57,6 +57,9 @@ export function streamEnd(res, grace = END_GRACE_MS) {
 /**
  * Server-sent events → { event, data } (data joined, not parsed). `onData`: called at each, but for a keep-alive
  * (a ping, a comment), which is no sign that the model writes. `end`: a streamEnd(res) the caller tells of the end.
+ * @param {any} res
+ * @param {(() => void) | null} [onData]
+ * @param {ReturnType<typeof streamEnd> | null} [end]
  */
 export async function* sse(res, onData, end = null) {
   res.setEncoding('utf8')

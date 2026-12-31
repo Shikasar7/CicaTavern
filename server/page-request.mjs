@@ -9,6 +9,8 @@ import { msg } from './i18n.mjs'
 
 /** How long the page has for all of its scripts (web/app.js gives each its own, shorter). */
 export const PAGE_MS = 12_000
+/** How long a plugin on the page has for the story archive of an automatic compaction (plans/91): it asks a model, most often. */
+export const COMPACT_MS = 180_000
 const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
 // SillyTavern's names for the kinds of service (chat_completion_source), as scripts tell them apart.
@@ -109,19 +111,23 @@ export async function throughPage(request, { ask, base, how = {}, type = 'normal
 
 /**
  * The page's side of one turn's stream: `ask` sends the request on it and waits for the page's answer (`answer`, from its
- * own POST), PAGE_MS at most; `close` when the stream goes.
+ * own POST), PAGE_MS at most; `close` when the stream goes. A stream that asks for something else than a request changed
+ * says how long its page has (`waitMs`) and what the answer is when that runs out (`late`).
  */
-export function createPageAsks({ newId, waitMs = PAGE_MS }) {
+export function createPageAsks({ newId, waitMs: usual = PAGE_MS }) {
   const waiting = new Map() // id → { chatId, settle }
   return {
-    forStream({ chatId, tell, onClose }) {
+    forStream({
+      chatId, tell, onClose, waitMs = usual,
+      late = () => ({ notes: [{ name: '', text: msg`页面上的脚本 ${Math.round(waitMs / 1000)} 秒没有改完请求，这一次照原样发` }] }),
+    }) {
       let gone = false
       const own = new Set()
       onClose(() => {
         gone = true
         for (const id of own) waiting.get(id)?.settle(null)
       })
-      return (request, { canUseTools }) => new Promise(resolve => {
+      return (request, { canUseTools } = {}) => new Promise(resolve => {
         if (gone) return resolve(null)
         const id = newId()
         const settle = value => {
@@ -130,7 +136,7 @@ export function createPageAsks({ newId, waitMs = PAGE_MS }) {
           own.delete(id)
           resolve(value)
         }
-        const timer = setTimeout(() => settle({ notes: [{ name: '', text: msg`页面上的脚本 ${Math.round(waitMs / 1000)} 秒没有改完请求，这一次照原样发` }] }), waitMs)
+        const timer = setTimeout(() => settle(late()), waitMs)
         waiting.set(id, { chatId, settle })
         own.add(id)
         tell({ id, request, canUseTools })

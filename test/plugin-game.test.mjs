@@ -252,13 +252,16 @@ test('what cannot be taken back: the player\'s own press only, one for each, and
   await skipTour(page)
   // Not this once: nothing done, and asked again at the next press.
   await press(page, panel)
-  await page.until(ask, 5000)
+  await page.until(ask, 20000)
   assert.match(await page.evaluate(`${ask}.textContent`), /让「掌柜助手」替你做撤不回来的事.*这一次是：买 1 张招贤帖.*在「客栈」里不再问/)
   await page.evaluate(`[...${ask}.querySelectorAll('button')].at(-1).click()`)
   await page.until('told.pressed1', 5000)
   assert.deepEqual(await page.evaluate('told.pressed1'), [false, false])
+  // The window gone from the screen too, else a slow machine gives it the press.
+  await page.until(`!${ask}`, 5000)
+  await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))')
   await press(page, panel)
-  await page.until(ask, 5000)
+  await page.until(ask, 20000)
   await page.evaluate(`${ask}.querySelector('button').click()`)
   await page.until('told.pressed2', 5000)
   assert.deepEqual(await page.evaluate('told.pressed2'), [true, false], 'one thing for one press')

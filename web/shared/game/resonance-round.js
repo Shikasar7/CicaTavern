@@ -1,3 +1,4 @@
+// @ts-check
 // One turn-local record. No member pointers are written into replayable state.
 export function offeredPair(state, unit) {
   if (!state.resonance || state.resonanceReport || state.hold || state.pin || state.over) return null

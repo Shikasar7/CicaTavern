@@ -1,3 +1,4 @@
+// @ts-check
 // What a card's scripts changed, put over what is saved now: they worked from a copy read some time ago (a turn's start
 // is kept with its reply, card-scripts.mjs waits on the model), and a page may have saved its own in between.
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)

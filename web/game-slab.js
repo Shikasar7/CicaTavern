@@ -1,3 +1,4 @@
+// @ts-check
 // 随身册 (养成): a seal over the story, where the player puts it, and the panel it opens: who fights and who stands by, those boarded out,
 // the 图鉴 and the 克制. What is done here joins the turn's operations, like everything in the 游戏菜单, and can be taken
 // back one at a time. The panel is not modal: the story can be read beside it. On a phone it comes up from the bottom.
@@ -356,7 +357,7 @@ export function createSlab(deps) {
       album.length ? el('div', { class: 'resonance-choices' }, [
         el('strong', { text: t`共鸣画册` }),
         ...album.map(pair => button(pair.name, async () => {
-          if (!await resonanceArt(el, document.body, { pair, picture: c().skillPicture(pair.name), gallery: true })) toast(t`插画暂时无法加载`)
+          if (!await resonanceArt(el, document.body, /** @type {Parameters<typeof resonanceArt>[2]} */ ({ pair, picture: c().skillPicture(pair.name), gallery: true }))) toast(t`插画暂时无法加载`)
         })),
       ]) : null,
       el('h3', {}, [t`待命`, el('small', { text: t`跟着走，得一半经验` })]),

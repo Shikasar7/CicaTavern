@@ -9,6 +9,9 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -57,6 +60,10 @@ public class MainActivity extends Activity {
     private static final long START_TIMEOUT_MS = 60_000;
     // The longest a reply keeps the CPU on, should the page never say it ended.
     private static final long AWAKE_MS = 15 * 60_000;
+    // The same for the screen while devices sync (keepScreen): asked again every few seconds as it goes on.
+    private static final long SCREEN_MS = 60_000;
+    // A hotspot just switched on has its address a moment later, and no callback says so.
+    private static final long NETWORKS_AGAIN_MS = 4_000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock awake;
@@ -71,6 +78,9 @@ public class MainActivity extends Activity {
     private PermissionRequest pendingMicrophone;
     private ApkUpdate update;
     private ContentSignals contentSignals;
+    private ConnectivityManager.NetworkCallback networks;
+    private final Runnable screenOff = () -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    private final Runnable networksAgain = this::saveNetworks;
     private ReadingStore reading;
 
     @Override
@@ -86,6 +96,7 @@ public class MainActivity extends Activity {
         newWebView();
         recordCrashes();
         contentSignals = ContentSignals.forPackage(getApplicationContext());
+        watchNetworks();
 
         // Show what went wrong last time instead of crashing again.
         String javaCrash = takeCrashFile();
@@ -143,10 +154,44 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Coming back from another app or the notification shade, the bars stay away. */
+    /** This phone's addresses, for 多端同步, as they are now: on a thread of its own, it reads and writes files. */
+    private void saveNetworks() {
+        File file = NodeRuntime.networksFile(getApplicationContext());
+        new Thread(() -> LocalNetworks.save(file), "networks").start();
+    }
+
+    /** Kept up to date while the app lives, in the background too: Wi-Fi joined, left or changed. */
+    private void watchNetworks() {
+        networks = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onLinkPropertiesChanged(Network network, LinkProperties link) {
+                saveNetworks();
+            }
+
+            @Override
+            public void onLost(Network network) {
+                saveNetworks();
+            }
+        };
+        try {
+            getSystemService(ConnectivityManager.class).registerNetworkCallback(new android.net.NetworkRequest.Builder().build(), networks);
+        } catch (RuntimeException unavailable) {
+            networks = null; // Still looked at whenever the app comes to the front.
+        }
+    }
+
+    /**
+     * Coming back from another app or the notification shade, the bars stay away. The phone's hotspot is switched there:
+     * the addresses are looked at again, once more in a moment.
+     */
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            saveNetworks();
+            main.removeCallbacks(networksAgain);
+            main.postDelayed(networksAgain, NETWORKS_AGAIN_MS);
+        }
         if (hasFocus && barsHidden) hideBars(true);
     }
 
@@ -364,6 +409,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (contentSignals != null) contentSignals.close();
+        main.removeCallbacks(networksAgain);
+        main.removeCallbacks(screenOff);
+        if (networks != null) getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networks);
         if (update != null) update.detach(this);
         if (isFinishing()) stopService(new Intent(this, NodeService.class));
         web.destroy();
@@ -424,6 +472,10 @@ public class MainActivity extends Activity {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri uri = request.getUrl();
             if ("127.0.0.1".equals(uri.getHost())) return false;
+            // What a card's frame loads in place, as in a browser: its own page (data:, web/shared/frame-world.js) and those it
+            // makes (blob:). Nothing outside opens either.
+            String scheme = uri.getScheme();
+            if (!request.isForMainFrame() && ("data".equalsIgnoreCase(scheme) || "blob".equalsIgnoreCase(scheme))) return false;
             // A card frame moving on by itself, with no tap: dropped, so it can't keep opening other apps.
             if (!request.isForMainFrame() && !request.hasGesture()) return true;
             try {
@@ -599,6 +651,21 @@ public class MainActivity extends Activity {
                 }
                 if (on) awake.acquire(AWAKE_MS);
                 else if (awake.isHeld()) awake.release();
+            });
+        }
+
+        /** The screen stays on while devices sync (web/app.js noteSync); for a while at most, should the page never say it ended. */
+        @JavascriptInterface
+        public void keepScreen(String key, boolean on) {
+            if (!allowed(key)) return;
+            main.post(() -> {
+                main.removeCallbacks(screenOff);
+                if (!on) {
+                    screenOff.run();
+                    return;
+                }
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                main.postDelayed(screenOff, SCREEN_MS);
             });
         }
 

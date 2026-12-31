@@ -1,3 +1,4 @@
+// @ts-check
 // 铁匠炉 and 材料 on the 模拟经营 board (web/shared/sim/forge.js, stuff.js): what the fire can make of what there is, what
 // could be made better, and how a list of needs reads. web/sim-board.js calls here for a card with a `forge` place.
 import { t } from '/i18n.js'

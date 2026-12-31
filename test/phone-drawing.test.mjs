@@ -164,7 +164,7 @@ test('its refusals in words that say what to do', async t => {
   const { phone, metheus } = await setup(t, { metheus: {}, times: { run: 150 } })
   const draw = () => phone.draw({ prompt: 'x', size: SIZE, model: 'metheus' })
   for (const [error, words] of [
-    ["no picture (filtered, or an error: see Metheus's screen)", /内容过滤/],
+    ["no picture (filtered, or an error: see Metheus's screen)", /内容过滤.*显示成人内容/],
     ['no model on this phone yet', /先在它里面下载一个/],
     ["the model on Metheus's screen (YuE2) does not draw pictures: choose a picture model there", /换一个画图模型/],
     ['Metheus is not open: open the app (it can stay in the background)', /没连上 Metheus/],

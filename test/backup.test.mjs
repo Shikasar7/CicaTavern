@@ -13,6 +13,7 @@ import path from 'node:path'
 import { createZipWriter, openZipFile } from '../server/backup-zip.mjs'
 import { BACKUP_MANIFEST, cleanInclude } from '../server/backup.mjs'
 import { createApp } from '../server/http.mjs'
+import { seal, unseal } from '../server/sealed.mjs'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
 const json = value => JSON.stringify(value, null, 1)
@@ -40,8 +41,8 @@ async function start(t, prepare) {
     const res = await fetch(`${base}${pathname}`, { method, headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: body ? JSON.stringify(body) : undefined })
     return { status: res.status, body: await res.json() }
   }
-  const exported = async include => {
-    const made = await call('/api/backup/export', { method: 'POST', body: { include } })
+  const exported = async (include, passphrase) => {
+    const made = await call('/api/backup/export', { method: 'POST', body: { include, passphrase } })
     assert.equal(made.status, 200, JSON.stringify(made.body))
     assert.match(made.body.name, /^CicaTavern-backup-\d{8}-\d{4}\.zip$/)
     const res = await fetch(`${base}${made.body.path}`)
@@ -52,20 +53,23 @@ async function start(t, prepare) {
     const res = await fetch(`${base}/api/backup/upload`, { method: 'POST', headers: { 'content-type': 'application/zip', 'x-agent-tavern': '1' }, body: zip })
     return { status: res.status, body: await res.json() }
   }
-  const imported = async (zip, include, conflict = 'keep') => {
-    const sent = await upload(zip)
-    assert.equal(sent.status, 200, JSON.stringify(sent.body))
-    const started = await call('/api/backup/import', { method: 'POST', body: { upload: sent.body.upload, include, conflict } })
-    assert.equal(started.status, 200, JSON.stringify(started.body))
+  const ended = async () => {
     for (let i = 0; i < 200; i++) {
       const { body } = await call('/api/backup/import')
-      if (body.state === 'done') return { seen: sent.body, report: body.report }
+      if (body.state === 'done') return body.report
       if (body.state === 'failed') throw new Error(body.error)
       await new Promise(resolve => setTimeout(resolve, 25))
     }
     throw new Error('import never ended')
   }
-  return { dataRoot, call, exported, upload, imported }
+  const imported = async (zip, include, conflict = 'keep', passphrase = undefined) => {
+    const sent = await upload(zip)
+    assert.equal(sent.status, 200, JSON.stringify(sent.body))
+    const started = await call('/api/backup/import', { method: 'POST', body: { upload: sent.body.upload, include, conflict, passphrase } })
+    assert.equal(started.status, 200, JSON.stringify(started.body))
+    return { seen: sent.body, report: await ended() }
+  }
+  return { dataRoot, call, exported, upload, imported, ended }
 }
 
 /** Every entry of a zip, unpacked, as one text: what a key search must not find. */
@@ -462,5 +466,218 @@ test('the pictures a player sent come back with the chat, whether or not old dra
     assert.equal(opened.status, 200, JSON.stringify(opened.body))
     assert.deepEqual(opened.body.path.at(-1).pictures, [{ file: pictures[0].file, w: 8, h: 6 }])
     assert.deepEqual(await readFile(path.join(to.dataRoot, 'media', 'c', pictures[0].file)), PNG)
+  }
+})
+
+// ─── Keys locked with a passphrase (server/sealed.mjs) ──────────────────
+
+const PASS = '雨夜 便利店-42'
+const FAKE_KEYS = ['sk-test-0123456789', 'Bearer abcdef123456', 'fish-test-key-0123456789']
+const SEALED = 'data/sealed/keys.json'
+
+/** The zip `data` with its entries as `change(name, buffer)` has them (null: left out). */
+async function rewritten(root, data, change) {
+  const file = path.join(root, 'rewrite.zip')
+  await writeFile(file, data)
+  const zip = await openZipFile(file)
+  const parts = []
+  const out = createZipWriter(async buffer => { parts.push(Buffer.from(buffer)) })
+  for (const entry of zip.entries) {
+    const buffer = await change(entry.name, await zip.read(entry))
+    if (buffer) await out.addBuffer(entry.name, buffer)
+  }
+  await out.finish()
+  await zip.close()
+  return Buffer.concat(parts)
+}
+async function entriesOf(root, data) {
+  const files = new Map()
+  await rewritten(root, data, (name, buffer) => {
+    files.set(name, buffer)
+    return buffer
+  })
+  return files
+}
+
+test('a box opens with its passphrase only, whatever spaces and forms a keyboard gave it', async () => {
+  const box = await seal({ a: 1 }, ' é雨 ', { providers: ['中转'] })
+  assert.deepEqual(await unseal(box, 'e\u0301雨'), { a: 1 })
+  assert.deepEqual(box.names, { providers: ['中转'] })
+  const code = async (value, passphrase) => (await unseal(value, passphrase).then(() => null, error => error))?.apiCode
+  assert.equal(await code(box, '雨'), 'passphrase')
+  assert.equal(await code(box, '  '), 'passphrase')
+  assert.equal(await code({ ...box, data: box.data.slice(8) }, 'é雨'), 'passphrase')
+  assert.equal(await code({ ...box, N: 1 << 30 }, 'é雨'), 'passphrase')
+  assert.equal(await code({ ...box, version: 2 }, 'é雨'), 'newer')
+  assert.equal(await code(null, 'é雨'), 'broken')
+  assert.equal(await code({ format: 'other' }, 'é雨'), 'broken')
+})
+
+test('a backup with a passphrase has no key anyone can read, and says nothing an older app would trip over', async t => {
+  const from = await start(t, filled)
+  const zip = await from.exported(['settings', 'keys'], PASS)
+  const file = path.join(from.dataRoot, 'locked.zip')
+  await writeFile(file, zip)
+  const text = await everything(file)
+  for (const key of [...FAKE_KEYS, PASS]) assert.ok(!text.includes(key), key)
+  assert.ok(text.includes('X-Title'), 'a header that is no key stays')
+  const files = await entriesOf(from.dataRoot, zip)
+  assert.ok(files.has(SEALED))
+  assert.ok(!files.has('data/voice-keys.json'))
+  const manifest = JSON.parse(files.get(BACKUP_MANIFEST))
+  assert.deepEqual([manifest.version, manifest.keys, manifest.include.includes('keys'), manifest.include.includes('providers')], [1, false, false, true])
+
+  // Without a passphrase (or with spaces for one) it is as it always was.
+  for (const none of [undefined, '', '   ']) {
+    const plain = await entriesOf(from.dataRoot, await from.exported(['settings', 'keys'], none))
+    assert.deepEqual([...plain.keys()].sort(), [BACKUP_MANIFEST, 'data/providers.json', 'data/settings.json', 'data/voice-keys.json'].sort())
+    assert.equal(JSON.parse(plain.get(BACKUP_MANIFEST)).keys, true)
+    assert.equal(JSON.parse(plain.get('data/providers.json')).providers[0].apiKey, FAKE_KEYS[0])
+  }
+  // A passphrase without 密钥 ticked locks nothing.
+  assert.ok(!(await entriesOf(from.dataRoot, await from.exported(['settings', 'providers'], PASS))).has(SEALED))
+})
+
+test('the right passphrase brings every key; a wrong one changes nothing and the same file can be tried again', async t => {
+  const from = await start(t, filled)
+  const to = await start(t)
+  const zip = await from.exported(['cards', 'keys'], PASS)
+  const sent = (await to.upload(zip)).body
+  assert.deepEqual(sent.keys, { providers: ['中转'], files: ['voice-keys.json'], locked: true })
+  const row = sent.kinds.find(kind => kind.key === 'keys')
+  assert.deepEqual([row.count, row.here], [2, 0])
+  assert.equal(sent.unknown, 0)
+
+  const ask = passphrase => to.call('/api/backup/import', { method: 'POST', body: { upload: sent.upload, include: ['cards', 'keys'], conflict: 'keep', passphrase } })
+  for (const wrong of ['不是这个', '', undefined]) {
+    const answer = await ask(wrong)
+    assert.deepEqual([answer.status, answer.body.code], [400, 'passphrase'])
+  }
+  assert.ok(!(await has(to.dataRoot, 'cards/card1/card.json')))
+  assert.ok(!(await has(to.dataRoot, 'voice-keys.json')))
+  assert.equal((await to.call('/api/backup/import')).body.state, 'idle')
+
+  const started = await ask(`  ${PASS} `)
+  assert.equal(started.status, 200, JSON.stringify(started.body))
+  const report = await to.ended()
+  assert.deepEqual([report.added.providers, report.added.keys, report.failed], [1, 1, []])
+  const [relay] = (await read(to.dataRoot, 'providers.json')).providers
+  assert.equal(relay.apiKey, FAKE_KEYS[0])
+  assert.deepEqual(relay.headers, { Authorization: FAKE_KEYS[1], 'X-Title': 'cica' })
+  assert.deepEqual(await read(to.dataRoot, 'voice-keys.json'), { fish: FAKE_KEYS[2] })
+
+  // The passphrase is told nowhere: neither the state asked for, nor the logs.
+  const said = JSON.stringify([started.body, (await to.call('/api/backup/import')).body])
+  const logs = await Promise.all([from, to].map(async device => {
+    const dir = path.join(device.dataRoot, 'logs')
+    return (await Promise.all((await readdir(dir).catch(() => [])).map(name => readFile(path.join(dir, name), 'utf8').catch(() => '')))).join('')
+  }))
+  for (const secret of [PASS, '不是这个', ...FAKE_KEYS]) assert.ok(!said.includes(secret) && !logs.join('').includes(secret), secret)
+  assert.ok(!logs[1].includes('口令不对'), 'a passphrase typed wrong is no error of the app')
+})
+
+test('the passphrase forgotten: everything but the keys comes in without it, and the keys can follow later', async t => {
+  const from = await start(t, filled)
+  const zip = await from.exported(['cards', 'chats', 'keys'], PASS)
+  const to = await start(t)
+  const { report } = await to.imported(zip, ['cards', 'chats', 'providers'])
+  assert.deepEqual([report.added.cards, report.added.chats, report.added.providers, report.failed], [1, 1, 1, []])
+  assert.equal((await read(to.dataRoot, 'providers.json')).providers[0].apiKey, '')
+
+  // Named otherwise here meanwhile; 保留这边的 fills in the key alone.
+  const [mine] = (await read(to.dataRoot, 'providers.json')).providers
+  assert.equal((await to.call('/api/providers/relay', { method: 'PUT', body: { ...mine, name: '我的中转' } })).status, 200)
+  const again = await to.imported(zip, ['keys'], 'keep', PASS)
+  assert.deepEqual([again.report.added.keys, again.report.kept.providers, again.report.failed], [2, 1, []])
+  const [filledIn] = (await read(to.dataRoot, 'providers.json')).providers
+  assert.deepEqual([filledIn.name, filledIn.apiKey, filledIn.headers], ['我的中转', FAKE_KEYS[0], { 'X-Title': 'cica', Authorization: FAKE_KEYS[1] }])
+
+  // One with a key of its own (typed, or in a header), at another
+  // address, or reading its key from the environment stays as it is. A plain backup does the same.
+  const plain = await from.exported(['keys'])
+  for (const [file, passphrase] of [[zip, PASS], [plain, undefined]]) {
+    for (const own of [{ apiKey: 'sk-mine-000000' }, { apiKey: '', baseURL: 'https://other.example.com/v1' }, { apiKey: '', apiKeyEnv: 'MY_KEY' }, { apiKey: '', headers: { Authorization: 'Bearer mine-000000' } }]) {
+      const device = await start(t, root => put(root, 'providers.json', { providers: [{ id: 'relay', name: '这边', api: 'openai-completions', baseURL: 'https://relay.example.com/v1', models: ['m1'], ...own }] }))
+      const kept = await device.imported(file, ['keys'], 'keep', passphrase)
+      const [here] = (await read(device.dataRoot, 'providers.json')).providers
+      assert.deepEqual([here.name, here.apiKey, here.headers ?? {}], ['这边', own.apiKey, own.headers ?? {}])
+      assert.equal(kept.report.added.keys, 1, 'voice-keys.json alone')
+    }
+  }
+})
+
+test('a guide left behind by an export does not discard the receiving device’s guide, or stop another chat', async t => {
+  const from = await start(t, filled)
+  await put(from.dataRoot, 'guides/chat1.json', '{')
+  const copy = await read(from.dataRoot, 'chats/chat1.json')
+  await put(from.dataRoot, 'chats/other.json', { ...copy, id: 'other', title: '另一天' })
+  const zip = await from.exported(['chats'])
+  const to = await start(t, filled)
+  const before = await read(to.dataRoot, 'guides/chat1.json')
+  const { seen, report } = await to.imported(zip, ['chats'], 'replace')
+  assert.equal(seen.left[0].kind, 'guides')
+  assert.deepEqual(report.skipped.map(item => item.reason).sort(), ['missing-guide', 'no-card'])
+  assert.equal(report.added.chats, 1)
+  assert.deepEqual(await read(to.dataRoot, 'guides/chat1.json'), before)
+  assert.equal((await read(to.dataRoot, 'chats/other.json')).title, '另一天')
+})
+
+test('without keys: plain and older backups cannot bring their own credentials or displace the local ones', async t => {
+  const make = side => ({ id: 'relay', name: side, api: 'openai-completions', baseURL: 'https://relay.example.com/v1', models: ['m1'],
+    apiKey: side + '-main', headers: { 'X-Credential': side, 'X-Api-Key': side, 'X-Title': side },
+    extraBody: { api_key: side, metadata: { auth: side, mode: side } } })
+  const from = await start(t, root => put(root, 'providers.json', { providers: [make('source')] }))
+  const plain = await from.exported(['keys'])
+  const old = await rewritten(from.dataRoot, plain, (name, bytes) => {
+    if (name === BACKUP_MANIFEST) return Buffer.from(json({ ...JSON.parse(bytes), keys: false, include: ['providers'] }))
+    if (name !== 'data/providers.json') return bytes
+    const file = JSON.parse(bytes)
+    file.providers[0].apiKey = ''
+    delete file.providers[0].headers['X-Api-Key']
+    return Buffer.from(json(file))
+  })
+  for (const zip of [plain, old]) {
+    const fresh = await start(t)
+    const { seen } = await fresh.imported(zip, ['providers'])
+    assert.ok(seen.kinds.some(k => k.key === 'keys' && k.count === 1))
+    const [bare] = (await read(fresh.dataRoot, 'providers.json')).providers
+    assert.deepEqual([bare.apiKey, bare.headers, bare.extraBody], ['', { 'X-Title': 'source' }, { metadata: { mode: 'source' } }])
+    const to = await start(t, root => put(root, 'providers.json', { providers: [make('local')] }))
+    await to.imported(zip, ['providers'], 'replace')
+    const [saved] = (await read(to.dataRoot, 'providers.json')).providers
+    assert.deepEqual([saved.name, saved.apiKey, saved.headers, saved.extraBody], ['source', 'local-main',
+      { 'X-Title': 'source', 'X-Credential': 'local', 'X-Api-Key': 'local' }, { api_key: 'local', metadata: { auth: 'local', mode: 'source' } }])
+  }
+})
+
+test('replacing from a file read without its keys keeps the keys here, those in the headers too', async t => {
+  const from = await start(t, filled)
+  const zip = await from.exported(['keys'], PASS)
+  const to = await start(t, root => put(root, 'providers.json', { providers: [{ id: 'relay', name: '这边', api: 'openai-completions', baseURL: 'https://relay.example.com/v1', apiKey: 'sk-mine-000000', headers: { 'X-Api-Key': 'mine-header-000' }, models: ['m1'] }] }))
+  await to.imported(zip, ['providers'], 'replace')
+  const [relay] = (await read(to.dataRoot, 'providers.json')).providers
+  assert.deepEqual([relay.name, relay.apiKey, relay.headers], ['中转', 'sk-mine-000000', { 'X-Api-Key': 'mine-header-000', 'X-Title': 'cica' }])
+})
+
+test('keys locked by a later app, or cut off: said why, and the rest comes in', async t => {
+  const from = await start(t, filled)
+  const zip = await from.exported(['cards', 'keys'], PASS)
+  const altered = change => rewritten(from.dataRoot, zip, (name, buffer) => (name === SEALED ? change(buffer) : buffer))
+  const cases = [
+    ['newer', /更新版本加密的/, await altered(buffer => Buffer.from(JSON.stringify({ ...JSON.parse(buffer), version: 2 })))],
+    ['broken', /坏了/, await altered(buffer => buffer.subarray(0, 100))],
+  ]
+  for (const [code, why, file] of cases) {
+    const to = await start(t)
+    const sent = (await to.upload(file)).body
+    assert.equal(sent.keys.locked, true)
+    assert.ok(sent.kinds.some(kind => kind.key === 'keys'))
+    const refused = await to.call('/api/backup/import', { method: 'POST', body: { upload: sent.upload, include: ['cards', 'keys'], passphrase: PASS } })
+    assert.deepEqual([refused.status, refused.body.code], [400, code])
+    assert.match(refused.body.error, why)
+    const rest = await to.call('/api/backup/import', { method: 'POST', body: { upload: sent.upload, include: ['cards', 'providers'] } })
+    assert.equal(rest.status, 200, JSON.stringify(rest.body))
+    const report = await to.ended()
+    assert.deepEqual([report.added.cards, report.added.providers, report.failed], [1, 1, []])
   }
 })

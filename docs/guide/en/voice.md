@@ -37,6 +37,8 @@ If you have no special needs, we recommend the MiniMax China site. Once the key 
 
 Narration is long. To save money, use a cloud voice for dialogue and a browser voice for narration, or leave narration unread. Reading the same passage again costs nothing.
 
+When lines are read one by one in the visual novel, the next line is made while the current one is read, so there is less waiting. If the next lines are very short, a few more are made. With a cloud voice, lines made ahead are billed even if you never hear them. If you do not want this, click ▾ next to “Read aloud” at the top right and set “Prepare the next:” to “Off”. If you still wait between lines, turn on “Make at once:” in the same place. Some services limit how many lines can be made at a time, so turn it off if you often see errors.
+
 ## Give each character a voice
 
 First add the characters to the [character roster](roster.md). Then open **Settings → Pictures & voice → Read aloud → Voices** and pick a voice for each one under “Each character's voice”. This is how lines are assigned:

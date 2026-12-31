@@ -210,6 +210,7 @@ test('worn in the app: there before the page is, the visual novel with it, a loo
 
   // A look picked: the theme's half is off, the page's stays.
   await open()
+  assert.deepEqual(await page.evaluate("[...document.querySelectorAll('.theme-kinds button')].map(b => b.getAttribute('aria-pressed'))"), ['false', 'false'], 'neither 默认 nor 琉璃 while an own theme is worn')
   await page.evaluate("(select => { select.value = 'glass'; select.dispatchEvent(new Event('change')) })([...document.querySelectorAll('.theme-dialog select')].find(s => [...s.options].some(o => o.value === 'glass')))")
   await page.until("document.documentElement.dataset.look === 'glass'")
   assert.deepEqual(await root("[d.v ?? null, d.style, localStorage.getItem('cicatavern.vnTheme')]"), [null, 'theme', null])

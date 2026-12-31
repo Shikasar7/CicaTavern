@@ -1,3 +1,4 @@
+// @ts-check
 // 游戏规则的声音: what is on and how loud. The sounds themselves are made in the page (web/game-sound.js). Pure, so
 // Node can test it. Three layers: 音效 for what happens, 环境音 for the weather, 音乐 the player's own.
 

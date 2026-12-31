@@ -232,20 +232,25 @@ test('a novel is imported with no request, its chapters tidied as they open, its
   const cg = (await call(`/api/novel-vn/${cardId}/cg/0`)).body.cg
   assert.match(cg.moment, /^她看着窗外的雨/)
   assert.ok(cg.anchor.startsWith('沈观没说话'))
-  // 打开第三章: the second goes in before it (already tidied), the third tidied now; the chat is at the third.
+  // 打开第三章: it alone goes in (the second, tidied ahead, is not opened by it), tidied now; the chat is at the third.
   book = (await call(`/api/novel-vn/${cardId}/open`, { method: 'POST', body: { chapter: 2 } })).body.book
   book = await settled(cardId)
-  assert.deepEqual(book.chapters.map(item => [item.state, item.read]), [['done', true], ['done', true], ['done', true]])
+  assert.deepEqual(book.chapters.map(item => [item.state, item.read]), [['done', true], ['done', false], ['done', true]])
   assert.equal(book.at, 2)
   chat = (await call(`/api/chats/${chatId}`)).body
-  assert.deepEqual(chat.path.filter(node => node.role === 'user').map(node => node.text), ['第1章 雨夜之1', '第2章 雨夜之2', '第3章 雨夜之3'])
-  assert.match(chat.path.find(node => node.chapter === 1).raw, /地点：河边/)
+  assert.deepEqual(chat.path.filter(node => node.role === 'user').map(node => node.text), ['第1章 雨夜之1', '第3章 雨夜之3'])
   assert.equal(chat.book.at, chat.path.at(-1).id)
+  // The second, opened after it, goes in before it: with its marks, and the path as far as it.
+  await call(`/api/novel-vn/${cardId}/open`, { method: 'POST', body: { chapter: 1 } })
+  chat = (await call(`/api/chats/${chatId}`)).body
+  assert.deepEqual(chat.path.filter(node => node.role === 'user').map(node => node.text), ['第1章 雨夜之1', '第2章 雨夜之2'])
+  assert.match(chat.path.find(node => node.chapter === 1).raw, /地点：河边/)
   // Back to the first: the chat stays, the place moves.
   await call(`/api/novel-vn/${cardId}/open`, { method: 'POST', body: { chapter: 0 } })
   chat = (await call(`/api/chats/${chatId}`)).body
   assert.equal(chat.book.at, chat.path.find(node => node.chapter === 0).id)
-  assert.equal(chat.path.filter(node => node.role === 'assistant').length, 4)
+  assert.equal(chat.path.at(-1).id, chat.book.at, 'the chapters after the one being read are out of sight')
+  assert.deepEqual((await call(`/api/novel-vn/${cardId}`)).body.book.chapters.map(item => item.read), [true, true, true])
   // Nothing is written in a book's chat.
   const tried = await call(`/api/chats/${chatId}/turn`, { method: 'POST', body: { parentId: chat.path.at(-1).id, input: '你好' } })
   assert.equal(tried.status, 409)
@@ -297,10 +302,10 @@ test('提前画: a chapter says what it needs drawn; one not opened goes in the 
   assert.equal((await call(`/api/novel-vn/${cardId}`)).body.book.at, 0)
   // Asked again: the same one.
   assert.equal((await call(`/api/novel-vn/${cardId}/place`, { method: 'POST', body: { chapter: 2 } })).body.nodeId, placed.nodeId)
-  // Opened: on the path, with the second before it, the one put in kept (its picture goes with it).
+  // Opened: on the path, the one put in kept (its picture goes with it); the second, never opened, is not in the chat.
   await call(`/api/novel-vn/${cardId}/open`, { method: 'POST', body: { chapter: 2 } })
   chat = (await call(`/api/chats/${chatId}`)).body
-  assert.deepEqual(chat.path.filter(node => node.chapter != null).map(node => node.chapter), [0, 1, 2])
+  assert.deepEqual(chat.path.filter(node => node.chapter != null).map(node => node.chapter), [0, 2])
   assert.equal(chat.path.at(-1).id, placed.nodeId)
   assert.equal(chat.book.at, placed.nodeId)
 })

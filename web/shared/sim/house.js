@@ -1,3 +1,4 @@
+// @ts-check
 // 收服进店与背包互通 (docs/2026-12-15_模拟经营重设计 第 5 节): where the venue meets the 游戏规则 of the same card. Whom a
 // fight brought to the player's side may stay and work at the venue; whoever is out fighting beside the player, or
 // hurt, is not at their post; one of the card's own people beaten is nobody's to take, but comes by a day later

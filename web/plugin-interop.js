@@ -1,3 +1,4 @@
+// @ts-check
 // 插件互通 (CicaTavern.plugins, plans/80 第三段): one plugin tells the others something, or asks one of them and gets its
 // answer. The page only passes it on and says who it is from: nothing of a plugin's storage or permissions is lent to
 // another, and what a plugin asked for is done, or not, by its own code with its own permissions.
@@ -19,8 +20,9 @@ const cardOf = plugin => ({ id: plugin.id, name: plugin.name, item: itemOf(plugi
 const provides = (plugin, type) => (plugin.provides ?? []).some(one => one.type === type)
 
 /**
- * @param options.plugins - () the plugins here that are on and may run, as they are listed.
- * @param options.tellOverlay - (plugin id, message): to its overlay, if it has one open.
+ * @param {object} options
+ * @param {() => any[]} options.plugins - () the plugins here that are on and may run, as they are listed.
+ * @param {(id: string, message: object) => void} options.tellOverlay - (plugin id, message): to its overlay, if it has one open.
  */
 export function initInterop({ plugins, tellOverlay }) {
   const ownerOf = plugin => `plugin:${plugin.id}`
@@ -28,7 +30,7 @@ export function initInterop({ plugins, tellOverlay }) {
   const self = card => plugins().find(plugin => ownerOf(plugin) === card)
   // `alive`: said by a plugin's overlay for itself, which is no frame of these.
   const alive = one => one.alive ? one.alive() : frameListens(one.frame) && frameKeys.has(one.frame) && one.frame.contentWindow === one.window
-  const framesOf = plugin => [...document.querySelectorAll(`iframe[data-card="${CSS.escape(ownerOf(plugin))}"]`)].filter(frame => frameListens(frame) && frameKeys.has(frame))
+  const framesOf = plugin => [.../** @type {NodeListOf<HTMLIFrameElement>} */ (document.querySelectorAll(`iframe[data-card="${CSS.escape(ownerOf(plugin))}"]`))].filter(frame => frameListens(frame) && frameKeys.has(frame))
   const said = data => {
     let text
     try {
@@ -67,7 +69,7 @@ export function initInterop({ plugins, tellOverlay }) {
     const one = asked.get(id)
     if (!one) return
     asked.delete(id)
-    if (!asked.size) timer = clearInterval(timer) ?? 0
+    if (!asked.size) timer = /** @type {undefined} */ (clearInterval(timer)) ?? 0
     error ? one.reject(error) : one.resolve(value)
   }
   function deliver(id, one) {

@@ -1,3 +1,4 @@
+// @ts-check
 // 开场页: what a card shows above its opening before the story starts, drawn by the app (web/cover.js): the card's
 // name large, a line under it, a few lines of what the story is, and the openings to pick from. It is words only; the
 // pictures on it are the app's own (the card's picture, 角色名册的立绘, 视觉小说的场景, or one picked for the cover in
@@ -8,6 +9,8 @@
 //   before the story starts and written to that variable of the chat; the first option is the card's own. `who`: the
 //   one of the cast it says the sex of (性别), whose pictures drawn both ways (「江离·男」) then follow it.
 import { cleanEffect } from './status.js'
+
+/** @import { CardCover, CoverChoice, StatusField, StatusSpec } from '../../types/card.d.ts' */
 
 // A card on its way to SillyTavern has the cover as its first opening: this mark, which a display regex of the card
 // turns into a page (server/forge/cover-frame.mjs). A card kept here never has it.
@@ -20,13 +23,14 @@ const MAX_OPENINGS = 12
 const MAX_CHOICES = 3
 const MAX_OPTIONS = 4
 
+/** @param {unknown} value @param {number} max */
 const words = (value, max) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '')
 
 // 版式: how the page is laid out (web/cover.js, the sheet's `.cover-book` and `.cover-scroll`). None = the first one.
 // gallery: each opening a tall picture (the card's 界面图 「开场·<its title>」), side by side under the name.
 export const COVER_LAYOUTS = ['book', 'scroll', 'gallery']
 
-/** 开局选择 as a card keeps them: each with a variable's path and two to four options. */
+/** 开局选择 as a card keeps them: each with a variable's path and two to four options. @param {unknown} raw @returns {CoverChoice[]} */
 function cleanChoices(raw) {
   return (Array.isArray(raw) ? raw : []).slice(0, MAX_CHOICES).map(item => {
     const options = [...new Set((Array.isArray(item?.options) ? item.options : []).map(option => words(option, 8)).filter(Boolean))].slice(0, MAX_OPTIONS)
@@ -36,7 +40,7 @@ function cleanChoices(raw) {
   }).filter(item => item.label && /^[^.]+(?:\.[^.]+)*$/.test(item.path) && item.options.length >= 2)
 }
 
-/** A cover as a card keeps it, or null when the card has none. */
+/** A cover as a card keeps it, or null when the card has none. @param {any} raw - as a file or a model gave it. @returns {CardCover | null} */
 export function cleanCover(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const lines = (Array.isArray(raw.lines) ? raw.lines : []).map(line => words(line, 80)).filter(Boolean).slice(0, MAX_LINES)
@@ -47,7 +51,7 @@ export function cleanCover(raw) {
   return { tagline: words(raw.tagline, 60), lines, ...(openings.some(item => item.title || item.brief) ? { openings } : {}), ...(choices.length ? { choices } : {}), ...(effect ? { effect } : {}), ...(raw.figure === false ? { figure: false } : {}), ...(COVER_LAYOUTS.includes(raw.layout) ? { layout: raw.layout } : {}), ...(raw.st === false ? { st: false } : {}) }
 }
 
-/** A few sentences as lines of a cover: cut at the full stops, the first one the line under the name. */
+/** A few sentences as lines of a cover: cut at the full stops, the first one the line under the name. @param {string | null | undefined} summary */
 export function coverWords(summary) {
   const parts = String(summary ?? '').replace(/\s+/g, ' ').trim().match(/[^。！？!?.…]+[。！？!?.…]*/g) ?? []
   const lines = parts.map(part => part.trim()).filter(Boolean)
@@ -55,13 +59,14 @@ export function coverWords(summary) {
   return { tagline: first.slice(0, 60), lines: lines.slice(0, MAX_LINES).map(line => line.slice(0, 80)) }
 }
 
+/** @param {string | null | undefined} text */
 const plainStart = text => String(text ?? '')
   .replace(/<[^<>]{0,200}>/g, ' ')
   .replace(/\{\{[^{}]{0,80}\}\}/g, '\u0000')
   .replace(/\s+/g, ' ')
   .trim()
 
-/** What to call an opening that has no name: its first words. */
+/** What to call an opening that has no name: its first words. @param {string | null | undefined} text */
 export function openingStart(text, max = 22) {
   const start = plainStart(text).replaceAll('\u0000', '…')
   const cut = /^[^。！？!?\n]{4,}?[。！？!?]/.exec(start)?.[0] ?? start
@@ -71,6 +76,8 @@ export function openingStart(text, max = 22) {
 /**
  * Which of a card's openings a chat started with (the chat keeps the text, with its macros filled in): the one whose
  * words before its first macro the chat's first message starts with. -1 when none can be told.
+ * @param {string[] | null | undefined} greetings
+ * @param {string | null | undefined} rootText
  */
 export function pickedOpening(greetings, rootText) {
   const shown = plainStart(rootText)
@@ -94,10 +101,13 @@ export function pickedOpening(greetings, rootText) {
 const FACE = /^(?:表情|神情|expression|face)$/i
 const MOOD = /心情|情绪|表情|神情|神色|mood|emotion|feeling/i
 
-/** The field of a bar that holds a face or a mood, in the group named `owner` first: its path, or ''. */
+/**
+ * The field of a bar that holds a face or a mood, in the group named `owner` first: its path, or ''.
+ * @param {StatusSpec | null | undefined} spec
+ */
 export function moodPath(spec, owner = '') {
-  const key = field => String(field.path).split('.').at(-1)
-  const own = fields => fields.find(field => owner && String(field.path).split('.')[0] === owner) ?? fields[0]
+  const key = (/** @type {StatusField} */ field) => /** @type {string} */ (String(field.path).split('.').at(-1))
+  const own = (/** @type {StatusField[]} */ fields) => fields.find(field => owner && String(field.path).split('.')[0] === owner) ?? fields[0]
   const faces = (spec?.fields ?? []).filter(field => FACE.test(key(field)))
   const moods = (spec?.fields ?? []).filter(field => field.show !== 'hidden' && (MOOD.test(field.label ?? '') || MOOD.test(key(field))))
   return (own(faces) ?? own(moods))?.path ?? ''

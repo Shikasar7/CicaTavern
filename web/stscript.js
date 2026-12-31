@@ -1,3 +1,4 @@
+// @ts-check
 // STscript, SillyTavern's slash command language, as card interfaces send it
 // (triggerSlash, or a `/…` typed into the input box and sent): commands joined
 // by `|`, named arguments (`key=value`, `"quoted"`, `{: closures :}`, `[lists]`),

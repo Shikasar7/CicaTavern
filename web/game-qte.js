@@ -1,3 +1,4 @@
+// @ts-check
 // 缠斗的 QTE (plans/29): one 层 of a 缠斗, played over the fight. What it comes to is handed back as the action the
 // fight takes next ({ ok, perfect?, give?, auto? }); the rules (battle.js qteOf) say how hard it is, this file only
 // turns that into time, presses and targets. Four kinds: 挣脱 (press again and again), 定神 (press as the ring closes),
@@ -231,6 +232,7 @@ export function playQte(qte, { el, into, mode = '', say = '', picture = null, pl
     }
   }
 
+  /** @type {(event: KeyboardEvent) => boolean} */
   let onKey = () => false
   if (mode === 'auto') {
     play.replaceChildren(el('p', { class: 'qte-how', text: t`自动判定（设置里可以改）` }))

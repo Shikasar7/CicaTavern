@@ -122,8 +122,8 @@ test('the Android hand-over: a text posted is served as an attachment of its kin
   t.after(async () => {
     app.network.stop()
     server.closeAllConnections?.()
-    server.close()
-    await rm(dataRoot, { recursive: true, force: true })
+    await new Promise(done => server.close(done))
+    await rm(dataRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
   const base = `http://127.0.0.1:${server.address().port}`
   const post = body => fetch(`${base}/api/text-exports`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify(body) }).then(res => res.json())

@@ -1,3 +1,4 @@
+// @ts-check
 import http from 'node:http'
 import https from 'node:https'
 import { agentFor } from '../../providers.mjs'
@@ -64,9 +65,9 @@ export function contentSource(config) {
         return readFeed(bytes, config)
       })))
       const feeds = results.filter(r => r.status === 'fulfilled').map(r => r.value)
-      if (!feeds.length) throw results[0].reason
+      if (!feeds.length) throw /** @type {PromiseRejectedResult} */ (results[0]).reason
       const best = chooseFeed(feeds, prior, now())
-      const first = sources[results.findIndex(result => result.value === best)]
+      const first = sources[results.findIndex(result => /** @type {{ value?: unknown }} */ (result).value === best)]
       preferred = [first, ...sources.filter(origin => origin !== first)]
       return best
     },

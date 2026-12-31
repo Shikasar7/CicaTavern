@@ -73,8 +73,8 @@ CicaTavern doesn't collect usage data.
 Model keys are in `providers.json` in the data folder. Keys for read-aloud and other services are in the same folder. They are all plain text, so anyone who opens the folder can read them:
 
 - Don't send the whole data folder to anyone, and don't put it in a shared cloud drive.
-- Use a file made with “Export (with keys)” only between your own devices.
-- Backups and sync leave keys out unless you tick them yourself.
+- Use a file made with “Export (with keys)” only between your own devices. It asks for a passphrase first, which encrypts the keys.
+- Backups and sync leave keys out unless you tick them yourself. If you tick them in a backup, you can set a passphrase to encrypt them.
 
 ## Running out of space
 

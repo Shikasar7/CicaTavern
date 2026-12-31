@@ -2,10 +2,10 @@
 title: EJS 模板（提示词模板）
 summary: 卡里 `<% %>` 模板在哪里、什么时候执行，变量写到哪，怎么写分阶段和只发生一次的事件
 since: 1.0.0
-checked: 4.0.0
+checked: 4.0.1
 help: [macros, card-ejs-template, book-dynamic-strip, forge-values-preview, forge-export-st, card-check]
 sources: [server/template.mjs, server/engine.mjs, server/chats.mjs, server/prompt.mjs, server/worldbook.mjs, server/forge/write.mjs, server/forge/check.mjs, server/workshop/checks.mjs]
-fingerprint: ad978bacf42b
+fingerprint: 2f92582eb624
 ---
 
 # EJS 模板（提示词模板）
@@ -42,8 +42,8 @@ fingerprint: ad978bacf42b
 - 回复和输入里 `<thinking>`、`<think>`、`<reasoning>` 块中的模板原样保留，不执行。
 - 一轮里的模板共用一个沙箱：前面 `define()` 的函数、`setvar` 写的值，后面的模板读得到；`let`、`const` 只在自己那一段里。所以「先定义、后使用」的工具函数，放进开头带 `@@preload` 的条目里（它每轮先运行，输出丢掉）。
 - 条目被 `@@if` 判成不发时，内容为空，这条不算这一轮发过。
-- 重新生成时不再渲染：沿用这一轮第一次发出的内容，模板写的变量原样重放。
-- 插件或卡片界面用 `CicaTavern.chat.addVersion`（4.0.0 起）给最新回复加的版本原样存下，里面的模板不执行，变量照原来那一版。
+- 重新生成时不再渲染：沿用这一轮第一次发出的内容，模板写的变量原样重放。只有一种例外（4.0.1 起）：这一轮之后重建过前缀，又有常驻条目因此改为随消息发，这时把缺的条目补上，`<动态设定>` 按这一轮开始时的变量重新算成完整的一份；模板这次写的变量不保存。
+- 插件或卡片界面用 `CicaTavern.chat.addVersion`（4.0.0 起）给最新回复加的版本原样存下，里面的模板不执行，变量照原来那一版。例外（4.0.1 起）：给只有思考、没有正文的最新一楼加的，就是这一轮的正文，模板照常执行一次，写的变量也算；玩家点「从思考里取正文」存下的、脚本用 `setChatMessages` 放进去的也一样。
 - 开场白先跑模板，再跑变量宏：3.2.0 起新开的对话里，开场白的 `{{setvar}}`、`{{getvar}}` 这些在模板之后执行一次（见 [./macros.md](./macros.md)），模板 `setvar` 写的值 `{{getvar}}` 读得到。要兼容老版本，开场白里的变量还是用模板读写。
 - 正则的替换内容里的宏只读：`{{setvar}}` 这类写变量的宏在正则里不生效，要写变量用世界书条目或模板。
 

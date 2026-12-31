@@ -1,3 +1,4 @@
+// @ts-check
 // The built-in preset (基础预设): its options, shared by the server (the
 // prompt text, server/basic.mjs) and the page (the options panel), and the two
 // blocks it asks the model for, which the page draws itself: a time box before
@@ -8,6 +9,10 @@
 //   …
 //   </choices>
 
+/** @import { AddedPlace, BasicOptions, BuiltinEdits, BuiltinOptions, Settings, VnOptions } from '../../types/settings.d.ts' */
+/** @typedef {{ start: number, inner: number, close: number, end: number, tag: string, open: boolean }} ReasoningSpan */
+/** @typedef {{ name: string, start: number, end: number, inner: number, close: number }} ReplyBlock */
+
 // Reasoning in its own tag (web/app.js folds it, server/state.mjs leaves it out of the story text):
 // <thinking>, <think>, <cot_reasoning>, <draft>, <CoT>, <思考>, <思考过程>, <思维链>, <推理>… Matched
 // without case; a tag name only, for <(…)>…</\1>. Here rather than in vn.js, which imports this file.
@@ -16,8 +21,13 @@ export const FOLD_TAG = '[\\w~-]*(?:think|draft|reasoning)[\\w~-]*|cot(?:[_~-][\
 // templates. Its tags are FOLD_TAG's, and those a reply kept of its own (a preset's custom reasoning format: literal
 // names, letters, digits, _ and -, at most 40 each). One with no closing runs to the end; nested, the outer one counts.
 const REASONING_TAG_NAME = /^[A-Za-z0-9_-]{1,40}$/
+/** @param {string} name */
 const escapeTagName = name => name.replace(/[-]/g, '\\-')
-/** The tag names a reply's thinking may have, as a pattern: FOLD_TAG's (unless `builtin` is false) and `tags`. */
+/**
+ * The tag names a reply's thinking may have, as a pattern: FOLD_TAG's (unless `builtin` is false) and `tags`.
+ * @param {readonly string[] | null} [tags]
+ * @param {{ builtin?: boolean }} [options]
+ */
 export function reasoningNames(tags = [], { builtin = true } = {}) {
   const own = [...new Set((Array.isArray(tags) ? tags : []).filter(name => typeof name === 'string' && REASONING_TAG_NAME.test(name)))].map(escapeTagName)
   return [...(builtin ? [FOLD_TAG] : []), ...own].join('|') || '(?!)'
@@ -25,6 +35,8 @@ export function reasoningNames(tags = [], { builtin = true } = {}) {
 /**
  * A reasoning block as a RegExp: `closed` only, or with one still open at the end too (its own group 2). `tags` and
  * `builtin` as reasoningNames.
+ * @param {readonly string[] | null} [tags]
+ * @param {{ open?: boolean, flags?: string, builtin?: boolean, inner?: boolean }} [options] - `inner`: what is inside is a group too
  */
 export function reasoningRegex(tags = [], { open = true, flags = 'gi', builtin = true, inner = false } = {}) {
   const names = reasoningNames(tags, { builtin })
@@ -35,13 +47,28 @@ export function reasoningRegex(tags = [], { open = true, flags = 'gi', builtin =
 // A reasoning block, and one still open at the end. Thinking often names the blocks it plans to write (「结尾
 // <choices>…」): a mention there is no block.
 export const REASONING = reasoningRegex()
-/** `text` without its reasoning blocks (`tags`: a reply's own, besides FOLD_TAG's). */
 /**
  * A reasoning block opened and not closed at `text`'s end: [, tag, inside]. `tail` what may follow the opening tag
  * (all the rest by default; '[^<]*' none of another tag).
+ * @param {readonly string[] | null} [tags]
+ * @param {{ tail?: string, builtin?: boolean }} [options]
  */
 export const openReasoning = (tags = [], { tail = '[\\s\\S]*', builtin = true } = {}) => new RegExp(`<(${reasoningNames(tags, { builtin })})>(?![\\s\\S]*</\\1>)(${tail})$`, 'i')
+/**
+ * Thinking that has the reply in it: a relay that puts everything into the thinking field sends 「先想一想。</think>门开了」
+ * there and no text. What comes after the last closing tag is the reply. → { thinking, body }, or null when nothing does.
+ * @param {unknown} text
+ */
+export function splitThinking(text) {
+  const source = String(text ?? '')
+  const names = reasoningNames()
+  const last = [...source.matchAll(new RegExp(`</(?:${names})>`, 'gi'))].pop()
+  const body = last ? source.slice(last.index + last[0].length).trim() : ''
+  if (!body) return null
+  return { thinking: source.slice(0, /** @type {RegExpMatchArray} */ (last).index).replace(new RegExp(`^\\s*<(?:${names})>`, 'i'), '').trim(), body }
+}
 // A reply's own tags by their nesting (reasoningSpans); the built-in ones as they always were.
+/** `text` without its reasoning blocks (`tags`: a reply's own, besides FOLD_TAG's). @param {unknown} text @param {readonly string[]} [tags] */
 export const outsideReasoning = (text, tags = []) => (tags.length ? foldReasoning(text, tags, () => '', { open: true }) : String(text ?? '').replace(REASONING, ''))
 
 /**
@@ -51,6 +78,10 @@ export const outsideReasoning = (text, tags = []) => (tags.length ? foldReasonin
  * FOLD_TAG's close at their first closing tag (as reasoningRegex has them); a reply's own close by their nesting (the
  * same name opened inside counts one deeper), and one never closed runs to the end. Nested, the outer one counts.
  * One pass over the tags, not a look ahead from each opening.
+ * @param {unknown} text
+ * @param {readonly string[] | null} [tags]
+ * @param {{ open?: boolean, builtin?: boolean }} [options]
+ * @returns {ReasoningSpan[]}
  */
 export function reasoningSpans(text, tags = [], { open = false, builtin = true } = {}) {
   const source = String(text ?? '')
@@ -92,7 +123,20 @@ export function reasoningSpans(text, tags = [], { open = false, builtin = true }
   return spans
 }
 
-/** `text` with its reasoning blocks (reasoningSpans with these `tags` and options) taken out, or each put as `fold` gives. */
+/** reasoningSpans and what it is made of, as code for a page that cannot import this file (shared/regex.js frameRegexSource). */
+export const reasoningSource = () => `const FOLD_TAG = ${JSON.stringify(FOLD_TAG)}
+const REASONING_TAG_NAME = ${REASONING_TAG_NAME}
+const escapeTagName = ${escapeTagName}
+${reasoningNames}
+${reasoningSpans}`
+
+/**
+ * `text` with its reasoning blocks (reasoningSpans with these `tags` and options) taken out, or each put as `fold` gives.
+ * @param {unknown} text
+ * @param {readonly string[] | null} [tags]
+ * @param {(inside: string, span: ReasoningSpan) => string} [fold]
+ * @param {{ open?: boolean, builtin?: boolean }} [options]
+ */
 export function foldReasoning(text, tags = [], fold = () => '', options = {}) {
   const source = String(text ?? '')
   let out = ''
@@ -105,6 +149,7 @@ export function foldReasoning(text, tags = [], fold = () => '', options = {}) {
 }
 
 // Frames and plugin reads share the same recent-history window. Always include the latest three floors.
+/** @param {readonly { raw?: string | null, text?: string | null }[]} floors */
 export function firstFrameFloor(floors) {
   let used = 0
   for (let i = floors.length - 1; i >= 0; i--) {
@@ -119,6 +164,7 @@ const TAG_LIKE = /<(\/?)([A-Za-z_][\w~:.-]*)([^<>\n]*)>/g
  * `text` with the tags its thinking only names written ＜like this＞, where the same tag is a real block outside the
  * thinking: what a card's page reads with its own `<opt_sel>([\s\S]*?)</opt_sel>` (getChatMessages) then finds the
  * real block, not the mention (「结尾输出<opt_sel>」) and the story after it. The thinking reads the same.
+ * @param {unknown} text
  */
 export function quietMentions(text) {
   const source = String(text ?? '')
@@ -161,6 +207,7 @@ export const BASIC_OPTIONS = Object.freeze({
   statusBar: ['off', 'auto'],
 })
 
+/** @type {Readonly<BasicOptions>} */
 export const BASIC_DEFAULTS = Object.freeze({
   person: 'greeting',
   style: 'natural',
@@ -185,17 +232,25 @@ export const BASIC_DEFAULTS = Object.freeze({
 
 /** The most 正文字数 can ask for. */
 export const MAX_LENGTH = 20000
+/** @param {unknown} value */
 const lengthCount = value => {
   const n = Math.round(Number(value))
   return Number.isFinite(n) && n > 0 ? Math.min(n, MAX_LENGTH) : 0
 }
 
 // Values that went, and the closest one left. 白描 (up to 2.3.2) read the same as 淡然 and 电影感.
+/** @type {Readonly<Record<string, Record<string, string>>>} */
 const REPLACED = Object.freeze({ style: { plain: 'calm' } })
 
-/** Saved options with unknown keys dropped and unknown values back at their default. */
+/**
+ * Saved options with unknown keys dropped and unknown values back at their default.
+ * @param {Record<string, any> | null | undefined} value
+ * @param {Readonly<Record<string, string[]>>} [options]
+ * @param {Readonly<Record<string, any>>} [defaults]
+ * @returns {BasicOptions} with other `options` and `defaults`, what those say (cleanVn)
+ */
 export function cleanBasic(value, options = BASIC_OPTIONS, defaults = BASIC_DEFAULTS) {
-  const out = {}
+  const out = /** @type {any} */ ({})
   for (const [key, values] of Object.entries(options)) {
     const saved = REPLACED[key]?.[value?.[key]] ?? value?.[key]
     out[key] = values.includes(saved) ? saved : defaults[key]
@@ -228,6 +283,7 @@ export const VN_OPTIONS = Object.freeze({
   flavor: ['auto', 'galgame', 'adventure'],
 })
 
+/** @type {Readonly<VnOptions>} */
 export const VN_DEFAULTS = Object.freeze({
   ...BASIC_DEFAULTS,
   dialogue: 'more',
@@ -237,49 +293,68 @@ export const VN_DEFAULTS = Object.freeze({
   flavor: 'auto',
 })
 
-export const cleanVn = value => cleanBasic(value, VN_OPTIONS, VN_DEFAULTS)
+/** @param {Record<string, any> | null | undefined} value */
+export const cleanVn = value => /** @type {VnOptions} */ (/** @type {unknown} */ (cleanBasic(value, VN_OPTIONS, VN_DEFAULTS)))
 
-/** The built-in presets: the basic one and the visual novel one. */
+/** The built-in presets: the basic one and the visual novel one. @param {unknown} id */
 export const isBuiltinPreset = id => id === BASIC_ID || id === VN_ID
 
 /**
  * The built-in preset an id is, or is a 快照 of ('basic' / 'vn'), '' for any other preset. A 快照 of a built-in
  * preset is a preset of the player's own, with its own options and edits (server/basic.mjs builtinCopy); its id
  * says which one it copies (`basic-…`, `vn-…`), so a chat tells from its presetId alone that it is told that way.
+ * @param {unknown} id
+ * @returns {'basic' | 'vn' | ''}
  */
-export const builtinBase = id => (isBuiltinPreset(id) ? id : /^(basic|vn)-[A-Za-z0-9_]{1,56}$/.exec(typeof id === 'string' ? id : '')?.[1] ?? '')
+export const builtinBase = id => /** @type {'basic' | 'vn' | ''} */ (isBuiltinPreset(id) ? id : /^(basic|vn)-[A-Za-z0-9_]{1,56}$/.exec(typeof id === 'string' ? id : '')?.[1] ?? '')
 
-/** A 快照 of a built-in preset, not the preset itself. */
+/** A 快照 of a built-in preset, not the preset itself. @param {unknown} id */
 export const isBuiltinCopy = id => !isBuiltinPreset(id) && Boolean(builtinBase(id))
 
-/** A built-in preset's options (or its 快照's) cleaned: `base` is 'vn' or 'basic'. */
+/**
+ * A built-in preset's options (or its 快照's) cleaned: `base` is 'vn' or 'basic'.
+ * @param {string} base
+ * @param {Record<string, any> | null | undefined} value
+ * @returns {BuiltinOptions}
+ */
 export const cleanBuiltinOptions = (base, value) => (base === VN_ID ? cleanVn(value) : cleanBasic(value))
 
-/** Where a built-in preset's options are saved in the settings. */
+/** Where a built-in preset's options are saved in the settings. @param {unknown} id */
 export const builtinKey = id => (id === VN_ID ? 'vn' : 'basic')
 
-/** A built-in preset's options as saved. */
+/**
+ * A built-in preset's options as saved.
+ * @param {Partial<Pick<Settings, 'basic' | 'vn'>> | null | undefined} settings
+ * @param {unknown} id
+ * @returns {BuiltinOptions}
+ */
 export const builtinOptions = (settings, id) => (id === VN_ID ? cleanVn(settings?.vn) : cleanBasic(settings?.basic))
 
-/** Where a built-in preset's own edits are saved in the settings (cleanBuiltinEdits). */
+/** Where a built-in preset's own edits are saved in the settings (cleanBuiltinEdits). @param {unknown} id */
 export const editsKey = id => (id === VN_ID ? 'vnEdits' : 'basicEdits')
 
 // Where a player's own entry in a built-in preset goes: 'top' after the narrator's rules, 'rules' in the
 // every-turn section after the options' paragraphs, 'turn' with each turn's message (as a preset's
 // after-history entries go).
+/** @type {AddedPlace[]} */
 export const ADDED_PLACES = ['top', 'rules', 'turn']
 export const MAX_ADDED = 60
 const MAX_TEXT = 40000
+/** @type {(value: unknown) => value is Record<string, any>} */
 const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+/** @param {unknown} value */
 const text = value => (typeof value === 'string' ? value.slice(0, MAX_TEXT) : '')
 
 /**
  * A built-in preset's edits as kept (settings.basicEdits / vnEdits): `texts` its own paragraphs rewritten, by
  * the key of the paragraph with the option it was written for (server/basic.mjs basicParts); `off` those
  * switched off; `added` the player's own entries; `regexScripts` the player's own regex, after the preset's two.
+ * @param {unknown} value
+ * @returns {BuiltinEdits}
  */
 export function cleanBuiltinEdits(value) {
   const saved = isRecord(value) ? value : {}
+  /** @type {Record<string, string>} */
   const texts = {}
   if (isRecord(saved.texts)) for (const [key, body] of Object.entries(saved.texts)) if (/^[\w:,-]{1,80}$/.test(key) && typeof body === 'string') texts[key] = text(body)
   const off = Array.isArray(saved.off) ? [...new Set(saved.off.filter(key => typeof key === 'string' && /^[\w:,-]{1,80}$/.test(key)))].slice(0, 200) : []
@@ -294,7 +369,7 @@ export function cleanBuiltinEdits(value) {
       enabled: entry.enabled !== false,
       place: ADDED_PLACES.includes(entry.place) ? entry.place : 'rules',
     }))
-  const regexScripts = Array.isArray(saved.regexScripts) ? saved.regexScripts.filter(isRecord) : []
+  const regexScripts = /** @type {BuiltinEdits['regexScripts']} */ (Array.isArray(saved.regexScripts) ? saved.regexScripts.filter(isRecord) : [])
   return { texts, off, added, regexScripts }
 }
 
@@ -310,10 +385,10 @@ export const CHOICES_BLOCK = /<choices>[\s\S]*?(?:<\/choices>|$)/gi
 export const SELF_CHECK_BLOCK = /<self_check>(?:[\s\S]*?<\/self_check>|(?![\s\S]*<\/self_check>)[\s\S]*?(?:\n\s*\n|$))\s*/gi
 /** The most choices a reply shows: A–I, so the visual novel's number keys reach each one. */
 export const MAX_CHOICES = 9
-/** A choice's letter: A, B, C… */
+/** A choice's letter: A, B, C… @param {number} i */
 export const choiceLetter = i => String.fromCharCode(65 + i)
 
-/** The time box's parts (time, place, weather…), or null when the reply has none. */
+/** The time box's parts (time, place, weather…), or null when the reply has none. @param {unknown} text */
 export function timeBoxOf(text) {
   const match = TIME_BOX.exec(outsideReasoning(text))
   if (!match) return null
@@ -324,6 +399,8 @@ export function timeBoxOf(text) {
 /**
  * The reply's choices (at most MAX_CHOICES), or [] when it has none. A block the model
  * did not close yet (still streaming) counts too.
+ * @param {unknown} text
+ * @returns {string[]}
  */
 export function choicesOf(text) {
   const match = CHOICES.exec(outsideReasoning(text))
@@ -331,7 +408,7 @@ export function choicesOf(text) {
   return blockItems(match[1], line => line.trim()).slice(0, MAX_CHOICES)
 }
 
-/** Remove both blocks (the page draws them on its own). */
+/** Remove both blocks (the page draws them on its own). @param {unknown} text */
 export function withoutBasicBlocks(text) {
   return String(text ?? '')
     .replace(new RegExp(`${TIME_BOX_SOURCE}\\s*`, 'gim'), '')
@@ -362,11 +439,13 @@ const DIVIDER = /^\s*(?:[-—─━=*_~]\s*){3,}$/
 const MAX = MAX_CHOICES
 const TAIL = 24
 
+/** @param {string} text */
 const tidy = text => text.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim()
 
 // Only unwrap rows *inside an already recognized list*. In particular a card's HTML <select> is not a menu
 // of actions. Match the whole group, not arbitrary substrings: prose before/after a tag must not disappear.
 // Item boundaries are stronger than line breaks (several per line, or a long answer split across lines).
+/** @param {string} body @returns {string[] | null} null: not wrapped */
 function wrappedItems(body) {
   if (!body.includes('<')) return null
   const tags = /<(\/?)(option|choice|li)(?:\s[^<>]*)?>/gi
@@ -398,11 +477,13 @@ function wrappedItems(body) {
 }
 
 // Remove presentation around a wrapped action, not emoji, comparisons, game marks or unknown card syntax.
+/** @param {string} text */
 function itemText(text) {
   return tidy(text.replace(/<br\s*\/?>/gi, ' ').replace(/<\/?(?:font|span|strong|em|b|i|u)(?:\s[^<>]*)?>/gi, '')).replace(LETTER, '').trim()
 }
 
 // A mixed list can have both plain and wrapped rows.
+/** @param {string} text @param {(line: string) => string} [format] */
 function itemLine(text, format = tidy) {
   const wrapped = wrappedItems(text)
   return wrapped && wrapped.length <= 1 ? wrapped[0] ?? '' : format(text)
@@ -419,11 +500,16 @@ const STORY_TAG = /^(?:content|maintext|main_text|gametxt|game_text|story|narrat
 const OPTIONS_TAG = /sel|opt|choice|choose|action|branch|menu|选|行动|分支/i // i18n-ignore: tag names
 const HAS_WORD = new RegExp(`[${WORD}0-9]`)
 const CJK = /[㐀-鿿豈-﫿]/
+/** @param {string} text */
 const blankOut = text => text.replace(/[^\n]/g, ' ')
 
-/** The reply's own blocks, outside its thinking: [{ name, start, end, inner, close }], inner and close the offsets of what is inside. */
+/**
+ * The reply's own blocks, outside its thinking: [{ name, start, end, inner, close }], inner and close the offsets of what is inside.
+ * @param {unknown} text
+ */
 export function replyBlocks(text) {
   const source = String(text ?? '').replace(REASONING, blankOut)
+  /** @type {ReplyBlock[]} */
   const blocks = []
   let last = 0
   for (const open of source.matchAll(BLOCK_OPEN)) {
@@ -442,6 +528,8 @@ export function replyBlocks(text) {
 /**
  * The blocks of a reply that are not its story: with a wrapper (<content>, <正文>…) every other block; without one,
  * those after the last of the story outside them (choices, tips, notes); with nothing outside them, all but the longest.
+ * @param {unknown} text
+ * @param {ReplyBlock[]} [blocks]
  */
 export function asideBlocks(text, blocks = replyBlocks(text)) {
   if (!blocks.length) return []
@@ -461,6 +549,7 @@ export function asideBlocks(text, blocks = replyBlocks(text)) {
 /**
  * An option line as its words: what a kaomoji or label before its <font> dressed it in, and the tags, left out.
  * 'o(*￣▽￣*)o<font color="#1E90FF">先报一句</font>' → '先报一句'.
+ * @param {unknown} line
  */
 export function optionWords(line) {
   let text = String(line ?? '')
@@ -469,7 +558,7 @@ export function optionWords(line) {
   return tidy(text.replace(/<[^<>]*>/g, '').replace(LETTER, ''))
 }
 
-/** A block of choices at the end of the reply, one to a line: { items, start, end }, or null. */
+/** A block of choices at the end of the reply, one to a line: { items, start, end }, or null. @param {unknown} text */
 function optionBlock(text) {
   const blocks = replyBlocks(text)
   const source = String(text ?? '')
@@ -481,7 +570,7 @@ function optionBlock(text) {
   return null
 }
 
-/** One block's items: A–I lines when it has them, else every line. */
+/** One block's items: A–I lines when it has them, else every line. @param {string} body @param {(line: string) => string} [format] */
 function blockItems(body, format = tidy) {
   const wrapped = wrappedItems(body)
   if (wrapped) return wrapped
@@ -490,18 +579,23 @@ function blockItems(body, format = tidy) {
   return (marked.length ? marked : lines).map(line => itemLine(line.replace(LETTER, ''), format)).filter(Boolean)
 }
 
+/** @param {string} body @param {boolean} [named] - the preset said what its choices are in: a <br> ends one too */
 function presetItems(body, named = false) {
-  const plain = line => tidy(optionWords(line).replace(BULLET, ''))
+  const plain = (/** @type {string} */ line) => tidy(optionWords(line).replace(BULLET, ''))
   const items = wrappedItems(body) ?? body.split(named ? /\n|<br\s*\/?>/i : '\n').map(line => itemLine(line, plain))
   return items.filter(item => named ? HAS_WORD.test(item) : Boolean(item))
 }
 
+/** @param {string} name */
 const escapeName = name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
  * 选项的标签名或类名 a preset names (presets.mjs cleanChoiceNames): the last <name>…</name> in the reply, one choice to a
  * line, or else the elements whose class has the name, one choice each. Wherever they are, outside the thinking: the
  * player said these are the choices. → { items, cut: [start, end][] } or null.
+ * @param {string} source
+ * @param {readonly string[]} names
+ * @returns {{ items: string[], cut: [start: number, end: number][] } | null}
  */
 function namedChoices(source, names) {
   // Not in the thinking, nor in the code or styles of a page a display regex drew (its script looks for the tag too).
@@ -520,9 +614,10 @@ function namedChoices(source, names) {
     // <div class="choice">…</div>: to the closing tag that matches it, others of its kind inside it counted
     // (<div class="choice"><div class="num">A</div><div class="text">走左边</div></div> is one choice).
     const opening = new RegExp(`<([A-Za-z][\\w-]*)\\b[^<>]*\\bclass\\s*=\\s*(["'])(?:[^"']*\\s)?${escapeName(name)}(?:\\s[^"']*)?\\2[^<>]*>`, 'gi')
+    /** @type {[start: number, end: number][]} */
     const found = []
     for (const match of open.matchAll(opening)) {
-      if (found.length && match.index < found.at(-1)[1]) continue // inside the one before
+      if (found.length && match.index < /** @type {[number, number]} */ (found.at(-1))[1]) continue // inside the one before
       const end = elementEnd(open, match[1], match.index + match[0].length)
       if (end < 0) break
       found.push([match.index, end])
@@ -533,7 +628,12 @@ function namedChoices(source, names) {
   return null
 }
 
-/** Where the element of `tag` whose inside starts at `from` ends (past its closing tag), or -1 when it is not closed. */
+/**
+ * Where the element of `tag` whose inside starts at `from` ends (past its closing tag), or -1 when it is not closed.
+ * @param {string} text
+ * @param {string} tag
+ * @param {number} from
+ */
 function elementEnd(text, tag, from) {
   const tags = new RegExp(`<(/?)${escapeName(tag)}\\b[^<>]*>`, 'gi')
   tags.lastIndex = from
@@ -546,7 +646,11 @@ function elementEnd(text, tag, from) {
   return -1
 }
 
-/** Only the choices the preset's 选项的标签名或类名 find (namedChoices), at most MAX_CHOICES; [] when they find none. */
+/**
+ * Only the choices the preset's 选项的标签名或类名 find (namedChoices), at most MAX_CHOICES; [] when they find none.
+ * @param {unknown} text
+ * @param {readonly string[]} [names]
+ */
 export function choicesByName(text, names = []) {
   return names.length ? (namedChoices(String(text ?? ''), names)?.items ?? []).slice(0, MAX) : []
 }
@@ -554,6 +658,8 @@ export function choicesByName(text, names = []) {
 /**
  * The reply's choices in another format, and its text without them. `names`: the chat's preset's own 选项的标签名或类名,
  * read before the rest.
+ * @param {unknown} text
+ * @param {readonly string[]} [names]
  * @returns {{ choices: string[], text: string }} choices empty when there are none (text unchanged).
  */
 export function otherChoices(text, names = []) {
@@ -614,6 +720,6 @@ export function otherChoices(text, names = []) {
   const ok = items.length >= 2 && (kind === 'label' || (kind === 'letter' && items.length >= 3) || headed)
   if (!ok) return { choices: [], text: source }
   const rest = lines.slice(0, start)
-  while (rest.length && (!rest.at(-1).trim() || DIVIDER.test(rest.at(-1)))) rest.pop()
+  while (rest.length && (!/** @type {string} */ (rest.at(-1)).trim() || DIVIDER.test(/** @type {string} */ (rest.at(-1))))) rest.pop()
   return { choices: items.filter(Boolean).slice(0, MAX), text: rest.join('\n') }
 }

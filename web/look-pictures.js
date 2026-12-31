@@ -1,3 +1,4 @@
+// @ts-check
 // 定制外观的图 in the page (server/look-pictures.mjs): what a look may name on a saved card, the small copies of the
 // card's own pictures a look uses (made here, where there is a canvas), and 画装饰图 (drawn on the server with the
 // player's image setup, the white cut away and made small here, then kept).

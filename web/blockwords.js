@@ -1,3 +1,4 @@
+// @ts-check
 // 屏蔽词 (设置 → 屏蔽词): words taken out of, masked in or swapped in what is
 // sent to the model and what the chat shows (web/shared/blockwords.js), one
 // list for every chat, each with its own switch. A save says whether the open
@@ -6,6 +7,8 @@
 // started before the file existed still serves the page.
 import { t } from '/i18n.js'
 import { blockReport, normalizeBlockWords } from '/shared/blockwords.js'
+
+/** @typedef {Parameters<typeof blockReport>[2] & { target: 'prompt' | 'display' }} ReportFor */
 
 const MODE_LABEL = { remove: t`去掉`, mask: t`遮成 *`, replace: t`换成` }
 const SCOPE_LABEL = { both: t`显示和发送都改`, display: t`只改显示`, prompt: t`只改发给模型的` }
@@ -165,8 +168,8 @@ export async function openBlockWords({ api, el, toast, guard, getChat, onChanged
   const results = el('div', { class: 'bw-results' })
   function runTest() {
     const words = withDrafts()
-    const sent = blockReport(sample.value, words, { target: 'prompt' })
-    const shown = blockReport(sample.value, words, { target: 'display' })
+    const sent = blockReport(sample.value, words, /** @type {ReportFor} */ ({ target: 'prompt' }))
+    const shown = blockReport(sample.value, words, /** @type {ReportFor} */ ({ target: 'display' }))
     const out = (label, report) => el('div', { class: 'regex-out' }, [el('span', { text: report.hits ? t`${label} · 改了 ${report.hits} 处` : t`${label} · 没有改动` }), el('pre', { text: report.text || t`（空）` })])
     results.replaceChildren(...(sent.text === shown.text ? [out(t`发给模型和显示出来`, sent)] : [out(t`发给模型`, sent), out(t`显示出来`, shown)]))
   }

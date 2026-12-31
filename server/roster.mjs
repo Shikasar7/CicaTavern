@@ -77,7 +77,7 @@ export function withFormerNames(wardrobe, before) {
 
 /**
  * A cast member as a page sends them back, with what its form says nothing of kept from `before`, the saved one: 新对话
- * 默认穿 (set in the 换装间), outfits' former names, and the outfits put in since the form was read, on another device or in
+ * 默认穿 (set in the 换装间), 取景 (set in 立绘; null takes it back), outfits' former names, and the outfits put in since the form was read, on another device or in
  * another tab: `knownOutfits`, the ids the form has had, tells those from the ones taken out in it.
  */
 export function keptBeside(entry, before) {
@@ -94,6 +94,7 @@ export function keptBeside(entry, before) {
     ...entry,
     wardrobe: withFormerNames([...sent, ...since], before.wardrobe),
     ...(entry.wearStart === undefined && before.wearStart ? { wearStart: before.wearStart } : {}),
+    ...(entry.whole === undefined && typeof before.whole === 'boolean' ? { whole: before.whole } : {}),
   }
 }
 
@@ -163,8 +164,9 @@ export function cleanRoster(input) {
       ...(cleanVolume(raw.volume) !== 100 ? { volume: cleanVolume(raw.volume) } : {}),
       // How their lines are said when a reply gives no [voice:语气:] of its own ('' = as the voice says them).
       ...(cleanTone(raw.tone) ? { tone: cleanTone(raw.tone) } : {}),
-      // Drawn whole, not as a half-body sprite: a 形态 (a beast's stage), 创作角色卡 says so.
-      ...(raw.whole === true ? { whole: true } : {}),
+      // 取景: true, drawn and shown as a whole figure (a 形态, a beast's stage: 创作角色卡 says so); false, from the thighs
+      // up; none, drawn from the thighs up and shown as the picture is (web/shared/cutout.js endsAtThigh).
+      ...(typeof raw.whole === 'boolean' ? { whole: raw.whole } : {}),
     })
   }
   return out

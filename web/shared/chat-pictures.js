@@ -1,3 +1,4 @@
+// @ts-check
 // 聊天发图 (plans/73 第二版): which of the pictures in a chat the model gets. The server puts a request together by it,
 // and the page marks by it the pictures the model no longer sees, so both say the same.
 

@@ -340,6 +340,9 @@ test('card export and import: edits to its data travel with its picture, setting
   assert.equal(copy.media, undefined, 'picture settings are applied by the importing side')
   assert.deepEqual(copy.worldbookIds, [], 'worldbooks of the other device are not here')
   assert.equal(importOwnCard({ spec: 'chara_card_v2', data: { name: 'x' } }), null)
+  // What only this server says of a card is not taken from a file: 直连对话's own (it would be in no list), an install not finished.
+  const claims = importOwnCard({ format: 'agent-tavern-card', card: { name: 'x', direct: true, workshopPending: true, workshopScripts: { uses: [], hosts: ['a.example'] }, scriptsOff: true } }).card
+  assert.deepEqual([claims.direct, claims.workshopPending, claims.workshopScripts, claims.scriptsOff], [undefined, undefined, undefined, true])
   assert.throws(() => importOwnCard({ format: 'agent-tavern-card', card: { name: ' ' } }), /不完整/)
 })
 

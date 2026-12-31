@@ -1,3 +1,4 @@
+// @ts-check
 // 直连对话's file tools on the page (server/tools/index.mjs): the panel where they are turned on and the chat is given
 // folders, and the card above the input box where a change waits for the player's yes. The card is the server's to say,
 // not this page's: it is there after a reload, and on a phone.

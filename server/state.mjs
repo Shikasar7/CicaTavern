@@ -1,3 +1,4 @@
+// @ts-check
 // Game state updates written by the model at the end of a reply. Formats:
 //   <state>{ "好感": 12, "位置": "茶馆" }</state>                 JSON merge patch (null deletes)
 //   <UpdateVariable><JSONPatch>[{"op":"replace","path":"/好感","value":12}]</JSONPatch></UpdateVariable>
@@ -12,6 +13,18 @@ import YAML from 'yaml'
 import { isDescribed, splitPath, UPDATE_BLOCK, writablePath } from '../web/shared/vars.js'
 import { CHOICES_BLOCK, SELF_CHECK_BLOCK, TIME_BOX_BLOCK, foldReasoning, reasoningRegex } from '../web/shared/basic.js'
 import { FOLD_TAG } from '../web/shared/vn.js'
+
+/** @import { StateTree, VariableWrite } from '../types/chat.d.ts' */
+/** An operation of a JSON Patch as a model wrote it: only `path` is known to be text. @typedef {{ op?: unknown, path: string, from?: unknown, value?: any }} PatchOp */
+/** How a command was read, so that it runs as it was written: the operation, or the call with its arguments. @typedef {{ op: PatchOp, call?: undefined } | { op?: undefined, call: string, keys: string[], args: any[], label: string }} Exact */
+/**
+ * A command as MVU makes it: `args` the source of each argument. A card script may have changed any of it.
+ * `exact` is absent on one a script made, and on the calls MVU runs as a script's.
+ * @typedef {{ type: string, args: any[], full_match?: string, reason?: string, exact?: Exact }} Command
+ */
+/** What update blocks make of the variables; `unread`: there was one, and nothing in it could be read. @typedef {{ state: StateTree, changes: string[], unread?: boolean, readOnlyKept?: string[] }} Updated */
+/** One command of a reply, as it went (updateSteps). @typedef {{ command: Command, text: string, path: string } & ({ did: 'set' } | { did: 'idle', why: string } | { did: 'new', added: string, group: boolean })} UpdateStep */
+/** Where a literal is being read. @typedef {{ src: string, pos: number }} Reader */
 
 const HIDDEN_BLOCKS = [
   // Reasoning in its own tag (<thinking>, <思考>…): folded on the page, not story for summaries or pictures. First, so
@@ -32,7 +45,7 @@ const HIDDEN_BLOCKS = [
 // one would be read as a whole one.
 const OPEN_BLOCK = new RegExp(`<(state|update(?:variable)?|time_box|choices|self_check|judge|${FOLD_TAG})>(?![\\s\\S]*</\\1>)[\\s\\S]*$`, 'i')
 
-/** A reply that stopped partway, without what it was in the middle of: a block, a template, a tag or a speaker's mark. */
+/** A reply that stopped partway, without what it was in the middle of: a block, a template, a tag or a speaker's mark. @param {unknown} text */
 export function withoutOpenEnd(text) {
   return String(text ?? '')
     .replace(OPEN_BLOCK, '')
@@ -41,8 +54,11 @@ export function withoutOpenEnd(text) {
     .trimEnd()
 }
 
-/** Reply text as shown to the player when the card has no display regex: bookkeeping removed. */
-/** @param reasoningTags - the reply's own thinking tags (a preset's custom reasoning format, plans/58), besides FOLD_TAG's. */
+/**
+ * Reply text as shown to the player when the card has no display regex: bookkeeping removed.
+ * @param {unknown} text
+ * @param {string[]} [reasoningTags] - the reply's own thinking tags (a preset's custom reasoning format, plans/58), besides FOLD_TAG's.
+ */
 export function displayText(text, reasoningTags = []) {
   let out = String(text ?? '')
   // A reply's own tags by their nesting, and one never closed to the end (shared/basic.js reasoningSpans, as the page folds them).
@@ -53,7 +69,9 @@ export function displayText(text, reasoningTags = []) {
 
 /**
  * What the update blocks in `text` make of `state`.
- * @returns { state, changes }, and `unread: true` when the reply has an update block and nothing in it could be read.
+ * @param {StateTree | null | undefined} state
+ * @param {string} text
+ * @returns {Updated} { state, changes }, and `unread: true` when the reply has an update block and nothing in it could be read.
  */
 export function applyStateUpdates(state, text) {
   const read = readUpdates(state, text)
@@ -62,29 +80,35 @@ export function applyStateUpdates(state, text) {
 }
 
 // MVU's names for what a JSON Patch operation does (its commands, as card scripts see them at COMMAND_PARSED).
+/** @type {Record<string, string>} */
 const COMMAND_OF = { replace: 'set', delta: 'add', add: 'insert', insert: 'insert', remove: 'delete', move: 'move', copy: 'copy' }
 // The calls an update block may write, as MVU's classic syntax has them.
 const CALLS = /_\.(set|add|insert|assign|remove|unset|delete)\s*\(([\s\S]*?)\)\s*;/g
 // MVU's names for the calls a reply writes other than _.set and _.add.
+/** @type {Record<string, string>} */
 const CALL_OF = { insert: 'insert', assign: 'insert', remove: 'delete', unset: 'delete', delete: 'delete' }
 
 /**
  * A reply's update blocks read the way MVU reads them, without running them yet: card scripts may change the
  * commands in between (card-scripts.mjs, MVU's COMMAND_PARSED), then applyCommands runs them.
- * @returns { state, commands, changes, unread }: `state` a copy of `state` with the reply's <state> patches merged in
+ * @param {StateTree | null | undefined} state
+ * @param {string} text
+ * @returns {{ state: StateTree, commands: Command[], changes: string[], unread: boolean }} `state` a copy of `state` with the reply's <state> patches merged in
  *   (they are no MVU commands), `changes` what those patches set; each command is { type, args, full_match, reason }
  *   as MVU makes it (args are the source of each argument), with `exact` (not enumerable): the operation as read,
  *   run as it was when a script left the command alone.
  */
 export function readUpdates(state, text) {
   let next = structuredClone(state ?? {})
+  /** @type {string[]} */
   const changes = []
+  /** @type {Command[]} */
   const commands = []
   let wrote = false
   let read = false
-  const command = (type, args, fullMatch, exact) => Object.defineProperty({ type, args, full_match: fullMatch, reason: '' }, 'exact', { value: exact })
+  const command = (/** @type {string} */ type, /** @type {any[]} */ args, /** @type {string} */ fullMatch, /** @type {Exact} */ exact) => Object.defineProperty({ type, args, full_match: fullMatch, reason: '' }, 'exact', { value: exact })
   const blocks = [...String(text ?? '').matchAll(UPDATE_BLOCK)]
-  const isState = match => match[1].toLowerCase() === 'state'
+  const isState = (/** @type {RegExpMatchArray} */ match) => match[1].toLowerCase() === 'state'
   // <state> patches first, then MVU's updates.
   for (const match of blocks.filter(isState)) {
     const patch = parseLoose(match[2])
@@ -101,7 +125,7 @@ export function readUpdates(state, text) {
       for (const op of ops) {
         if (!op || typeof op !== 'object' || typeof op.path !== 'string') continue
         const args = op.op === 'move' || op.op === 'copy' ? [String(op.from ?? ''), op.path] : op.op === 'remove' ? [op.path] : [op.path, JSON.stringify(op.value ?? null)]
-        commands.push(command(COMMAND_OF[op.op] ?? String(op.op), args, JSON.stringify(op), { op }))
+        commands.push(command(COMMAND_OF[/** @type {string} */ (op.op)] ?? String(op.op), args, JSON.stringify(op), { op }))
       }
     }
     for (const call of body.matchAll(CALLS)) {
@@ -127,7 +151,9 @@ export function readUpdates(state, text) {
 
 /**
  * `commands` (readUpdates, maybe changed by card scripts) run on a copy of `state`.
- * @returns { state, changes }: `changes` the paths they set.
+ * @param {StateTree | null | undefined} state
+ * @param {Command[]} commands
+ * @returns {{ state: StateTree, changes: string[] }} `changes` the paths they set.
  */
 export function applyCommands(state, commands) {
   const next = structuredClone(state ?? {})
@@ -137,13 +163,16 @@ export function applyCommands(state, commands) {
 /**
  * 这轮变量没更新上 (turn-vars.mjs): a reply's update read as the turn reads it, then run one command at a time from
  * `state`, to tell which of them did nothing and which wrote a variable the state did not have.
- * @returns { lost, steps }: `lost` the text of each piece that could not be read ('' for an operation of a broken
+ * @param {StateTree | null | undefined} state
+ * @param {string} text
+ * @returns {{ lost: string[], steps: UpdateStep[] }} `lost` the text of each piece that could not be read ('' for an operation of a broken
  *   patch, which cannot be cut out of it); `steps` one per command, in order: { command, text, path, did, why, added,
  *   group }. `did` is 'set', 'idle' (it changed nothing; `why` says what stopped it: 'missing', 'notNumber', 'noFrom',
  *   'nothing') or 'new' (`added` the first key of its path the state did not have; `group` whether that key went into
  *   a list, or a set of like objects such as one per character, where new keys come and go).
  */
 export function updateSteps(state, text) {
+  /** @type {string[]} */
   const lost = []
   for (const match of [...String(text ?? '').matchAll(UPDATE_BLOCK)]) {
     if (match[1].toLowerCase() === 'state') continue
@@ -163,9 +192,9 @@ export function updateSteps(state, text) {
   }
   const read = readUpdates(state, text)
   const next = read.state
-  const steps = read.commands.map(command => {
+  const steps = read.commands.map(/** @returns {UpdateStep} */ command => {
     const keys = commandKeys(command)
-    const kind = command.exact?.op?.op ?? command.exact?.call ?? command.type
+    const kind = /** @type {string} */ (command.exact?.op?.op ?? command.exact?.call ?? command.type)
     const base = { command, text: String(command.full_match ?? ''), path: keys.join('.') }
     if (!keys.length) return { ...base, did: 'idle', why: 'nothing' }
     const known = keys.findIndex((_, at) => readRaw(next, keys.slice(0, at + 1)) === undefined)
@@ -183,7 +212,7 @@ export function updateSteps(state, text) {
   return { lost, steps }
 }
 
-/** The keys a command (readUpdates) writes to: a move's or copy's the place it puts the value. */
+/** The keys a command (readUpdates) writes to: a move's or copy's the place it puts the value. @param {Command} command @returns {string[]} */
 function commandKeys(command) {
   if (command?.exact?.op) return statKeys(command.exact.op.path)
   if (command?.exact?.call) return command.exact.keys
@@ -192,7 +221,7 @@ function commandKeys(command) {
   return typeof at === 'string' ? statKeys(at) : []
 }
 
-/** A list, or an object of two or more objects (one per character, item, place…): new keys there are new entries. */
+/** A list, or an object of two or more objects (one per character, item, place…): new keys there are new entries. @param {any} holder */
 function isGroup(holder) {
   if (Array.isArray(holder)) return true
   if (!holder || typeof holder !== 'object') return false
@@ -200,8 +229,9 @@ function isGroup(holder) {
   return values.length >= 2 && values.every(value => value && typeof value === 'object' && !Array.isArray(value) && !isDescribed(value))
 }
 
-/** Runs `commands` on `next` itself. → the paths they set. */
+/** Runs `commands` on `next` itself. → the paths they set. @param {StateTree} next @param {Command[] | null | undefined} commands */
 function runCommands(next, commands) {
+  /** @type {string[]} */
   const changes = []
   for (const command of commands ?? []) {
     const exact = command?.exact
@@ -227,7 +257,7 @@ function runCommands(next, commands) {
   return changes
 }
 
-/** One argument of a command a card script wrote or changed: JSON, a JS literal, else the text as it is. */
+/** One argument of a command a card script wrote or changed: JSON, a JS literal, else the text as it is. @param {any} source @returns {any} */
 function argValue(source) {
   if (typeof source !== 'string') return source
   const text = source.trim()
@@ -247,11 +277,13 @@ function argValue(source) {
  * A command in MVU's own shape, as a card script made or changed it: set, add, insert (assign), delete (remove),
  * move and copy, with MVU's arguments (_.set takes the new value last, insert and delete may name a key).
  * → the path it set, or null.
+ * @param {StateTree} next @param {Command} command
+ * @returns {string | null}
  */
 function runScriptCommand(next, command) {
   if (!command || typeof command !== 'object' || !Array.isArray(command.args)) return null
   const values = command.args.map(argValue)
-  const keysOf = value => (typeof value === 'string' ? statKeys(value) : [])
+  const keysOf = (/** @type {any} */ value) => (typeof value === 'string' ? statKeys(value) : [])
   const keys = keysOf(values[0])
   if (!keys.length) return null
   const label = keys.join('.')
@@ -282,7 +314,7 @@ function runScriptCommand(next, command) {
       const target = readRaw(next, keys)
       // A list loses the item named (or at the index given); anything else the key.
       if (Array.isArray(target)) {
-        const found = typeof values[1] === 'number' ? values[1] : target.findIndex(item => JSON.stringify(item) === JSON.stringify(values[1]))
+        const found = typeof values[1] === 'number' ? values[1] : target.findIndex((/** @type {any} */ item) => JSON.stringify(item) === JSON.stringify(values[1]))
         return found >= 0 && found < target.length && removePath(next, [...keys, String(found)]) ? label : null
       }
       return removePath(next, [...keys, String(values[1])]) ? label : null
@@ -295,13 +327,17 @@ function runScriptCommand(next, command) {
   }
 }
 
-const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const isPlainObject = (/** @type {any} */ value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /**
  * Variable writes from templates (template.mjs diffWrites: replace/remove on
  * JSON-pointer paths) played back on a copy of `state`. Values land as written:
  * no `stat_data` prefix to drop and no old-MVU value slot, since the paths come
  * from the state itself.
+ * @param {StateTree | null | undefined} state
+ * @param {VariableWrite[] | null | undefined} writes
+ * @param {((write: VariableWrite, next: StateTree, keys: string[]) => any) | null} [resolveReplacement] - what to put there instead of a replacement's own value.
+ * @returns {StateTree}
  */
 export function applyWrites(state, writes, resolveReplacement = null) {
   if (!Array.isArray(writes) || !writes.length) return state ?? {}
@@ -314,7 +350,7 @@ export function applyWrites(state, writes, resolveReplacement = null) {
       if (write.op === 'replace' && write.value && typeof write.value === 'object' && !Array.isArray(write.value)) next = structuredClone(write.value)
       continue
     }
-    const last = keys.at(-1)
+    const last = /** @type {string} */ (keys.at(-1))
     if (write.op === 'remove') {
       const parent = readRaw(next, keys.slice(0, -1))
       if (parent !== null && typeof parent === 'object') delete parent[last]
@@ -329,23 +365,25 @@ export function applyWrites(state, writes, resolveReplacement = null) {
 /**
  * What turned `before` into `after`, as writes applyWrites plays back (a top-level key replaced or removed): how a
  * change made outside the update blocks (a card script at a turn's start) is kept with the turn and played back.
+ * @param {StateTree | null | undefined} before @param {StateTree | null | undefined} after
  */
 export function stateWrites(before, after) {
-  const pointer = key => `/${String(key).replace(/~/g, '~0').replace(/\//g, '~1')}`
+  const pointer = (/** @type {string} */ key) => `/${String(key).replace(/~/g, '~0').replace(/\//g, '~1')}`
   const was = before ?? {}
   const now = after ?? {}
+  /** @type {VariableWrite[]} */
   const writes = []
   for (const [key, value] of Object.entries(now)) if (JSON.stringify(value) !== JSON.stringify(was[key])) writes.push({ op: 'replace', path: pointer(key), value: structuredClone(value) })
   for (const key of Object.keys(was)) if (!Object.hasOwn(now, key)) writes.push({ op: 'remove', path: pointer(key) })
   return writes
 }
 
-/** The variables template writes touch, as dotted paths (for a turn's stateChanges). */
+/** The variables template writes touch, as dotted paths (for a turn's stateChanges). @param {VariableWrite[] | null | undefined} writes */
 export function writeLabels(writes) {
   return (Array.isArray(writes) ? writes : []).map(write => splitPath(write?.path ?? '').join('.')).filter(Boolean)
 }
 
-/** JSON first; YAML accepts the trailing commas and single quotes models sometimes write. */
+/** JSON first; YAML accepts the trailing commas and single quotes models sometimes write. @param {unknown} text @returns {any} */
 function parseLoose(text) {
   const source = String(text ?? '').trim()
   try {
@@ -362,6 +400,7 @@ function parseLoose(text) {
 /**
  * A `"` inside a string that nothing valid could follow is part of the text, as is a line break:
  * what models leave unescaped in the story text they put in a value.
+ * @param {string} source
  */
 function mendStrings(source) {
   let out = ''
@@ -390,10 +429,13 @@ const CLOSER = { '{': '}', '[': ']' }
 
 /**
  * Brackets in `text` from `from`, outside its strings.
- * @returns { end, kept, wanted, inString }: `end` just past the one closing the first (-1 when none does);
+ * @param {string} text
+ * @param {number} [from]
+ * @returns {{ end: number, kept: string, wanted: string[], inString: boolean }} `end` just past the one closing the first (-1 when none does);
  *   `kept` the text without closers that close nothing; `wanted` the closers it still needs, innermost last.
  */
 function balance(text, from = 0) {
+  /** @type {string[]} */
   const wanted = []
   let kept = ''
   let end = -1
@@ -420,9 +462,11 @@ function balance(text, from = 0) {
   return { end, kept, wanted, inString }
 }
 
+/** @param {any} value @returns {value is PatchOp} */
 const isOp = value => value !== null && typeof value === 'object' && typeof value.op === 'string' && typeof value.path === 'string'
 const OP_START = /\{\s*"(?:op|path)"\s*:/g
 
+/** @param {string} text @param {number} from */
 function nextOp(text, from) {
   OP_START.lastIndex = from
   return OP_START.exec(text)?.index ?? -1
@@ -432,12 +476,15 @@ function nextOp(text, from) {
  * The operations that can be read in a patch that does not parse as a whole, each on its own: a stray or
  * missing bracket in one (measured: about one patch in twelve) costs that one at most, not the turn's whole
  * update. An operation cut off by the end of a reply is left out, not guessed at.
+ * @param {string} source
+ * @returns {any[]}
  */
 function salvagePatch(source) {
   const text = mendStrings(source)
   const mended = parseLoose(text)
   if (Array.isArray(mended)) return mended
   const finished = text.trimEnd().endsWith(']')
+  /** @type {PatchOp[]} */
   const ops = []
   for (let start = nextOp(text, 0); start >= 0;) {
     const { end } = balance(text, start)
@@ -458,13 +505,13 @@ function salvagePatch(source) {
   return ops
 }
 
-/** The text of each JSON Patch array inside an update block: <JSONPatch> tags (a cut-off reply may not close them), else a bare top-level array. */
+/** The text of each JSON Patch array inside an update block: <JSONPatch> tags (a cut-off reply may not close them), else a bare top-level array. @param {string} body */
 function patchSources(body) {
   const tagged = [...body.matchAll(/<JSONPatch>([\s\S]*?)(?:<\/JSONPatch>|$)/gi)].map(m => m[1])
   return tagged.length ? tagged : (/^\s*\[[\s\S]*\]\s*$/m.test(body) ? [body.slice(body.indexOf('['), body.lastIndexOf(']') + 1)] : [])
 }
 
-/** Every JSON Patch array inside an update block: <JSONPatch> tags (a cut-off reply may not close them), else a bare top-level array. */
+/** Every JSON Patch array inside an update block: <JSONPatch> tags (a cut-off reply may not close them), else a bare top-level array. @param {string} body @returns {any[][]} */
 function jsonPatches(body) {
   return patchSources(body).flatMap(source => {
     const whole = parseLoose(source)
@@ -477,7 +524,9 @@ function jsonPatches(body) {
 /**
  * Apply one RFC 6902 operation (plus MVU's `delta` and `insert`) to `root`.
  * Paths are JSON Pointers relative to the state; a leading `/stat_data` is accepted.
- * @returns the path that changed, or null.
+ * @param {StateTree} root
+ * @param {PatchOp} op
+ * @returns {string | null} the path that changed, or null.
  */
 function applyPatchOp(root, op) {
   if (!op || typeof op !== 'object' || typeof op.path !== 'string') return null
@@ -514,6 +563,7 @@ function applyPatchOp(root, op) {
 /**
  * Path keys relative to the state; a leading `stat_data` (as cards often write) is dropped. None for a
  * path that reaches a prototype (`__proto__`…): model output and card scripts must not change the server's objects.
+ * @param {string} path
  */
 function statKeys(path) {
   const keys = splitPath(path)
@@ -521,7 +571,9 @@ function statKeys(path) {
   return writablePath(keys) ? keys : []
 }
 
+/** @param {any} target @param {Record<string, any>} patch */
 function mergePatch(target, patch) {
+  /** @type {Record<string, any>} */
   const out = target && typeof target === 'object' && !Array.isArray(target) ? { ...target } : {}
   for (const [key, value] of Object.entries(patch)) {
     if (!writablePath([key])) continue
@@ -534,6 +586,7 @@ function mergePatch(target, patch) {
 
 
 // The state's own values only, never what objects inherit (toString…).
+/** @param {any} object @param {string[]} keys @returns {any} */
 function readRaw(object, keys) {
   let cursor = object
   for (const key of keys) {
@@ -543,12 +596,13 @@ function readRaw(object, keys) {
   return cursor
 }
 
+/** @param {any} object @param {string[]} keys @returns {any} */
 function readValue(object, keys) {
   const value = readRaw(object, keys)
   return isDescribed(value) ? value[0] : value
 }
 
-/** Parent container of the last key, creating plain objects on the way. */
+/** Parent container of the last key, creating plain objects on the way. @param {any} object @param {string[]} keys @returns {any} */
 function parentOf(object, keys) {
   let cursor = object
   for (const key of keys.slice(0, -1)) {
@@ -561,11 +615,15 @@ function parentOf(object, keys) {
 /**
  * 只读变量: a reply's update with what the card marks read-only (paths) put back as it was before the reply.
  * One the state did not have yet may still be written once (a chat from before the card had it).
- * @param updated - { state, changes, … } as applyStateUpdates gives it. → the same, with `readOnlyKept`: the paths put back.
+ * @param {StateTree | null | undefined} before
+ * @param {Updated} updated - { state, changes, … } as applyStateUpdates gives it. → the same, with `readOnlyKept`: the paths put back.
+ * @param {string[] | null | undefined} paths
+ * @returns {Updated}
  */
 export function keepReadOnly(before, updated, paths) {
   if (!Array.isArray(paths) || !paths.length || !updated?.state) return updated
-  const read = (root, keys) => keys.reduce((at, key) => (at === null || typeof at !== 'object' ? undefined : at[key]), root)
+  const read = (/** @type {any} */ root, /** @type {string[]} */ keys) => keys.reduce((/** @type {any} */ at, key) => (at === null || typeof at !== 'object' ? undefined : at[key]), root)
+  /** @type {string[]} */
   const kept = []
   let state = updated.state
   for (const path of paths) {
@@ -580,7 +638,7 @@ export function keepReadOnly(before, updated, paths) {
       if (at[key] === null || typeof at[key] !== 'object') at[key] = {}
       at = at[key]
     }
-    at[keys.at(-1)] = structuredClone(was)
+    at[/** @type {string} */ (keys.at(-1))] = structuredClone(was)
     kept.push(path)
   }
   if (!kept.length) return updated
@@ -588,14 +646,15 @@ export function keepReadOnly(before, updated, paths) {
   return { ...updated, state, changes: (updated.changes ?? []).filter(change => !named.has(change)), readOnlyKept: kept }
 }
 
-/** `value` at a dotted path of `state`, the objects on the way made as needed; a path that is not a variable's is left. */
+/** `value` at a dotted path of `state`, the objects on the way made as needed; a path that is not a variable's is left. @param {StateTree} state @param {string} path @param {any} value */
 export function setStatePath(state, path, value) {
   const keys = splitPath(path)
   if (writablePath(keys)) setPath(state, keys, value)
 }
 
-/** The paths in `written` that `kept` no longer has (variable rules drop what they do not name), the shortest of each. */
+/** The paths in `written` that `kept` no longer has (variable rules drop what they do not name), the shortest of each. @param {any} written @param {any} kept @param {string[]} [keys] @returns {string[]} */
 export function lostPaths(written, kept, keys = []) {
+  /** @type {string[]} */
   const lost = []
   for (const [key, value] of Object.entries(written ?? {})) {
     if (key.startsWith('$')) continue
@@ -606,6 +665,7 @@ export function lostPaths(written, kept, keys = []) {
   return lost
 }
 
+/** @param {any} object @param {string[]} keys @param {any} value */
 function setPath(object, keys, value) {
   const last = keys.at(-1)
   if (last === undefined) return false
@@ -615,6 +675,7 @@ function setPath(object, keys, value) {
   return true
 }
 
+/** @param {any} object @param {string[]} keys @param {any} value */
 function insertPath(object, keys, value) {
   const last = keys.at(-1)
   if (last === undefined) return false
@@ -622,11 +683,11 @@ function insertPath(object, keys, value) {
   // one with what was there: as an object, each later add would overwrite its one key "-" and the earlier item be lost.
   if (last === '-' && keys.length > 1) {
     const holder = parentOf(object, keys.slice(0, -1))
-    const was = holder[keys.at(-2)]
+    const was = holder[/** @type {string} */ (keys.at(-2))]
     const earlier = was && typeof was === 'object' && !Array.isArray(was) && Object.keys(was).join() === '-' ? [was['-']] : null
-    if (was === undefined || was === null) holder[keys.at(-2)] = []
-    else if (earlier) holder[keys.at(-2)] = earlier
-    else if (typeof was !== 'object') holder[keys.at(-2)] = [was]
+    if (was === undefined || was === null) holder[/** @type {string} */ (keys.at(-2))] = []
+    else if (earlier) holder[/** @type {string} */ (keys.at(-2))] = earlier
+    else if (typeof was !== 'object') holder[/** @type {string} */ (keys.at(-2))] = [was]
   }
   const parent = parentOf(object, keys)
   if (Array.isArray(parent)) {
@@ -639,6 +700,7 @@ function insertPath(object, keys, value) {
   return true
 }
 
+/** @param {any} object @param {string[]} keys */
 function removePath(object, keys) {
   const last = keys.at(-1)
   if (last === undefined) return false
@@ -649,9 +711,10 @@ function removePath(object, keys) {
   return true
 }
 
-/** Parse a comma-separated list of JS literals (strings, numbers, bools, null, arrays, objects). */
+/** Parse a comma-separated list of JS literals (strings, numbers, bools, null, arrays, objects). @param {string} source */
 export function parseArgs(source) {
   const p = { src: withoutComments(source), pos: 0 }
+  /** @type {any[]} */
   const values = []
   skip(p)
   while (p.pos < p.src.length) {
@@ -667,7 +730,7 @@ export function parseArgs(source) {
   return values
 }
 
-/** `//` comments to the end of their line taken out, those inside a string ('https://…') left in it. */
+/** `//` comments to the end of their line taken out, those inside a string ('https://…') left in it. @param {string} source */
 function withoutComments(source) {
   let out = ''
   let quote = ''
@@ -688,23 +751,25 @@ function withoutComments(source) {
   return out
 }
 
+/** @param {Reader} p */
 function skip(p) {
   while (/\s/.test(p.src[p.pos] ?? '')) p.pos++
 }
 
+/** @param {Reader} p @returns {any} */
 function parseValue(p) {
   skip(p)
   const ch = p.src[p.pos]
   if (ch === '"' || ch === "'" || ch === '`') return parseString(p, ch)
-  if (ch === '[') return parseList(p, ']', () => parseValue(p), [], (acc, v) => acc.push(v))
+  if (ch === '[') return parseList(p, ']', () => parseValue(p), /** @type {any[]} */ ([]), (acc, v) => acc.push(v))
   if (ch === '{') {
-    return parseList(p, '}', () => {
+    return parseList(p, '}', /** @returns {[string, any]} */ () => {
       const q = p.src[p.pos]
       const key = q === '"' || q === "'" ? parseString(p, q) : parseIdent(p)
       skip(p)
       if (p.src[p.pos++] !== ':') throw new Error('expected :')
       return [key, parseValue(p)]
-    }, {}, (acc, [k, v]) => { acc[k] = v })
+    }, /** @type {Record<string, any>} */ ({}), (acc, [k, v]) => { acc[k] = v })
   }
   const word = /^(true|false|null|undefined)\b/i.exec(p.src.slice(p.pos))
   if (word) {
@@ -717,6 +782,7 @@ function parseValue(p) {
   throw new Error(`unexpected token at ${p.pos}`)
 }
 
+/** @param {Reader} p @returns {number} */
 function parseSum(p) {
   let value = parseProduct(p)
   for (skip(p); p.src[p.pos] === '+' || p.src[p.pos] === '-'; skip(p)) {
@@ -727,6 +793,7 @@ function parseSum(p) {
   return value
 }
 
+/** @param {Reader} p @returns {number} */
 function parseProduct(p) {
   let value = parseFactor(p)
   for (skip(p); p.src[p.pos] === '*' || p.src[p.pos] === '/' || p.src[p.pos] === '%'; skip(p)) {
@@ -738,6 +805,7 @@ function parseProduct(p) {
   return value
 }
 
+/** @param {Reader} p @returns {number} */
 function parseFactor(p) {
   skip(p)
   const ch = p.src[p.pos]
@@ -759,6 +827,11 @@ function parseFactor(p) {
   return Number(number[0])
 }
 
+/**
+ * A list or an object, put together in `acc`.
+ * @template A, V
+ * @param {Reader} p @param {string} close @param {() => V} item @param {A} acc @param {(acc: A, value: V) => unknown} add
+ */
 function parseList(p, close, item, acc, add) {
   p.pos++
   skip(p)
@@ -786,6 +859,7 @@ const IDENT = (() => {
   }
 })()
 
+/** @param {Reader} p */
 function parseIdent(p) {
   const m = IDENT.exec(p.src.slice(p.pos))
   if (!m) throw new Error('expected key')
@@ -793,6 +867,7 @@ function parseIdent(p) {
   return m[0]
 }
 
+/** @param {Reader} p @param {string} quote */
 function parseString(p, quote) {
   p.pos++
   let out = ''

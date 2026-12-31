@@ -1,3 +1,4 @@
+// @ts-check
 // The regexes a card, a preset or a lorebook brings run here with a bound on
 // their time. One that backtracks without end (/^(a+)+$/ on a long run of a's)
 // held the whole server, every chat and the phone app, until it was killed.
@@ -25,12 +26,14 @@ const slow = new Set() // patterns that ran past the deadline
 const found = new Map()
 const FOUND_CHARS = 4_000_000
 let foundChars = 0
+/** @type {ReturnType<typeof startRunner> | null} */
 let runner = null // { worker, port, signal }
+/** @type {(regex: RegExp) => void} */
 let report = () => {}
 
 const keyOf = regex => `${regex.flags}/${regex.source}`
 
-/** `fn(regex)` for each pattern left out for running too long (the error log, server/http.mjs). */
+/** `fn(regex)` for each pattern left out for running too long (the error log, server/http.mjs). @param {(regex: RegExp) => void} fn */
 export function onSlowPattern(fn) {
   report = fn
 }

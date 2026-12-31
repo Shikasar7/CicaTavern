@@ -1,3 +1,4 @@
+// @ts-check
 // 工坊成就徽章 (the user, 2026-12-10: 「让成就有自己的图标 漂亮一些 可以像徽章一样在主页编辑展示」): each achievement's badge,
 // drawn here as SVG (no picture is fetched), the shelf of up to six on an author's page, one looked at closely, and the
 // window the author chooses and orders theirs in. A level is no badge. An achievement this app does not know (a newer
@@ -115,6 +116,7 @@ export function shownBadges(who) {
   return codes.filter(code => isBadge(code) && achievements.some(one => one.code === code)).slice(0, MAX_BADGES)
 }
 
+/** @typedef {{ itemOf?: (achievement: any) => { text: string, id: string | null } | null, openItem?: (id: string) => void }} BadgePlaces */
 /**
  * @param el, toast, guard - the page's. Where an achievement names an item: `itemOf(achievement)` → { text, id } or null
  *   (workshop-community.js achievementItem; no id: named, not opened), `openItem(id)` shows it.
@@ -134,7 +136,11 @@ export function initBadges({ el, toast, guard }) {
     return box
   }
 
-  /** One looked at closely: its name, how it is got, when, and the item it is about when that may be named. */
+  /**
+   * One looked at closely: its name, how it is got, when, and the item it is about when that may be named.
+   * @param one
+   * @param {{ item?: { text: string, id: string | null } | null, openItem?: (id: string) => void }} [about]
+   */
   function look(one, { item = null, openItem = () => {} } = {}) {
     const { name, about } = badgeWords(one.code, one)
     const box = el('dialog', { class: 'dialog ws-choice ws-medal-card', 'aria-label': name })
@@ -151,7 +157,11 @@ export function initBadges({ el, toast, guard }) {
     show(box)
   }
 
-  /** The shelf: up to six in one row, each opening its card. Nothing when there are none to show. */
+  /**
+   * The shelf: up to six in one row, each opening its card. Nothing when there are none to show.
+   * @param who
+   * @param {BadgePlaces} [places]
+   */
   function shelf(who, { itemOf = () => null, openItem } = {}) {
     const codes = shownBadges(who)
     if (!codes.length) return null
@@ -162,7 +172,11 @@ export function initBadges({ el, toast, guard }) {
     }))
   }
 
-  /** Every achievement, one a line: its badge, name, item and date; a level only its words, as ever. */
+  /**
+   * Every achievement, one a line: its badge, name, item and date; a level only its words, as ever.
+   * @param {any[]} achievements
+   * @param {BadgePlaces} [places]
+   */
   function list(achievements, { itemOf = () => null, openItem } = {}) {
     return el('ul', { class: 'ws-achievement-list' }, achievements.map(one => {
       const item = itemOf(one)

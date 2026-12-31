@@ -1,3 +1,4 @@
+// @ts-check
 // 选文件更新 (plans/44 第二节 6): a file put over the thing here a work was published from, what it was kept, so its next
 // 发布 is one page away; or, when that thing is not on this device, put in and joined to the work's record. And the one
 // way a thing here is replaced by a file with its old self kept, for this and for 采纳 (proposals.mjs).
@@ -13,7 +14,7 @@ const KEPT = 3
 
 /** What a kind is called in a refusal. */
 const named = kind => ({
-  card: msg`角色卡`, preset: msg`预设`, style: msg`文风`, worldbook: msg`世界书`, regex: msg`正则集`, palette: msg`界面配色`, theme: msg`主题`, look: msg`状态栏外观`, genre: msg`题材包`, plugin: msg`插件`, mod: msg`mod`,
+  card: msg`角色卡`, preset: msg`预设`, style: msg`文风`, worldbook: msg`世界书`, regex: msg`正则集`, palette: msg`界面配色`, theme: msg`主题`, look: msg`状态栏外观`, genre: msg`题材包`, plugin: msg`插件`, mod: msg`mod`, extension: msg`扩展`,
   bundle: msg`整合包`, 'author-key': msg`作者钥匙`, providers: msg`供应商文件`, backup: msg`备份`, scripts: msg`酒馆助手脚本`, story: msg`剧情存档`, submission: msg`投稿文件`, plot: msg`剧本`,
 }[kind] ?? null)
 
@@ -45,6 +46,7 @@ export function createFileUpdates({ root, publisher, existsOf, labelOf, backupOf
     if (file.pack) return 'card'
     const name = String(file.filename ?? '')
     if (/\.png$/i.test(name)) return 'card'
+    if (/\.cicaext$/i.test(name)) return 'extension'
     const text = Buffer.from(String(file.data ?? ''), 'base64').toString('utf8').replace(/^\uFEFF/, '')
     let json
     try {
@@ -78,6 +80,6 @@ export function createFileUpdates({ root, publisher, existsOf, labelOf, backupOf
       ? await replaceLocal({ type, record, file, stamp, keep: KEPT, dir: path.join(root, 'workshop', 'update-backups', itemId), backupOf, put, publisher })
       : await put(type, file, null)
     if (!here) await publisher.relink({ type, localId: done.localId, itemId })
-    return { type, localId: done.localId, label: done.label, ...(seen.problems ? { problems: seen.problems } : {}), version: type === 'plugin' ? '' : versionIn(seen.name) || versionIn(filename) }
+    return { type, localId: done.localId, label: done.label, ...(seen.problems ? { problems: seen.problems } : {}), version: ['plugin', 'extension'].includes(type) ? '' : versionIn(seen.name) || versionIn(filename) }
   }
 }

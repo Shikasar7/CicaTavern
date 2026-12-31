@@ -51,14 +51,19 @@ test('quota is shared, legacy remains capped, revoke keeps data and permits dele
   const admin = (op, expanded) => storage.plugin('p', null, { op, expanded }, { admin: true })
   const put = key => storage.plugin('p', 'a', { op: 'write', entries: [[key, 'x'.repeat(50_000)]] })
   await storage.change(owner, [{ key: 'old', value: 'y'.repeat(449_990) }])
+  // The rest of the room as it comes, but for less than one of these.
+  const others = Array.from({ length: 91 }, (_, n) => [`fill${n}`, 'x'.repeat(49_950)])
+  await storage.takeRows(owner, 'z', { rows: Object.fromEntries(others) }, { check: () => true })
+  const before = (await admin('usage')).batch
   const outcomes = await Promise.allSettled([put('a'), put('b')])
   assert.ok(outcomes.every(o => o.status === 'rejected'))
-  assert.equal((await admin('usage')).batch, 0)
-  assert.equal((await admin('grant', true)).limit, 5_000_000)
+  assert.equal((await admin('usage')).batch, before)
+  assert.equal((await admin('usage')).limit, 5_000_000)
+  assert.equal((await admin('grant', true)).limit, 10_000_000)
   await Promise.all([put('a'), put('b')])
   assert.ok((await storage.change(owner, [{ key: 'extra', value: 'x'.repeat(51_000) }])).refused)
   assert.equal((await admin('grant', false)).readOnly, true)
-  assert.equal((await admin('export')).rows.length, 2)
+  assert.equal((await admin('export')).rows.length, 93)
   await assert.rejects(put('c'))
   assert.ok((await storage.change(owner, [{ key: 'extra', value: '1' }])).refused)
   assert.equal((await storage.plugin('p', 'a', { op: 'read' })).entries.length, 1)
@@ -69,13 +74,13 @@ test('quota is shared, legacy remains capped, revoke keeps data and permits dele
 
 test('the expanded ceiling is per plugin across chats, inclusive, and a failed write cannot evict data', async () => {
   const { operate } = await import('../server/plugin-storage.mjs')
-  const rows = Array.from({ length: 80 }, (_, n) => ['old-chat', String(n), 'x'.repeat(62_000)])
+  const rows = Array.from({ length: 161 }, (_, n) => ['old-chat', String(n), 'x'.repeat(62_000)])
   const state = { expanded: true, rows, revision: 'a' }
-  const run = entries => operate(state, 2, 500_000, 'new-chat', { op: 'write', entries }, false)
+  const run = entries => operate(state, 2, 'new-chat', { op: 'write', entries }, false)
   const spare = run([['new', '']]).result.remaining
-  assert.equal(run([['new', 'y'.repeat(spare)]]).result.used, 5_000_000)
-  assert.throws(() => run([['new', 'y'.repeat(spare + 1)]]), /5000001/)
-  assert.equal(state.rows.length, 80)
+  assert.equal(run([['new', 'y'.repeat(spare)]]).result.used, 10_000_000)
+  assert.throws(() => run([['new', 'y'.repeat(spare + 1)]]), /10000001/)
+  assert.equal(state.rows.length, 161)
   assert.equal(state.revision, 'a')
 })
 
@@ -137,7 +142,7 @@ test('each refusal of a batch carries a code a plugin can tell apart', async t =
   const code = async asked => asked.then(() => null, error => error.storageCode)
   await request('write', { entries: [['k', 'v']] })
   assert.equal(await code(request('write', { entries: [['k', 'w']], revision: 'stale' })), 'conflict')
-  assert.equal(await code(request('write', { entries: [['big', 'x'.repeat(60_000)]] }).then(() => Promise.all(Array.from({ length: 9 }, (_, i) => request('write', { entries: [[`big${i}`, 'x'.repeat(60_000)]] }))))), 'quota')
+  assert.equal(await code(request('write', { entries: [['big', 'x'.repeat(60_000)]] }).then(() => Promise.all(Array.from({ length: 84 }, (_, i) => request('write', { entries: [[`big${i}`, 'x'.repeat(60_000)]] }))))), 'quota')
   assert.equal(await code(request('write', { entries: [['k', 1]] })), 'invalid')
   assert.equal(await code(request('nothing')), 'invalid')
   assert.equal(await code(storage.plugin('no/such', 'chat1', { op: 'read' })), 'invalid')

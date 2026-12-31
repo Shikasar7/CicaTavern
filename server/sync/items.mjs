@@ -13,9 +13,12 @@ import { canonical, sha } from './parts.mjs'
 import { mendControlChars, writeJson } from '../store.mjs'
 import { unpackChat } from '../chat-form.mjs'
 import { BACKDROP_FILE } from '../../web/shared/appearance.js'
-import { exportProviders } from '../providers.mjs'
+import { exportProviders, withoutSecrets } from '../providers.mjs'
+import { frameStorageName } from '../frame-storage.mjs'
+import { chatOfData, dataKey, isPluginData } from '../plugin-data.mjs'
 import { oldImageFiles, withoutOldImages } from '../draw-history.mjs'
 import { DIRECT_CARD } from '../../web/shared/basic.js'
+import { AVATAR_FILE } from '../../web/shared/personas.js'
 
 /** The kinds, in the order the page lists them; history and keys are off unless ticked. */
 export const KINDS = ['cards', 'chats', 'books', 'presets', 'lists', 'settings', 'providers', 'keys', 'history']
@@ -28,6 +31,7 @@ const JUNK = /\.tmp$|\.bak$|\.bak-|\.bad-\d+$|\.before-|\.importing-/
 const FRAME_STORAGE_FILE = /^[0-9a-f]{40}\.json$/
 // The pictures of 我的配色 and 我的主题, each an item.
 const OWN_PICTURE = /^(palette|theme)-[a-z0-9]{6,20}\.(jpg|png|webp)$/
+const ownPicture = name => OWN_PICTURE.test(name) || AVATAR_FILE.test(name)
 // Not ending in a dot or a space either: to Windows programs card.json. is card.json.
 const SEGMENT = /^(?!\.{1,2}$)[^\\/:*?"<>|\0-\x1f]{0,179}[^\\/:*?"<>|\0-\x1f. ]$/
 
@@ -49,7 +53,6 @@ const COMFY = /^comfy-workflow(-[\w-]+)?\.json$/
 const SETTINGS_OF = { presets: ['presetId', 'cardPresets', 'basic', 'vn', 'basicEdits', 'vnEdits'], books: ['globalBookIds'], providers: ['model', 'media'] }
 export const LOCAL_SETTINGS = new Set(['listen', 'proxy', 'subscription', 'privacyNotice'])
 const LOCAL_MEDIA = ['comfyUrl', 'sdUrl', 'ttsUrl']
-const SECRET_NAME = /key|token|secret|pass|auth|cookie/i
 const settingsKind = key => Object.keys(SETTINGS_OF).find(kind => SETTINGS_OF[kind].includes(key)) ?? 'settings'
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 /** What a card is apart from where it sits: two imports of one card have the same (同一张卡导入过两次). */
@@ -73,23 +76,33 @@ const TYPE_KIND = { card: 'cards', draft: 'cards', frame: 'cards', chat: 'chats'
 export function kindOfKey(key) {
   const { type, id } = parseKey(key)
   if (type === 'file') return FILES[id] ?? (COMFY.test(id) ? 'providers' : null)
+  if (isPluginData(key)) return chatOfData(key) ? 'chats' : 'presets'
+  // 我的头像 goes with the personas that name it.
+  if (type === 'ui' && AVATAR_FILE.test(id)) return 'lists'
   return TYPE_KIND[type] ?? null
 }
 /** The merge rules a key's document follows (parts.mjs). */
-export const docKindOf = key => ({ card: 'card', chat: 'chat', settings: 'settings' })[parseKey(key).type] ?? 'doc'
+export const docKindOf = key => ({ card: 'card', chat: 'chat', settings: 'settings', frame: 'frame', plocal: 'frame', pdata: 'rows' })[parseKey(key).type] ?? 'doc'
+/** What a card's or a preset's frames keep: its key. It goes with them and comes back with them (apply.mjs). */
+export function frameOf(key) {
+  const { type, id } = parseKey(key)
+  return type === 'card' || type === 'preset' ? `frame:${frameStorageName(type === 'card' ? id : key)}` : null
+}
 /** Items made of part of a file, or of several: written through their module, what is this device's own kept. */
-export const isVirtual = key => ['settings', 'providers', 'globals', REGEX_SETS].includes(key)
-export const orderOf = key => KIND_ORDER.indexOf(kindOfKey(key))
+export const isVirtual = key => ['settings', 'providers', 'globals', REGEX_SETS].includes(key) || isPluginData(key)
+/** What a plugin keeps for a chat last: the chat has to be there. */
+export const orderOf = key => (chatOfData(key) ? KIND_ORDER.length : KIND_ORDER.indexOf(kindOfKey(key)))
 
 /** Whether a key may name something this module reads or writes (a key from the other device is checked first). */
 export function validKey(key) {
   const { type, id } = parseKey(key)
   if (['settings', 'providers', 'globals'].includes(type)) return key === type
+  if (isPluginData(key)) return dataKey(key) !== null
   if (type === 'file') return Boolean(FILES[id] || COMFY.test(id))
   if (['card', 'chat', 'book', 'preset', 'draft', 'look'].includes(type)) return SAFE_ID.test(id) && !(type === 'card' && id === DIRECT_CARD)
   if (type === 'frame') return FRAME_STORAGE_FILE.test(id)
   // The background picture goes with the settings that name it.
-  if (type === 'ui') return OWN_PICTURE.test(id)
+  if (type === 'ui') return ownPicture(id)
   if (type === 'plib') return SEGMENT.test(id) && !id.includes('/')
   return false
 }
@@ -100,7 +113,10 @@ export function safeRel(rel) {
   return parts.length > 0 && parts.every(part => SEGMENT.test(part)) ? parts.join('/') : null
 }
 
-/** Why an item is left out of a run: 'unreadable' (its files cannot be read now), 'workshop' (it stays on its device). */
+/**
+ * Why an item is left out of a run: 'unreadable' (its files cannot be read now), 'workshop' (it stays on its device),
+ * 'chat' (the chat it goes with cannot be read, which is said of that).
+ */
 export const leftOut = (code, message = code, cause) => Object.assign(new Error(message), { code, status: 409, cause })
 const unreadable = error => leftOut('unreadable', error?.code ?? error?.message ?? 'unreadable', error)
 /** The old pictures of a chat (抽图历史) that nothing shows: one a message still shows is in use, whatever else keeps it. */
@@ -173,8 +189,10 @@ export function hashFile(file) {
  *   player trusts their code on each device and a 下架 reaches what is installed there, so a plain copy of one must not
  *   go to another (it would run unasked and never be taken down).
  * @param options.globals - { read(owned) → the player's own global scripts and plugins as one document, or null } (plugins.mjs)
+ * @param options.pluginData - createPluginData(): what plugins store. In a list only with `opts.plugins`, those both
+ *   devices have (its `agree`).
  */
-export function createItems(store, { root: syncRoot, owned = async () => ({}), globals = null } = {}) {
+export function createItems(store, { root: syncRoot, owned = async () => ({}), globals = null, pluginData = null } = {}) {
   const dataRoot = store.dirs.root
   const at = rel => path.join(dataRoot, ...rel.split('/'))
   const cacheFile = path.join(syncRoot, 'hash-cache.json')
@@ -306,18 +324,26 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
     if (isRecord(out.media)) out.media = Object.fromEntries(Object.entries(out.media).filter(([key]) => !LOCAL_MEDIA.includes(key)))
     return out
   }
-  const keyless = provider => ({
-    ...provider,
-    apiKey: '',
-    headers: isRecord(provider.headers) ? Object.fromEntries(Object.entries(provider.headers).filter(([name]) => !SECRET_NAME.test(name))) : provider.headers,
-  })
   const portableProviders = async keys => {
     const { archive } = exportProviders((await store.getProviders()).filter(p => !p.local), '')
-    return { providers: archive.providers.map(p => (keys ? p : keyless(p))) }
+    return { providers: keys ? archive.providers : archive.providers.map(withoutSecrets) }
   }
 
   /** The 正则集 of the player's own; the workshop's stay on the device they were installed on. */
   const portableSets = async ids => ({ sets: (await store.getRegexSets()).filter(set => !ids.regex?.has(set.id)) })
+
+  const readCard = card => ({ doc: card, label: String(card?.name ?? ''), sig: cardSig(card) })
+  const readPreset = preset => ({ doc: preset, label: String(preset?.name ?? '') })
+  const readChat = history => chat => ({ doc: chatVariant(chat, history), label: String(chat?.title ?? ''), cardId: String(chat?.cardId ?? ''), old: history ? [] : oldPictures(chat), updatedAt: String(chat?.updatedAt ?? '') })
+  const chatVariantName = history => (history ? 'full' : 'stripped')
+  /** Whose frames keep it (frame-storage.mjs `owner`), by name; '' when that is not here. */
+  async function ownerName(owner) {
+    const [, type, id] = /^(preset|plugin|global):(.*)$/s.exec(owner) ?? ['', 'card', owner]
+    if (type === 'global') return id
+    if (type === 'plugin') return String((await store.getGlobalScripts()).plugins?.find(one => one.id === id)?.name ?? '')
+    if (!SAFE_ID.test(id)) return ''
+    return (await (type === 'card' ? docInfo(`cards/${id}/card.json`, 'full', readCard) : docInfo(`presets/${id}.json`, 'full', readPreset)))?.label ?? ''
+  }
 
   /**
    * An item's files and document: { kind, docRel, virtual, files: [rel], read(value) } where `read` gives { doc, label,
@@ -329,9 +355,10 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
     switch (type) {
       case 'card': {
         const aside = new Map()
-        const ours = rel => rel !== 'card.json' && (history || !(rel === 'history.json' || rel.startsWith('history/') || rel.startsWith('history-')))
+        // Nor the paragraph a novel is read at (novel-vn.mjs): scrolling on two devices is no conflict between two cards.
+        const ours = rel => rel !== 'card.json' && rel !== 'novel/place.json' && (history || !(rel === 'history.json' || rel.startsWith('history/') || rel.startsWith('history-')))
         const files = (await walk(at(`cards/${id}`), '', aside)).filter(ours)
-        return { docRel: `cards/${id}/card.json`, files: files.map(rel => `cards/${id}/${rel}`), aside: [...aside].filter(([rel]) => ours(rel)).map(([rel, time]) => [`cards/${id}/${rel}`, time]), read: card => ({ doc: card, label: String(card?.name ?? ''), sig: cardSig(card) }) }
+        return { docRel: `cards/${id}/card.json`, files: files.map(rel => `cards/${id}/${rel}`), aside: [...aside].filter(([rel]) => ours(rel)).map(([rel, time]) => [`cards/${id}/${rel}`, time]), read: readCard }
       }
       case 'draft': {
         const files = (await walk(at('forge'))).filter(rel => rel.split('/')[0].split('.')[0] === id && (history || !/\.history\//.test(rel)))
@@ -340,17 +367,22 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
           return String(draft?.card?.name ?? draft?.name ?? '')
         } }
       }
-      case 'frame':
-        return { docRel: `frame-storage/${id}`, files: [], read: value => ({ doc: value, label: '' }) }
+      case 'frame': {
+        // A workshop plugin has another id on each device: nothing there would read what this one's keeps.
+        const ids = opts.owned ?? (await owned())
+        if ([...(ids.plugin?.keys() ?? [])].some(plugin => frameStorageName(`plugin:${plugin}`) === id)) throw leftOut('workshop')
+        // `variant`: 4.0.0's hash cache has it as 'full', without the owner.
+        return { docRel: `frame-storage/${id}`, files: [], variant: 'owner', read: value => ({ doc: value, label: String(value?.owner ?? '') }), label: owner => ownerName(owner).catch(() => '') }
+      }
       case 'chat': {
         const media = (await walk(at(`media/${id}`))).map(rel => `media/${id}/${rel}`)
         const guide = (await statOrNone(at(`guides/${id}.json`))) ? [`guides/${id}.json`] : []
         return {
           docRel: `chats/${id}.json`,
-          variant: history ? 'full' : 'stripped',
+          variant: chatVariantName(history),
           files: [...guide, ...media],
           aside: guide.length ? [] : await asideOf(`guides/${id}.json`, opts),
-          read: chat => ({ doc: chatVariant(chat, history), label: String(chat?.title ?? ''), cardId: String(chat?.cardId ?? ''), old: history ? [] : oldPictures(chat), updatedAt: String(chat?.updatedAt ?? '') }),
+          read: readChat(history),
           // The pictures kept as old ones stay behind (their names are in the document's cache entry).
           dropOld: true,
         }
@@ -361,7 +393,7 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
         const ids = opts.owned ?? (await owned())
         if (ids.preset?.has(id)) throw leftOut('workshop')
         const scripts = (await statOrNone(at(`preset-scripts/${id}.json`))) ? [`preset-scripts/${id}.json`] : []
-        return { docRel: `presets/${id}.json`, files: scripts, aside: scripts.length ? [] : await asideOf(`preset-scripts/${id}.json`, opts), read: preset => ({ doc: preset, label: String(preset?.name ?? '') }) }
+        return { docRel: `presets/${id}.json`, files: scripts, aside: scripts.length ? [] : await asideOf(`preset-scripts/${id}.json`, opts), read: readPreset }
       }
       case 'file':
         if (key === REGEX_SETS) return { virtual: true, realFiles: [id], files: [], label: async () => id }
@@ -407,17 +439,36 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
   /** Nothing of the player's own to sync in it (a new device's): none, so there is nothing to choose between. */
   const emptyDoc = (key, doc) => !doc || (key === 'providers' && !doc.providers.length) || (key === REGEX_SETS && !doc.sets.length) || (key === 'globals' && !doc.scripts.length && !doc.plugins.length)
 
+  const fpOf = (docHash, files) => sha(canonical({ d: docHash, f: Object.fromEntries(Object.entries(files).map(([rel, info]) => [rel, info.hash])) })).slice(0, 32)
+
+  /** What a plugin keeps (plugin-data.mjs), as describe() gives an item; what goes with a chat only where that is. */
+  async function describeData(key, opts) {
+    const kept = await pluginData?.look(key, opts.here).catch(error => {
+      throw unreadable(error)
+    })
+    if (!kept) return null
+    const history = opts.kinds.has('history')
+    const chat = kept.chat && await docInfo(`chats/${kept.chat}.json`, chatVariantName(history), readChat(history)).catch(error => {
+      throw leftOut('chat', error.message, error)
+    })
+    if (kept.chat && !chat) return null
+    return { key, kind: kindOfKey(key), label: chat ? `${kept.label} · ${chat.label}` : kept.label, at: kept.at, fp: fpOf(kept.hash, {}), docHash: kept.hash, files: {}, ...(chat ? { cardId: chat.cardId } : {}), lost: {}, docRel: null, real: [] }
+  }
+
   /**
-   * One item as it is here: { key, kind, label, at, fp, docHash, files: { rel: { hash, size } }, cardId?, real: [rel] }
+   * One item as it is here: { key, kind, label, at, fp, docHash, files: { rel: { hash, size } }, cardId?, of?, real: [rel] }
+   * (`of`: what keeps it, of a store that is no card's: 'preset', 'plugin' or 'global')
    * or null when this device has none of it. Throws leftOut when it has, and it cannot be read or stays here.
    */
   async function describe(key, opts) {
     if (!validKey(key)) return null
+    if (isPluginData(key)) return describeData(key, opts)
     const shape = await layout(key, opts)
     if (!shape) return null
     let docHash = null
     let label = ''
     let cardId
+    let of
     let mtime = 0
     let old = new Set()
     let updatedAt
@@ -453,13 +504,14 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
       mtime = Math.max(mtime, info.mtime)
     }
     if (!shape.virtual && !shape.docRel && !Object.keys(files).length) return null
-    if (shape.label) label = await shape.label()
+    if (key.startsWith('frame:')) of = /^(preset|plugin|global):/.exec(label)?.[1]
+    if (shape.label) label = await shape.label(label)
     if (shape.virtual) mtime = Math.max(0, ...(await Promise.all(shape.realFiles.map(async rel => (await statOrNone(at(rel)))?.mtimeMs ?? 0))))
-    const fp = sha(canonical({ d: docHash, f: Object.fromEntries(Object.entries(files).map(([rel, info]) => [rel, info.hash])) })).slice(0, 32)
+    const fp = fpOf(docHash, files)
     // Files this item had that were moved aside as damaged: { rel: when }.
     const lost = Object.fromEntries((shape.aside ?? []).filter(([rel]) => !files[rel]))
     const when = updatedAt && !Number.isNaN(Date.parse(updatedAt)) ? Date.parse(updatedAt) : Math.round(mtime)
-    return { key, kind: kindOfKey(key), label, at: when, fp, docHash, files, ...(cardId !== undefined ? { cardId } : {}), ...(sig ? { sig } : {}), ...(patched ? { mended: true } : {}), lost, docRel: shape.docRel ?? null, real: shape.virtual ? [...shape.realFiles, ...Object.keys(files)] : [...(shape.docRel ? [shape.docRel] : []), ...Object.keys(files)] }
+    return { key, kind: kindOfKey(key), label, at: when, fp, docHash, files, ...(cardId !== undefined ? { cardId } : {}), ...(of ? { of } : {}), ...(sig ? { sig } : {}), ...(patched ? { mended: true } : {}), lost, docRel: shape.docRel ?? null, real: shape.virtual ? [...shape.realFiles, ...Object.keys(files)] : [...(shape.docRel ? [shape.docRel] : []), ...Object.keys(files)] }
   }
 
   /** The keys of every item of the ticked kinds this device has (unchecked: describe() decides). */
@@ -483,6 +535,7 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
     if (kinds.has('lists')) {
       for (const name of await names('prompt-library')) if (SEGMENT.test(name)) out.push(`plib:${name}`)
       for (const id of await names('looks')) if (SAFE_ID.test(id)) out.push(`look:${id}`)
+      for (const name of await names('ui')) if (AVATAR_FILE.test(name)) out.push(`ui:${name}`)
     }
     if (kinds.has('settings')) {
       out.push('settings')
@@ -499,24 +552,29 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
   /**
    * Every item of the ticked kinds: { items: Map(key → description), skip: Map(key → why it is left out: leftOut, or
    * 'scope': here, but not of the cards synced) }.
-   * `cards`: only these cards and their chats (null: all). `only`: only these keys.
+   * `cards`: only these cards and what is theirs (null: all; inScope). `only`: only these keys. `opts.plugins`: createItems.
    */
   async function list(opts, { cards = null, only = null } = {}) {
     const out = new Map()
     const skip = new Map()
-    const wanted = only ? only.filter(key => kindOfKey(key) && opts.kinds.has(kindOfKey(key))) : await keys(opts)
+    const data = opts.plugins ? await pluginData.keys(opts.plugins) : { keys: [], damaged: [] }
+    const wanted = (only ?? [...(await keys(opts)), ...data.keys]).filter(key => kindOfKey(key) && opts.kinds.has(kindOfKey(key)))
+    if (opts.kinds.has('presets') || opts.kinds.has('chats')) for (const key of data.damaged) skip.set(key, 'unreadable')
     // Asked once for all of them.
-    const all = { ...opts, owned: await owned(), folders: new Map() }
+    const ids = await owned()
+    const all = { ...opts, owned: ids, here: data.plugins, folders: new Map() }
+    // Its localStorage goes under a name both devices know, not as a file named by its id here.
+    if (opts.plugins) all.owned = { ...ids, plugin: new Map([...(ids.plugin ?? []), ...(await pluginData.localIds(opts.plugins)).map(id => [id, ''])]) }
     for (const key of wanted) {
       let item
       try {
         item = await describe(key, all)
       } catch (error) {
-        skip.set(key, error.code === 'workshop' ? 'workshop' : 'unreadable')
+        skip.set(key, ['workshop', 'chat'].includes(error.code) ? error.code : 'unreadable')
         continue
       }
       if (!item) continue
-      if (!inScope(cards, key, item)) {
+      if (!inScope(cards, key, item, opts.kinds)) {
         skip.set(key, 'scope')
         continue
       }
@@ -524,8 +582,19 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
     }
     return { items: out, skip }
   }
-  /** Whether an item is one of the `cards` synced (null: all), or a chat of theirs. */
-  const inScope = (cards, key, item) => !cards || !(key.startsWith('card:') ? !cards.has(parseKey(key).id) : key.startsWith('chat:') && !cards.has(String(item?.cardId ?? '')))
+  /**
+   * Whether an item goes when only `cards` are synced (null: all): those cards, their chats, what a plugin keeps for one,
+   * what their frames keep. What a preset's or a plugin's frames keep goes with 预设和脚本 (`kinds`). Cards being written,
+   * and the order of the list, are of no chosen card. `item`: null where it is not here; a store then is taken by its name.
+   */
+  function inScope(cards, key, item, kinds) {
+    if (!cards) return true
+    const { type, id } = parseKey(key)
+    if (type === 'card') return cards.has(id)
+    if (type === 'chat' || chatOfData(key)) return cards.has(String(item?.cardId ?? ''))
+    if (type === 'frame') return item?.of ? kinds.has('presets') : [...cards].some(card => frameOf(`card:${card}`) === key)
+    return kindOfKey(key) !== 'cards'
+  }
 
   /**
    * Whether an item that is not here was lost rather than deleted: the store moves a document it cannot read aside to
@@ -571,6 +640,11 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
 
   /** The document of an item as it travels (parsed; a chat without its old pictures when those stay). */
   async function readDoc(key, opts) {
+    if (isPluginData(key)) {
+      return pluginData ? pluginData.read(key).catch(error => {
+        throw unreadable(error)
+      }) : null
+    }
     const shape = await layout(key, opts)
     if (!shape) return null
     if (shape.virtual) return virtualDoc(key, opts)
@@ -605,7 +679,7 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
   /** The portable settings of a device that never changed one (the base of a first sync). */
   const defaultSettings = kinds => portableSettings(store.settingsFrom({}), kinds)
 
-  return { describe, list, damaged, rewritten, movedAside, inScope, readDoc, readWhole, docHashNow, at, fileInfo, defaultSettings, flush: async () => {
+  return { describe, list, keys, damaged, rewritten, movedAside, inScope, readDoc, readWhole, docHashNow, at, fileInfo, defaultSettings, flush: async () => {
     if (saveTimer) {
       clearTimeout(saveTimer)
       saveTimer = null
@@ -617,6 +691,6 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
   }, forget: rel => {
     cache?.files.delete(rel)
     cache?.docs.delete(rel)
-  }, LOCAL_MEDIA, SECRET_NAME }
+  }, LOCAL_MEDIA }
 }
 

@@ -1,3 +1,4 @@
+// @ts-check
 // The Windows package on disk, as the updater sees it. A new version is
 // unpacked next to the running one (CicaTavern-1.4.0-win-x64 beside
 // CicaTavern-1.3.1-win-x64); the old folder stays for rolling back.
@@ -366,6 +367,8 @@ const dirArgs = folders => (folders ?? []).flatMap(folder => ['--dir', folder])
  * Point every shortcut that opens the old folder at the new one (desktop,
  * Start menu, pinned taskbar, or the given folders), using the old install's
  * CicaTavern.exe. → the shortcut files changed.
+ * @param {string} from @param {string} to
+ * @param {{ exe?: string, folders?: string[] }} [options]
  */
 export async function retargetShortcuts(from, to, { exe = path.join(from, 'CicaTavern.exe'), folders } = {}) {
   if (process.platform !== 'win32') return []
@@ -373,7 +376,7 @@ export async function retargetShortcuts(from, to, { exe = path.join(from, 'CicaT
   return runLauncher(exe, ['--retarget-shortcuts', from, to, ...dirArgs(folders)])
 }
 
-/** The shortcuts there: [{ file, target, args, dir, icon }]. */
+/** The shortcuts there: [{ file, target, args, dir, icon }]. @param {{ exe?: string, folders?: string[] }} [options] */
 export async function listShortcuts({ exe, folders } = {}) {
   const lines = await runLauncher(exe, ['--list-shortcuts', ...dirArgs(folders)])
   return lines.map(line => {
@@ -382,7 +385,7 @@ export async function listShortcuts({ exe, folders } = {}) {
   })
 }
 
-/** CicaTavern.lnk on the desktop (or in the Start menu) for this install's exe. → its path. */
+/** CicaTavern.lnk on the desktop (or in the Start menu) for this install's exe. → its path. @param {string} exe @param {{ startMenu?: boolean, folder?: string }} [options] */
 export async function createShortcut(exe, { startMenu = false, folder } = {}) {
   const [file] = await runLauncher(exe, ['--create-shortcut', ...(startMenu ? ['--start-menu'] : []), ...(folder ? ['--dir', folder] : [])])
   return file

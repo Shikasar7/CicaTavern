@@ -172,6 +172,8 @@ test('a script writes to the preset: said with whose it is, 撤销 in the notice
   await page.clickWhen("[...document.querySelectorAll('#card-list li')].find(li => li.textContent.includes('改稿人'))")
   await page.evaluate("addEventListener('message', ({ data }) => { if (data?.told) window.told = data.told })")
   await page.until(`${toast}.includes('好了')`)
+  await page.click('#toast .toast-close')
+  assert.equal(await page.evaluate(toast), '')
   const pressed = what => page.evaluate(`document.querySelectorAll('iframe.script-frame').forEach(frame => frame.contentWindow.postMessage({ press: '${what}' }, '*'))`)
   await pressed('write')
   await page.until(`${toast}.includes('角色卡「改稿人」的脚本改了预设「细写」')`)

@@ -1,3 +1,4 @@
+// @ts-check
 // 使用指南: the user guide in a window of the app (server/manual.mjs; what it reads is docs/guide and docs/help). The table
 // of contents, a chapter with its features, one feature or error whole, and a search over all of them. No model and no
 // network. The chapters come in the page's language; what each feature does and each error means is in Chinese.
@@ -35,9 +36,13 @@ export function manualHtml(text) {
 const GROUP = { feature: () => t`这一章的功能`, question: () => t`常见问题`, error: () => t`报错` }
 
 /**
- * @param deps.goSetting - (path) opens the settings at 设置 → … .
- * @param deps.openNotes - opens 更新了什么.
- * @param deps.ask - (question) a new 直连对话 with it typed in, not sent; null where there is none.
+ * @param {object} deps
+ * @param {any} deps.api
+ * @param {any} deps.el
+ * @param {any} deps.guard
+ * @param {(path: string) => unknown} deps.goSetting - (path) opens the settings at 设置 → … .
+ * @param {() => unknown} deps.openNotes - opens 更新了什么.
+ * @param {((question: string) => unknown) | null} deps.ask - (question) a new 直连对话 with it typed in, not sent; null where there is none.
  */
 export function createManual({ api, el, guard, goSetting, openNotes, ask }) {
   let contents = null

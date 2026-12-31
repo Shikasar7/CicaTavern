@@ -77,11 +77,16 @@ function bootstrap(apiVersion, hasMember, themeVars, plainNames, eventKinds, not
   let modelCalls = 0
   const app = (method, args = {}) => page('appApi', { method, args })
   // The player's presets, personas, cards and lorebooks: each call goes to the page with its arguments in their order.
+  // A regular expression as its text, as the plugin's other frames send it: the page makes JSON of what it gets, and there one is {}.
+  const written = value => Object.prototype.toString.call(value) === '[object RegExp]' ? String(value)
+    : Array.isArray(value) ? value.map(written)
+    : Object.prototype.toString.call(value) === '[object Object]' ? Object.fromEntries(Object.entries(value).map(([key, one]) => [key, written(one)]))
+    : value
   const LIBRARY = {}
   for (const method of libraryMethods) {
     const [group, name] = method.split('.')
     LIBRARY[group] = LIBRARY[group] || {}
-    LIBRARY[group][name] = (...args) => app(method, args)
+    LIBRARY[group][name] = (...args) => app(method, args.map(written))
   }
   const events = (kinds, fn) => {
     if (typeof fn !== 'function') return () => {}

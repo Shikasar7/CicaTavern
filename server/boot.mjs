@@ -1,3 +1,4 @@
+// @ts-check
 // Only the local development launcher opts in. Web files are read per request;
 // modules loaded by Node (including shared code and dictionaries) live until exit.
 import { createHash } from 'node:crypto'
@@ -50,10 +51,10 @@ export async function desktopBoot(restartable) {
 // directory or port ever comes from the browser. Keep the launcher's log handles.
 export function prepareChild(entry, args) {
   return new Promise((resolve, reject) => {
-    const child = fork(entry, args, {
+    const child = fork(entry, args, /** @type {import('node:child_process').ForkOptions & { windowsHide: boolean }} */ ({
       detached: true, windowsHide: true, stdio: ['ignore', 1, 2, 'ipc'], execArgv: [],
       env: { ...process.env, CICA_RESTART_PARENT: String(process.pid) },
-    })
+    }))
     function failed() {
       clearTimeout(timer)
       if (child.connected) child.disconnect()
@@ -72,7 +73,7 @@ export function prepareChild(entry, args) {
           return
         }
         if (!child.connected) throw new Error('Replacement server exited')
-        return new Promise((sent, fail) => child.send('start', err => err ? fail(err) : sent()))
+        return /** @type {Promise<void>} */ (new Promise((sent, fail) => child.send('start', err => err ? fail(err) : sent())))
       })
     })
   })
@@ -87,7 +88,7 @@ export async function waitForHandover() {
     const finish = ok => { clearTimeout(timeout); resolve(ok) }
     process.once('disconnect', () => finish(false))
     process.once('message', message => finish(message === 'start'))
-    process.send('ready')
+    ;/** @type {NonNullable<NodeJS.Process['send']>} */ (process.send)('ready')
   })
   if (!approved) process.exit(0)
   if (process.connected) process.disconnect()

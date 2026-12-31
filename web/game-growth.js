@@ -1,3 +1,4 @@
+// @ts-check
 // 成长 on the page: the player's words for what shared/game/growth.js counts, and the pieces of the 游戏菜单 and of a
 // reply that show it. Loaded with game-play.js, for a chat whose card has rules.
 import { t } from '/i18n.js'
@@ -11,6 +12,8 @@ import { skillKindIn, ATTRIBUTES, startSheet } from '/shared/game/sheet.js'
 import { ADD_LASTING, CUE_LOW, EXECUTE_BELOW, SKILLS, SKILL_ADDS, addSize, cueSize, ruleOf } from '/shared/game/battle.js'
 
 export { BIG_BUDGET, bigsOwed, bonusOf, growsOn, perkOf, perksOn, perksOwed, powerOf, practiceNeeds, stageOf, gearOf, EFFECT_IDS, GEAR_SLOTS, RARITIES, GEAR_BUDGET, formOf, formsOf, formReady, perkEveryOf, wearMove }
+
+/** @import { GameSheet } from '../types/chat.d.ts' */
 
 /** An attribute as the card calls it. */
 export const attributeWord = (book, id) => book.words?.[id] || ATTRIBUTE_WORDS()[id] || id
@@ -569,6 +572,7 @@ export function growthLog(path, book) {
   if (!growsOn(book)) return []
   const out = []
   // The first reply is measured against how the story starts.
+  /** @type {GameSheet} */
   let before = startSheet(book)
   let turn = 0
   for (const node of path ?? []) {

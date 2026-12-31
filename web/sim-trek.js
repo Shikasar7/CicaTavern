@@ -1,3 +1,4 @@
+// @ts-check
 // 外出 on the 模拟经营 board (web/shared/sim/trek.js): a sheet that asks where, with whom and how much to eat, and then walks the
 // road a stop at a time: what is there, two ways to go at it, what came of it. The whole walk is one operation, put in the
 // queue when it is over; shut on the way, it is over there.

@@ -1,3 +1,4 @@
+// @ts-check
 // 工坊 (plans/19): what a source's files look like, and what the app makes of them. Pure functions:
 // the network and the data folder are in index.mjs.
 //
@@ -19,6 +20,8 @@ import { helperScriptsOf } from '../schema.mjs'
 import { importOwnPreset, normalizePreset } from '../presets.mjs'
 import { unwrapWorkspace } from '../cards.mjs'
 import { normalizeBook } from '../worldbook.mjs'
+import { ID as EXTENSION_ID, sourceOf, versionOf } from '../extension-format.mjs'
+import { cleanAccess, cleanHosts } from '../../web/shared/extension-access.js'
 
 export const FORMAT = 'cicatavern-workshop'
 export const FORMAT_VERSION = 1
@@ -109,7 +112,9 @@ export const defaultZone = rating => rating === '18' ? 'nsfw-all' : 'sfw'
 export const zoneMatchesRating = (zone, rating) => ZONES.includes(zone)
   && (rating === '18' ? zone !== 'sfw' : (rating === 'all' || rating === '15') && zone === 'sfw')
 // plugin: 插件 (server/plugins.mjs, 第八节 5), code by what it is: held to the list of what it may do.
-export const TYPES = Object.freeze(['card', 'preset', 'style', 'worldbook', 'regex', 'mod', 'palette', 'theme', 'look', 'genre', 'plugin'])
+// extension: 扩展 (server/extensions.mjs, plans/90), code that runs in the app's own page and is held to nothing: from an
+// official source only, each version read by a person.
+export const TYPES = Object.freeze(['card', 'preset', 'style', 'worldbook', 'regex', 'mod', 'palette', 'theme', 'look', 'genre', 'plugin', 'extension'])
 export const PACK_TYPES = Object.freeze(['preset', 'style', 'worldbook', 'regex', 'palette', 'theme', 'look', 'genre'])
 export const REVOKE_REASONS = Object.freeze(['author', 'copied', 'rating', 'rules', 'malicious'])
 /** The most a card's PNG or a pack's JSON may weigh (plans/19 第六节, 暂定). */
@@ -221,10 +226,10 @@ export function fileUrl(address, file) {
   return `${prefix}/${encodeURIComponent(file.tag)}/${encodeURIComponent(file.name)}`
 }
 
-/** How an item's file is installed, by its name: 'png', 'json', 'cicapack', or null. */
-export const fileKind = name => /\.(png|json|cicapack|cicamod)$/i.exec(String(name ?? ''))?.[1].toLowerCase() ?? null
+/** How an item's file is installed, by its name: 'png', 'json', 'cicapack', 'cicamod', 'cicaext', or null. */
+export const fileKind = name => /\.(png|json|cicapack|cicamod|cicaext)$/i.exec(String(name ?? ''))?.[1].toLowerCase() ?? null
 /** A file that may weigh as much as a pack: a 文件包, a mod with its pictures. */
-export const packLike = name => ['cicapack', 'cicamod'].includes(fileKind(name))
+export const packLike = name => /** @type {(string | null)[]} */ (['cicapack', 'cicamod']).includes(fileKind(name))
 /** The most a file named `name` may weigh, from an official source or not. */
 export const maxFileOf = (name, official) => (packLike(name) ? (official ? OFFICIAL_MAX_PACK_FILE : MAX_PACK_FILE) : MAX_FILE)
 
@@ -236,7 +241,7 @@ function cleanFile(value, type) {
   const kind = fileKind(name)
   if (!FILE_NAME.test(name) || name.includes('..') || !TAG.test(tag) || tag.includes('..') || !HEX64.test(hash) || !kind) return null
   // A card is a PNG, or a pack with its pictures; the four kinds of 内容包 are the JSON their own windows export.
-  if (type === 'card' ? !['png', 'cicapack'].includes(kind) : type === 'mod' ? kind !== 'cicamod' : kind !== 'json') return null
+  if (type === 'card' ? !['png', 'cicapack'].includes(kind) : type === 'mod' ? kind !== 'cicamod' : type === 'extension' ? kind !== 'cicaext' : kind !== 'json') return null
   return { tag, name, size: count(value.size), sha256: hash }
 }
 
@@ -302,6 +307,13 @@ function cleanFor(value) {
   return ITEM_ID.test(str(one.id)) ? { id: one.id, version: str(one.version, 40) } : null
 }
 
+/** An extension's own: { id (its manifest's), tested, source }, or null. */
+function cleanExtension(value) {
+  const one = value && typeof value === 'object' ? value : {}
+  if (!EXTENSION_ID.test(str(one.id))) return null
+  return { id: one.id, tested: versionOf(str(one.tested, 40)), source: sourceOf(one.source) }
+}
+
 /** What a mod changes, as the tool that makes a source counted it (mods.mjs modSummary). */
 function cleanModChanges(value) {
   const one = value && typeof value === 'object' ? value : {}
@@ -344,6 +356,7 @@ export function cleanItem(value, allowed = RATINGS) {
   const version = str(value.version, 40)
   if (!file || !name || !parseVersion(version)) return null
   if (type === 'mod' && !cleanFor(value.for)) return null
+  if (type === 'extension' && !cleanExtension(value.extension)) return null
   const author = value.author && typeof value.author === 'object' ? value.author : {}
   const terms = value.terms && typeof value.terms === 'object' ? value.terms : {}
   const contains = {}
@@ -388,6 +401,9 @@ export function cleanItem(value, allowed = RATINGS) {
     // A 配色: a few of its colours, light and dark, for the list to show without fetching the file.
     ...(type === 'palette' ? { swatch: cleanSwatch(value.swatch) } : {}),
     ...(type === 'theme' ? { theme: cleanThemeMark(value.theme) } : {}),
+    // An extension: what its author says it uses and why, where it connects, as its manifest.json has them (the review
+    // checked them; an install checks that the file says the same).
+    ...(type === 'extension' ? { extension: cleanExtension(value.extension), access: cleanAccess(value.access) ?? {}, hosts: cleanHosts(value.hosts) } : {}),
     // The author's Ed25519 signature over authorSigned(this item), base64, when the source carries one.
     authorSig: str(value.authorSig, 200),
     review: { at: isoTime(value.review?.at), fileSha256: HEX64.test(str(value.review?.fileSha256).toLowerCase()) ? value.review.fileSha256.toLowerCase() : '' },
@@ -507,11 +523,11 @@ export function revokedFor(revoked, id, version) {
 
 /**
  * The features an item may ask for, and whether this app has each. All of them on every edition for
- * now; one a platform lacks goes here.
+ * now but 扩展 (edition.mjs `extensions`, given by the caller); one a platform lacks goes here.
  */
-export function appFeatures(edition = 'personal') {
+export function appFeatures(edition = 'personal', { extensions = false } = {}) {
   void edition
-  return { pluginMemoryV1: true, pluginCapacityV2: true, pluginOverlayV1: true, mvu: true, scripts: true, frames: true, template: true, statusBar: true, cover: true, game: true, vn: true, music: true, draw: true }
+  return { extensions, pluginMemoryV1: true, pluginCapacityV2: true, pluginOverlayV1: true, mvu: true, scripts: true, frames: true, template: true, statusBar: true, cover: true, game: true, vn: true, music: true, draw: true }
 }
 
 /** ">=1.0.0", "1.2.0", "<2.0.0"… against a version; an empty or unreadable range takes any. */
@@ -528,7 +544,9 @@ export function versionInRange(version, range) {
  *           (a 必须 feature this platform has not), 'unknown-feature' (a 必须 feature this version does
  *           not know: update the app), 'cicapack' (not from the workshop yet), 'size'; for code (M2): 'remote'
  *           (loads code from the web: an official source takes none), 'unread' (an official item whose code no
- *           person has read), 'pack-scripts' (a content pack with code: only cards carry code for now).
+ *           person has read), 'pack-scripts' (a content pack with code: only cards carry code for now); for an extension:
+ *           'no-extensions' (this edition of the app has none: `features.extensions`), 'third-party-extension' (nobody
+ *           has read it there; installing it from its file stays the player's own doing).
  *   lacks:  最好有 features missing here (it installs; these effects are absent). An unknown 最好有 one is ignored.
  *   needs:  every requirement with whether it is met, for the 详情's「需要」.
  * @param official - the item is the official source's.
@@ -551,7 +569,12 @@ export function checkRequires(item, { version, features, official = false }) {
     if (level === 'required') blocks.push({ code: known ? 'feature' : 'unknown-feature', feature: code })
     else lacks.push(code)
   }
-  if (item.scripts) {
+  if (item.type === 'extension') {
+    if (!features.extensions) blocks.push({ code: 'no-extensions' })
+    else if (!official) blocks.push({ code: 'third-party-extension' })
+    // Its code is what it is: one listed with nothing said of a reading was read by nobody.
+    else if (!item.scripts?.read) blocks.push({ code: 'unread' })
+  } else if (item.scripts) {
     if (item.type !== 'card' && item.type !== 'mod' && item.type !== 'plugin') blocks.push({ code: 'pack-scripts' })
     else if (item.scripts.remote || item.scripts.uses.includes('remote')) blocks.push({ code: 'remote' })
     else if (official && !item.scripts.read) blocks.push({ code: 'unread' })

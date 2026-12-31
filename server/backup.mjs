@@ -4,6 +4,10 @@
 // the 朗读 cache, Codex's workspace, the proxy and listen settings, the local ComfyUI / SD / voice bridge addresses,
 // and providers on this machine's own address (exportProviders). Keys go only when asked for.
 //
+// With a passphrase the keys go locked (sealed.mjs): the rest is as if they had not been ticked, and data/sealed/keys.json
+// has the files they would have been in. It is in a folder of its own, and the manifest's `include` says nothing of it, so
+// an app older than 4.0.1 counts it as a file it does not know and takes everything else.
+//
 // 扩展 (server/extensions.mjs) go as a kind of their own, code and all, and come back switched off on every device.
 //
 // Import merges: what is not here is added under its own id (so a chat still finds its card, a card its books);
@@ -14,7 +18,7 @@
 // the same clothes: for this device only, the words of everything and none of its pictures, sound or keys. Going back to
 // one writes file by file what it has and takes nothing away: a card's or chat's pictures stay where they are, and so
 // does all that was made since.
-import { mkdir, open, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, rename, rm, rmdir, stat, utimes, writeFile } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
 import path from 'node:path'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
@@ -22,7 +26,8 @@ import { checkedStorage } from './plugin-storage.mjs'
 import { frameStorageName } from './frame-storage.mjs'
 import { createZipWriter, openZipFile } from './backup-zip.mjs'
 import { createStore, renameOver, writeJson } from './store.mjs'
-import { exportProviders, importProviders, originOf, PROVIDERS_FORMAT } from './providers.mjs'
+import { exportProviders, hasSecrets, importProviders, keyless, PROVIDERS_FORMAT, withKeyOf, withOwnSecrets, withoutSecrets } from './providers.mjs'
+import { cleanPassphrase, seal, unseal } from './sealed.mjs'
 import { pictureMark, rawOfPicture, withoutCard, writeCardPng } from './cards.mjs'
 import { oldImageFiles, withoutOldImages } from './draw-history.mjs'
 import { unpackChat, ancestorOrder } from './chat-form.mjs'
@@ -31,7 +36,7 @@ import { guideFor } from './guide-session.mjs'
 import { mediaDigest, restoreSnapshot, restoreChat } from './chat-restore.mjs'
 import { DIRECT_CARD, isBuiltinPreset } from '../web/shared/basic.js'
 import { cleanMedia } from './media.mjs'
-import { cleanList } from '../web/shared/personas.js'
+import { AVATAR_FILE, cleanList, keepAvatars } from '../web/shared/personas.js'
 import { THEME_PICTURE, cleanTheme, themePictures } from '../web/shared/theme-pack.js'
 
 export const BACKUP_FORMAT = 'cicatavern-backup'
@@ -56,6 +61,7 @@ const JUNK = /\.tmp$|\.bak$|\.bak-|\.bad-\d+$|\.before-|\.importing-/
 // A path segment a zip may name: no separators, no `..`, nothing Windows refuses.
 const SEGMENT = /^(?!\.{1,2}$)[^\\/:*?"<>|\0-\x1f]{1,180}$/
 const KEY_FILES = ['voice-keys.json', 'tts-key.json', 'novelai.json', 'image-keys.json']
+const SEALED_KEYS = 'data/sealed/keys.json'
 // 全局脚本 (store.getGlobalScripts): the list, then their text, then the pages of the plugins among them (plugins.mjs).
 const GLOBAL_SCRIPT_FILES = ['global-scripts.json', 'global-scripts-text.json', 'plugin-pages.json']
 const LIST_FILES = { persona: 'personas.json', style: 'styles.json' }
@@ -63,8 +69,6 @@ const LIST_FILES = { persona: 'personas.json', style: 'styles.json' }
 const FRAME_STORAGE_FILE = /^(?:batch-)?[0-9a-f]{40}\.json$/
 const PALETTE_PICTURE = /^palette-[a-z0-9]{6,20}\.(jpg|png|webp)$/
 const ownPicture = name => PALETTE_PICTURE.test(name) || THEME_PICTURE.test(name)
-// A header value under one of these names carries a key: left out with the keys.
-const SECRET_NAME = /key|token|secret|pass|auth|cookie/i
 
 // Settings by the kind they move with. Never: listen, proxy, subscription, privacyNotice (this device's own).
 const SETTINGS_OF = {
@@ -133,8 +137,14 @@ function portableEntry(label, value) {
   if (excess > 0) throw Object.assign(new Error(msg`对话「${label}」展开后超过备份导入上限 64 MiB，超出 ${excess} 字节。请保留原文件，未导出备份。`), { status: 413 })
   return text
 }
+const chatValue = (chat, history) => (history ? chat : { ...chat, nodes: withoutOldImages(chat.nodes) })
 function portableChat(chat, history) {
-  return portableEntry(chat.title || chat.id, history ? chat : { ...chat, nodes: withoutOldImages(chat.nodes) })
+  return portableEntry(chat.title || chat.id, chatValue(chat, history))
+}
+/** A chat as it goes in a backup, and by how many bytes it is past what an import reads (CHAT_ENTRY_LIMIT): { text, excess }. */
+function chatEntry(chat, history) {
+  const text = JSON.stringify(chatValue(chat, history))
+  return { text, excess: Buffer.byteLength(text) - CHAT_ENTRY_LIMIT }
 }
 async function portableGuide(file, id, localChats) {
   const raw = await readFile(file)
@@ -147,14 +157,15 @@ async function portableGuide(file, id, localChats) {
   }
   return { text: portableEntry(id, guideFor(id, session)), snapshot: digest(raw) }
 }
+/** The preview is bounded. Whether a guide was omitted must be checked against the entire manifest. */
+const omissions = manifest => (Array.isArray(manifest.left) ? manifest.left : []).filter(item => isRecord(item) && ['chats', 'guides'].includes(item.kind) && typeof item.id === 'string' && SAFE_ID.test(item.id))
+const leftIn = manifest => omissions(manifest).slice(0, 200)
+  .map(item => ({ kind: item.kind, id: String(item.id ?? '').slice(0, 80), title: String(item.title ?? '').slice(0, 200), reason: item.reason === 'large' ? 'large' : 'unreadable' }))
 const digest = text => createHash('sha256').update(text).digest('hex')
 const exists = async file => Boolean(await stat(file).catch(() => null))
 
-/** A provider without its key and the headers that carry one (导出 without 密钥). */
-function keyless(provider) {
-  const headers = isRecord(provider.headers) ? Object.fromEntries(Object.entries(provider.headers).filter(([name]) => !SECRET_NAME.test(name))) : provider.headers
-  return { ...provider, apiKey: '', headers }
-}
+/** The names of the providers among `list` with a key in them, in whatever field. */
+const namesWithKeys = list => list.filter(hasSecrets).map(p => String(p.name ?? p.id))
 
 /** The ticked kinds as a set the rest can trust: known names only; 密钥 brings 供应商 (the keys are theirs). */
 export function cleanInclude(include) {
@@ -173,9 +184,10 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
   const at = (...parts) => path.join(root, ...parts)
 
   // Use the same projection for the estimate, preflight and download.
-  // A broken story still counts in the estimate. It blocks exporting
-  // chats, not an unrelated export of cards or settings.
-  async function visitChats(picked, visit) {
+  // A broken story still counts in the estimate. Exporting, one that cannot go (it cannot be read, or it is past what an
+  // import takes) stays out with its pictures and is put in `left`: one chat must not keep the rest from a backup. Its
+  // file here is not touched. A 剧情向导 record that cannot go stays out alone; its chat goes.
+  async function visitChats(picked, visit, left = []) {
     const ids = new Set((await readdir(store.dirs.chats))
       .filter(name => name.endsWith('.json') && SAFE_ID.test(name.slice(0, -5)))
       .map(name => name.slice(0, -5)).sort())
@@ -185,9 +197,20 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       try {
         chat = checkedChat(await readJsonOr(at('chats', name), null), id)
       } catch {
-        if (picked) throw Object.assign(new Error(msg`对话 ${id} 无法完整读取，请保留原文件，未导出备份。`), { status: 409 })
+        if (picked) {
+          left.push({ kind: 'chats', id, title: '', reason: 'unreadable' })
+          continue
+        }
       }
-      const text = picked ? portableChat(chat, picked.has('history')) : null
+      let text = null
+      if (picked) {
+        const entry = chatEntry(chat, picked.has('history'))
+        if (entry.excess > 0) {
+          left.push({ kind: 'chats', id, title: String(chat.title ?? ''), reason: 'large', excess: entry.excess })
+          continue
+        }
+        text = entry.text
+      }
       const file = at('guides', name)
       const info = await stat(file).catch(error => {
         if (error.code !== 'ENOENT') throw error
@@ -195,11 +218,16 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       })
       let guide
       if (info) {
-        const snapshot = picked ? (await portableGuide(file, id, ids)).snapshot : null
-        guide = { unit: id, guideId: id, snapshot, bytes: info.size }
+        let snapshot = null
+        if (picked) snapshot = await portableGuide(file, id, ids).then(kept => kept.snapshot, () => {
+          left.push({ kind: 'guides', id, title: String(chat.title ?? ''), reason: 'unreadable' })
+          return null
+        })
+        if (!picked || snapshot) guide = { unit: id, guideId: id, snapshot, bytes: info.size }
       }
       if (visit) await visit(id, name, chat, text, guide)
     }
+    return left
   }
 
   /**
@@ -236,13 +264,18 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     // 创作中的卡 (drafts): with the cards; a draft's old avatars (<id>.history/) are 抽图历史.
     for (const rel of await walk(at('forge'))) await add(!text && /\.history\//.test(rel) ? 'history' : 'cards', `forge/${rel}`)
 
+    const left = []
+    // 我的头像 a chat has of its own goes with the chats.
+    const worn = new Set()
     if (!picked || picked.has('chats')) await visitChats(picked, async (id, name, chat, text, guide) => {
+      if (AVATAR_FILE.test(String(chat?.avatar ?? ''))) worn.add(chat.avatar)
       items.chats.push({ id, title: String(chat?.title ?? ''), cardId: String(chat?.cardId ?? '') })
       await add('chats', 'chats/' + name, { chatId: id, snapshot: text && digest(text) })
       if (guide) await add('chats', 'guides/' + name, guide)
       const old = new Set(chat ? oldImageFiles(chat) : [])
       for (const rel of await walk(at('media', id))) await add(old.has(rel) ? 'history' : 'chats', 'media/' + id + '/' + rel, { unit: id })
-    })
+    }, left)
+    for (const name of worn) if (await exists(at('ui', name))) await add('chats', `ui/${name}`)
 
     for (const name of (await readdir(store.dirs.books).catch(() => [])).filter(name => name.endsWith('.json')).sort()) {
       const book = await readJsonOr(at('worldbooks', name), null)
@@ -262,6 +295,8 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
 
     for (const name of ['regex.json', 'regex-sets.json', 'personas.json', 'persona.json', 'styles.json', 'blockwords.json', 'prompt-library.json']) await rootFile('lists', name)
     for (const rel of await walk(at('prompt-library'))) await add('lists', `prompt-library/${rel}`)
+    // 我的头像 (avatars.mjs): with the personas that name them (a chat's own: above, with the chats).
+    for (const rel of await walk(at('ui'))) if (AVATAR_FILE.test(rel)) await add('lists', `ui/${rel}`)
     // 3.0.0's own lists: 外观库 (looks.mjs: the list and a folder a look) and 我的题材包 (genre-packs.mjs).
     for (const name of ['looks.json', 'genre-packs.json']) await rootFile('lists', name)
     for (const rel of await walk(at('looks'))) if (SAFE_ID.test(rel.split('/')[0]) && rel.includes('/')) await add('lists', `looks/${rel}`)
@@ -284,7 +319,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       for (const rel of own) await add('extensions', `extensions/${record.id}/${record.print}/${rel}`)
       if (data) await add('extensions', `extension-data/${record.id}.json`)
     }
-    return { extensions: packs.map(pack => pack.record), files, items, settings, providers: archive, skippedProviders: skipped }
+    return { extensions: packs.map(pack => pack.record), files, items, settings, providers: archive, skippedProviders: skipped, left }
   }
 
   /** The export window's rows: { kinds: [{ key, files, bytes, count }], skippedProviders, keyNames }. */
@@ -296,7 +331,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       books: items.books.length,
       presets: items.presets.length,
       providers: providers.providers.length,
-      keys: providers.providers.filter(p => p.apiKey).length + files.keys.length,
+      keys: providers.providers.filter(hasSecrets).length + files.keys.length,
       history: files.history.length,
       lists: files.lists.length,
       settings: 1,
@@ -326,15 +361,32 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
 
   /**
    * The zip of the ticked kinds, written through `write(buffer)` (a promise: the response drained). `signal` stops it
-   * between files. → { bytes, entries, counts }.
+   * between files. `passphrase`: the keys go locked with it (SEALED_KEYS); '' and they go as they are.
+   * `expected`: what checkExport found, which the player was told. A chat that was to go and by now cannot, or is gone,
+   * stops it before the first byte. → { bytes, entries, counts, left } (left: what stayed behind, visitChats).
    */
-  async function exportTo(include, write, { signal } = {}) {
+  async function exportTo(include, write, { signal, passphrase = '', expected = null } = {}) {
     const picked = cleanInclude(include)
-    const { files, items, settings, providers, skippedProviders, extensions: packs } = await plan(picked)
+    const sealing = picked.has('keys') && Boolean(cleanPassphrase(passphrase))
+    // From here on 密钥 means keys anyone can read.
+    if (sealing) picked.delete('keys')
+    const { files, items, settings, providers, skippedProviders, extensions: packs, left } = await plan(picked)
+    if (expected) {
+      const going = new Set(items.chats.map(chat => chat.id))
+      const guides = new Set(files.chats.filter(file => file.guideId).map(file => file.guideId))
+      // An unreadable guide still exists. If even its omission disappears, a replace would delete the local guide.
+      for (const item of left) if (item.kind === 'guides') guides.add(item.id)
+      const told = new Set(expected.left.map(item => `${item.kind}/${item.id}`))
+      if (expected.chats.some(id => !going.has(id)) || expected.guides.some(id => !guides.has(id)) || left.some(item => !told.has(`${item.kind}/${item.id}`))) {
+        throw Object.assign(new Error(msg`对话在备份时有变动，请重新导出。`), { status: 409 })
+      }
+    }
     const zip = createZipWriter(write)
     const history = picked.has('history')
     const counts = {}
     const oldPictures = []
+    // One a persona and a chat both have is in both kinds: written once.
+    const faces = new Set()
     const stopped = () => {
       if (signal?.aborted) throw Object.assign(new Error('export stopped'), { code: 'ABORTED' })
     }
@@ -343,6 +395,10 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       counts[kind] = 0
       for (const file of files[kind]) {
         stopped()
+        if (file.name.startsWith('data/ui/avatar-')) {
+          if (faces.has(file.name)) continue
+          faces.add(file.name)
+        }
         // Never stream a raw chat: an older tree may have changed form since enumeration.
         if (file.chatId) {
           const text = portableChat(await store.getChat(file.chatId), history)
@@ -383,8 +439,17 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       for (const file of files.keys) if ((await zip.addFile(file.name, file.file)) >= 0) counts.keys++
     }
     if (picked.has('providers')) {
-      const archive = picked.has('keys') ? providers : { ...providers, providers: providers.providers.map(keyless) }
+      const archive = picked.has('keys') ? providers : { ...providers, providers: providers.providers.map(withoutSecrets) }
       await zip.addBuffer('data/providers.json', Buffer.from(JSON.stringify(archive, null, 1), 'utf8'))
+    }
+    if (sealing) {
+      const locked = { 'providers.json': providers }
+      for (const name of KEY_FILES) {
+        const value = await readJsonOr(at(name), null)
+        if (value !== null) locked[name] = value
+      }
+      const names = { providers: namesWithKeys(providers.providers), files: KEY_FILES.filter(name => name in locked) }
+      await zip.addBuffer(SEALED_KEYS, Buffer.from(JSON.stringify(await seal({ files: locked }, passphrase, names), null, 1), 'utf8'))
     }
     if (picked.has('extensions')) {
       counts.extensions = packs.length
@@ -404,6 +469,8 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       counts,
       oldPictures,
       skippedProviders: picked.has('providers') ? skippedProviders : [],
+      // What stayed on the device it came from (visitChats): said when the export began, kept here for whoever reads the zip.
+      left,
       items: {
         cards: picked.has('cards') ? items.cards : [],
         chats: picked.has('chats') ? items.chats : [],
@@ -413,7 +480,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     }
     await zip.addBuffer(BACKUP_MANIFEST, Buffer.from(JSON.stringify(manifest, null, 1), 'utf8'))
     const done = await zip.finish()
-    return { ...done, counts }
+    return { ...done, counts, left }
   }
 
   /**
@@ -505,7 +572,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
    * A zip's entries sorted into what they are; anything else is counted and left alone.
    * → { manifest, cards: Map(id → [entry, rel]), chats: Map(id → entry), media: Map(chatId → [entry, rel]), forge:
    *   Map(group → [entry, rel]), books, presets, presetScripts: Map(id → entry), library: [entry, file], ui: Map, root:
-   *   Map(name → entry), unknown }
+   *   Map(name → entry), sealed: the locked keys' entry or null, unknown }
    */
   async function sortEntries(zip) {
     const manifestEntry = zip.entries.find(entry => entry.name === BACKUP_MANIFEST)
@@ -518,7 +585,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     }
     if (manifest?.format !== BACKUP_FORMAT) throw Object.assign(new Error('not a backup'), { status: 400, code: 'NOT_BACKUP' })
     if (!(manifest.version <= VERSION)) throw Object.assign(new Error('newer backup'), { status: 400, code: 'NEWER' })
-    const out = { manifest, cards: new Map(), chats: new Map(), guides: new Map(), media: new Map(), forge: new Map(), books: new Map(), presets: new Map(), presetScripts: new Map(), library: [], ui: new Map(), frameStorage: new Map(), looks: new Map(), cardText: new Map(), plotDrafts: [], extensions: new Map(), extensionData: new Map(), root: new Map(), unknown: 0 }
+    const out = { manifest, cards: new Map(), chats: new Map(), guides: new Map(), media: new Map(), forge: new Map(), books: new Map(), presets: new Map(), presetScripts: new Map(), library: [], ui: new Map(), frameStorage: new Map(), looks: new Map(), cardText: new Map(), plotDrafts: [], extensions: new Map(), extensionData: new Map(), root: new Map(), sealed: null, unknown: 0 }
     const push = (map, key, value) => map.set(key, [...(map.get(key) ?? []), value])
     for (const entry of zip.entries) {
       if (entry === manifestEntry) continue
@@ -543,13 +610,14 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       else if (top === 'presets' && rest.length === 1 && jsonId(rest[0])) out.presets.set(jsonId(rest[0]), entry)
       else if (top === 'preset-scripts' && rest.length === 1 && jsonId(rest[0])) out.presetScripts.set(jsonId(rest[0]), entry)
       else if (top === 'prompt-library' && rest.length === 1) out.library.push([entry, rest[0]])
-      else if (top === 'ui' && rest.length === 1 && (/^backdrop-[\w.-]+$/.test(rest[0]) || ownPicture(rest[0]))) out.ui.set(rest[0], entry)
+      else if (top === 'ui' && rest.length === 1 && (/^backdrop-[\w.-]+$/.test(rest[0]) || ownPicture(rest[0]) || AVATAR_FILE.test(rest[0]))) out.ui.set(rest[0], entry)
       else if (top === 'frame-storage' && rest.length === 1 && FRAME_STORAGE_FILE.test(rest[0])) out.frameStorage.set(rest[0], entry)
       else if (top === 'looks' && rest.length >= 2 && SAFE_ID.test(rest[0])) push(out.looks, rest[0], [entry, rest.slice(1).join('/')])
       else if (top === 'extensions' && rest.length >= 3 && SAFE_ID.test(rest[0])) push(out.extensions, `${rest[0]}/${rest[1]}`, [entry, rest.slice(2).join('/')])
       else if (top === 'extension-data' && rest.length === 1 && jsonId(rest[0])) out.extensionData.set(jsonId(rest[0]), entry)
       else if (manifest.text === true && top === CARD_TEXT && rest.length === 1 && jsonId(rest[0])) out.cardText.set(jsonId(rest[0]), entry)
       else if (manifest.text === true && top === PLOT_DRAFTS && rest.length === 1) out.plotDrafts.push([entry, rest[0]])
+      else if (entry.name === SEALED_KEYS) out.sealed = entry
       else if (rest.length === 0) out.root.set(top, entry)
       else out.unknown++
     }
@@ -557,6 +625,23 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
   }
 
   const readJsonEntry = async (zip, entry, most = CHAT_ENTRY_LIMIT) => JSON.parse((await zip.read(entry, most)).toString('utf8'))
+
+  /**
+   * The locked keys of the zip at `file`, opened with `passphrase`, for startImport's `keys`: { files: { name: value } }.
+   * null when 密钥 is not among the kinds to take or the zip has none locked. Throws as unseal does.
+   */
+  async function openKeys(file, { include, passphrase = '' } = {}) {
+    if (!cleanInclude(include).has('keys')) return null
+    const zip = await openZipFile(file)
+    try {
+      const { sealed } = await sortEntries(zip)
+      if (!sealed) return null
+      const opened = await unseal(await readJsonEntry(zip, sealed).catch(() => null), passphrase)
+      return { files: isRecord(opened?.files) ? opened.files : {} }
+    } finally {
+      await zip.close()
+    }
+  }
 
   /** The import window's rows: what the zip holds by kind, and how many of each are here already. */
   async function inspect(file) {
@@ -582,9 +667,11 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       const saved = (await store.getProviders()).filter(p => !p.local)
       const fileProviders = Array.isArray(archive?.providers) ? archive.providers : []
       conflicts.providers = fileProviders.filter(p => saved.some(s => s.id === p?.id)).length
-      conflicts.keys = KEY_FILES.filter(name => sorted.root.has(name)).length
-        ? (await Promise.all(KEY_FILES.filter(name => sorted.root.has(name)).map(name => exists(at(name))))).filter(Boolean).length
-        : 0
+      // Locked keys tell their names without the passphrase.
+      const locked = sorted.sealed ? await readJsonEntry(zip, sorted.sealed).catch(() => null) : null
+      const lockedNames = key => (Array.isArray(locked?.names?.[key]) ? locked.names[key] : []).filter(name => typeof name === 'string').slice(0, 200)
+      const keyFiles = KEY_FILES.filter(name => sorted.root.has(name) || lockedNames('files').includes(name))
+      conflicts.keys = (await Promise.all(keyFiles.map(name => exists(at(name))))).filter(Boolean).length
       const installedIds = extensions ? new Set((await extensions.forBackup()).map(pack => pack.record.id)) : new Set()
       conflicts.extensions = new Set([...sorted.extensions.keys()].map(key => key.split('/')[0]).filter(id => installedIds.has(id))).size
       conflicts.lists = await listConflicts(zip, sorted)
@@ -608,9 +695,10 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         if (name.startsWith('data/worldbooks/')) return 'books'
         if (name.startsWith('data/presets/') || name.startsWith('data/preset-scripts/') || GLOBAL_SCRIPT_FILES.some(file => name === `data/${file}`)) return 'presets'
         if (name.startsWith('data/prompt-library') || /^data\/(regex|regex-sets|personas|persona|styles|blockwords)\.json$/.test(name)) return 'lists'
+        if (name.startsWith('data/ui/avatar-')) return (manifest.include ?? []).includes('lists') ? 'lists' : 'chats'
         if (name.startsWith('data/ui/') || name === 'data/model-context.json') return 'settings'
         if (name === 'data/providers.json' || /^data\/comfy-workflow/.test(name)) return 'providers'
-        if (KEY_FILES.some(key => name === `data/${key}`)) return 'keys'
+        if (name === SEALED_KEYS || KEY_FILES.some(key => name === `data/${key}`)) return 'keys'
         if (name === 'data/usage.jsonl') return 'usage'
         if (name === 'data/extensions.json' || name.startsWith('data/extensions/') || name.startsWith('data/extension-data/')) return 'extensions'
         // settings.json holds the settings of every kind ticked: no kind of its own (the manifest says which came).
@@ -622,8 +710,9 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         bytes[kind] = (bytes[kind] ?? 0) + entry.size
         files[kind] = (files[kind] ?? 0) + 1
       }
-      const withKeys = fileProviders.filter(p => typeof p?.apiKey === 'string' && p.apiKey).map(p => String(p.name ?? p.id))
-      const kinds = CATEGORIES.filter(kind => (kind !== 'extensions' || (extensions && sorted.extensions.size)) && ((manifest.include ?? []).includes(kind) || files[kind])).map(key => ({
+      const withKeys = [...namesWithKeys(fileProviders), ...lockedNames('providers')]
+      // A backup from before 4.0.1 can carry custom credentials without listing 密钥.
+      const kinds = CATEGORIES.filter(kind => (kind !== 'extensions' || (extensions && sorted.extensions.size)) && ((manifest.include ?? []).includes(kind) || files[kind] || (kind === 'keys' && withKeys.length))).map(key => ({
         key,
         files: files[key] ?? 0,
         bytes: bytes[key] ?? 0,
@@ -632,7 +721,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
             : key === 'books' ? sorted.books.size
               : key === 'presets' ? sorted.presets.size
                 : key === 'providers' ? fileProviders.length
-                  : key === 'keys' ? withKeys.length + KEY_FILES.filter(name => sorted.root.has(name)).length
+                  : key === 'keys' ? withKeys.length + keyFiles.length
                     : key === 'history' ? files.history ?? 0
                       : manifest.counts?.[key] ?? files[key] ?? 0,
         here: conflicts[key] ?? 0,
@@ -640,8 +729,9 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       return {
         from: { app: String(manifest.app ?? ''), edition: String(manifest.edition ?? ''), platform: String(manifest.platform ?? ''), exportedAt: String(manifest.exportedAt ?? '') },
         kinds,
-        keys: { providers: withKeys, files: KEY_FILES.filter(name => sorted.root.has(name)) },
+        keys: { providers: withKeys, files: keyFiles, locked: Boolean(sorted.sealed) },
         unknown: sorted.unknown,
+        left: leftIn(manifest),
         size: zip.size,
       }
     } finally {
@@ -685,9 +775,10 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
 
   /**
    * Merge the zip at `file` into this device. `include`: the kinds to take; `conflict`: 'keep' (what is here stays)
-   * or 'replace' (the file's wins). Runs in the background; status() says how far. `done` is told the report.
+   * or 'replace' (the file's wins); `keys`: the zip's locked ones, opened (openKeys). Runs in the background;
+   * status() says how far. `done` is told the report.
    */
-  function startImport(file, { include, conflict = 'keep' } = {}, { done = () => {} } = {}) {
+  function startImport(file, { include, conflict = 'keep', keys = null } = {}, { done = () => {} } = {}) {
     if (job?.state === 'running') throw Object.assign(new Error('busy'), { status: 409, code: 'BUSY' })
     const picked = cleanInclude(include)
     const replace = conflict === 'replace'
@@ -695,7 +786,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     const current = job
     ;(async () => {
       try {
-        current.report = await runImport(file, picked, replace, current)
+        current.report = await runImport(file, picked, replace, current, { keys })
         current.state = 'done'
         await done(current.report)
       } catch (error) {
@@ -731,7 +822,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
   }
 
   /** `text`: from a text snapshot (restoreText): written file by file, no folder and no picture ever taken away. */
-  async function runImport(file, picked, replace, progress, { text = false, before = null } = {}) {
+  async function runImport(file, picked, replace, progress, { text = false, before = null, keys = null } = {}) {
     const zip = await openZipFile(file)
     const stage = at('backup-import', randomBytes(6).toString('hex'))
     const report = { added: {}, replaced: {}, kept: {}, failed: [], skipped: [] }
@@ -952,17 +1043,31 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         try {
           const entry = sorted.root.get('providers.json')
           if (entry) {
-            const archive = await jsonOf(entry)
+            const archive = keys?.files['providers.json'] ?? await jsonOf(entry)
             const saved = (await store.getProviders()).filter(p => !p.local)
-            const incoming = (Array.isArray(archive?.providers) ? archive.providers : [])
+            const all = Array.isArray(archive?.providers) ? archive.providers : []
+            const incoming = all
               .filter(p => replace || !saved.some(s => s.id === p?.id))
-              // Keys only when 密钥 was ticked, whatever the file has.
-              .map(p => (picked.has('keys') ? p : keyless(p)))
-              .map(p => (text ? withOwnHeaders(p, saved.find(s => s.id === p?.id)) : p))
-            const kept = (Array.isArray(archive?.providers) ? archive.providers.length : 0) - incoming.length
+              // Keys only when 密钥 was ticked, whatever the file has; without them, the ones here stay.
+              .map(p => (picked.has('keys') ? p : withOwnSecrets(p, saved.find(s => s.id === p?.id), { snapshot: text })))
+            // One kept that has no key here gets the file's: the backup was read in once without its keys.
+            let filled = 0
+            const base = replace || !picked.has('keys') || archive?.format !== PROVIDERS_FORMAT ? saved : saved.map(here => {
+              const same = all.find(p => p?.id === here.id)
+              try {
+                const full = same ? withKeyOf(here, same) : null
+                if (full) filled++
+                return full ?? here
+              } catch (error) {
+                fail('keys', here.name, error)
+                return here
+              }
+            })
+            const kept = all.length - incoming.length
             if (kept) count('kept', 'providers', kept)
+            if (filled && !incoming.length) await store.saveProviders(base)
             if (incoming.length && archive?.format === PROVIDERS_FORMAT) {
-              const merged = importProviders(saved, { ...archive, providers: incoming })
+              const merged = importProviders(base, { ...archive, providers: incoming })
               await store.saveProviders(merged.list)
               if (merged.added.length) count('added', 'providers', merged.added.length)
               if (merged.updated.length) count('replaced', 'providers', merged.updated.length)
@@ -972,6 +1077,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
               const without = text ? incoming.filter(p => p.hadKey === true && !saved.some(s => s.id === p.id)).map(p => String(p.name)) : []
               if (without.length) report.keyless = [...(report.keyless ?? []), ...without]
             }
+            if (filled) count('added', 'keys', filled)
           }
           for (const [name, entry] of sorted.root) {
             if (!/^comfy-workflow(-[\w-]+)?\.json$/.test(name)) continue
@@ -987,13 +1093,17 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       if (take('keys')) {
         for (const name of KEY_FILES) {
           const entry = sorted.root.get(name)
-          if (!entry) continue
+          const opened = keys?.files[name]
+          if (!entry && opened === undefined) continue
           try {
             const here = await exists(at(name))
             if (here && !replace) count('kept', 'keys')
             else {
-              JSON.parse((await zip.read(entry, 1024 * 1024)).toString('utf8'))
-              await placeFile(entry, at(name))
+              if (opened !== undefined) await writeJson(at(name), opened)
+              else {
+                JSON.parse((await zip.read(entry, 1024 * 1024)).toString('utf8'))
+                await placeFile(entry, at(name))
+              }
               count(here ? 'replaced' : 'added', 'keys')
             }
           } catch (error) {
@@ -1052,7 +1162,10 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         }
         await mergeOrders(zip, sorted, replace, text)
         if (text) await placeEach(sorted.plotDrafts, at(PLOT_DRAFTS)).catch(error => fail('cards', PLOT_DRAFTS, error))
-        // What the frames kept, an owner a file: kept unless replacing (an owner's storage is one, as a card is).
+        // What the frames kept, an owner a file: kept unless replacing (an owner's storage is one, as a card is). Where there
+        // was none it is as old as it was in the backup: 多端同步 goes by the time, and what the first device has played since
+        // must not give way to it.
+        const backedUp = Math.min(Date.parse(sorted.manifest.exportedAt) || Date.now(), Date.now())
         for (const [name, entry] of sorted.frameStorage) {
           try {
             const kept = await jsonOf(entry)
@@ -1065,7 +1178,9 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
                 if (!/^plugin:[\w-]{1,100}$/.test(kept.owner) || name !== 'batch-' + frameStorageName(kept.owner) || !kept.batch) throw new Error('Invalid plugin snapshot')
                 // Restore the data, not a grant from a different device or an old revision. Written once the chats
                 // are in place (below: only the rows of chats that are there then).
-                const batch = { ...checkedStorage(kept.batch), expanded: false, revision: randomUUID() }
+                // Put in the place of what is here, it is changed now, all of it (frame-storage.mjs withTimes).
+                const times = chat => [Date.now(), Math.min(Number(kept.batch.at?.[chat]?.[1]) || backedUp, backedUp)]
+                const batch = { ...checkedStorage(kept.batch), expanded: false, revision: randomUUID(), at: here ? undefined : Object.fromEntries(kept.batch.rows.map(([chat]) => [chat, times(chat)])) }
                 if (text) {
                   // This device's own: the room the player gave it stays, and so do the rows of the chats the snapshot
                   // does not put back (made since, or left out of it).
@@ -1078,7 +1193,9 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
                 }
                 batches.push({ name, target, here, owner: kept.owner, batch })
                 continue
-              } else await placeFile(entry, target)
+              }
+              await placeFile(entry, target)
+              if (!here) await utimes(target, backedUp / 1000, backedUp / 1000).catch(() => {})
               count(here ? 'replaced' : 'added', 'frameStorage')
             }
           } catch (error) {
@@ -1105,6 +1222,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       // 对话: each chat and its pictures; one whose card is on neither side is left out.
       if (take('chats')) {
         progress.step = 'chats'
+        const omittedGuides = new Set(omissions(sorted.manifest).filter(item => item.kind === 'guides').map(item => item.id))
         for (const [id, entry] of sorted.chats) {
           try {
             if (text) {
@@ -1131,6 +1249,13 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
             const here = snapshot.chat !== null
             if (here && !replace) {
               count('kept', 'chats')
+              tick()
+              continue
+            }
+            // Ordinary absence means deletion on replace. A guide the exporter could not take is different:
+            // keep its local story and pictures with it, rather than binding it to another version of the story.
+            if (replace && !text && snapshot.guide && !sorted.guides.has(id) && omittedGuides.has(id)) {
+              report.skipped.push({ kind: 'chats', what: String(chat.title || id), reason: 'missing-guide' })
               tick()
               continue
             }
@@ -1163,6 +1288,9 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
             }
             // Not replacing, to restoreChat: what the zip lacks stays (a text snapshot has no picture).
             await restoreChat(store, { ...chat, id }, { snapshot, media, guide, replace: replace && !text, busy: chatBusy })
+            // Its own 我的头像: named by what it is, so one here already is the same picture.
+            const face = AVATAR_FILE.test(String(chat.avatar ?? '')) ? sorted.ui.get(chat.avatar) : null
+            if (face && !(await exists(at('ui', chat.avatar)))) await placeFile(face, at('ui', chat.avatar))
             if (text) (report.chats ??= []).push({ id, cardId: chat.cardId })
             count(here ? 'replaced' : 'added', 'chats')
           } catch (error) {
@@ -1252,13 +1380,6 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
 
   /** The plot guide's talk of a chat that is as it was: put back alone when it is not. */
   const placeGuide = (id, entry, placeEach) => (entry ? placeEach([[entry, `${id}.json`]], at('guides')) : null)
-
-  /** A provider from a snapshot (no keys in it) with the key-carrying headers it has here, while its address is the same. */
-  function withOwnHeaders(provider, here) {
-    if (!isRecord(here?.headers) || originOf(here.baseURL) !== originOf(provider.baseURL)) return provider
-    const own = Object.fromEntries(Object.entries(here.headers).filter(([name]) => SECRET_NAME.test(name)))
-    return { ...provider, headers: { ...own, ...(isRecord(provider.headers) ? provider.headers : {}) } }
-  }
 
   /**
    * A card's words back as the snapshot has them: its lists, the JSON inside its picture (the picture as it is now), and
@@ -1362,6 +1483,8 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     if (Array.isArray(regex?.scripts)) await store.saveRegex(byId(await store.getRegex(), regex.scripts, 'regex'))
     const sets = await read('regex-sets.json')
     if (Array.isArray(sets?.sets)) await store.updateRegexSets(local => byId(local, sets.sets, 'regexSets'))
+    // 我的头像: named by what they are, so one here already is the same picture.
+    for (const [name, entry] of sorted.ui) if (AVATAR_FILE.test(name) && !(await exists(at('ui', name)))) await placeFile(entry, at('ui', name))
     for (const [kind, name] of Object.entries(LIST_FILES)) {
       const value = await read(name)
       if (!Array.isArray(value?.items)) continue
@@ -1373,7 +1496,8 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
           count('added', kind === 'persona' ? 'personas' : 'styles', incoming.items.length)
           return incoming
         }
-        const items = byId(local.items, incoming.items, kind === 'persona' ? 'personas' : 'styles')
+        // A file from before 4.0.1 says nothing of 我的头像.
+        const items = byId(local.items, kind === 'persona' ? keepAvatars(incoming.items, local.items) : incoming.items, kind === 'persona' ? 'personas' : 'styles')
         const cards = replace ? { ...local.cards, ...incoming.cards } : { ...incoming.cards, ...local.cards }
         return { defaultId: text ? incoming.defaultId : local.defaultId, items, cards }
       })
@@ -1471,11 +1595,19 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     count(replace ? 'replaced' : 'added', 'settings', Object.keys(patch).length)
   }
 
+  /** Before an export: what stays behind, and the chats and guides exportTo must still find. */
   async function checkExport(include) {
     const picked = cleanInclude(include)
-    if (picked.has('chats')) await visitChats(picked)
+    const chats = []
+    const guides = []
+    const left = picked.has('chats') ? await visitChats(picked, (id, name, chat, text, guide) => {
+      chats.push(id)
+      if (guide) guides.push(id)
+    }) : []
+    for (const item of left) if (item.kind === 'guides') guides.push(item.id)
+    return { left, chats, guides }
   }
-  return { survey, checkExport, exportTo, exportText, restoreText, inspect, startImport, status }
+  return { survey, checkExport, exportTo, exportText, restoreText, inspect, openKeys, startImport, status }
 }
 
 /** A name for the zip: CicaTavern-backup-20261118-2130.zip. */

@@ -1,3 +1,4 @@
+// @ts-check
 // CicaTavern.sheet() (web/compat.js): the player's sheet as a card's own page reads it, for a status bar that shows
 // 战力, a 江湖榜 that ranks the player among the card's people, a page of the party. Only what there is to show, in
 // the card's own words for it, as plain data: the page cannot change anything through it.

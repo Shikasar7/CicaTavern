@@ -1,3 +1,4 @@
+// @ts-check
 // The interface language on the server (设置 → 界面语言; web/shared/i18n.js).
 // Each request runs with the language its page shows: settings.uiLanguage, or
 // for 跟随系统 the browser's Accept-Language. Messages the page shows are written

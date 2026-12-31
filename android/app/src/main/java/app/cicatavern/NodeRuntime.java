@@ -110,6 +110,7 @@ final class NodeRuntime {
             // Node falls back to its own defaults.
         }
 
+        LocalNetworks.save(networksFile(context));
         port = stablePort(files);
         token = randomHex(24);
         String[] arguments = {
@@ -122,6 +123,7 @@ final class NodeRuntime {
             "--token", token,
             "--log", logFile.getAbsolutePath(),
             "--error-file", errorFile.getAbsolutePath(),
+            "--networks", networksFile(context).getAbsolutePath(),
         };
         String log = logFile.getAbsolutePath();
         try (OutputStream out = new FileOutputStream(new File(files, STARTING))) {
@@ -132,6 +134,11 @@ final class NodeRuntime {
         thread.setDaemon(true);
         thread.start();
         started = true;
+    }
+
+    /** This phone's addresses for the server (LocalNetworks). */
+    static File networksFile(Context context) {
+        return new File(context.getFilesDir(), LocalNetworks.FILE);
     }
 
     /** What bin/android.mjs reported about a failed start, or null. */

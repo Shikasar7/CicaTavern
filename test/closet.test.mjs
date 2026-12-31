@@ -621,9 +621,9 @@ test('which ways of drawing are sent the picture itself', async t => {
   await store.init()
   const media = createMedia(store, {})
   const sends = given => media.sendsPicture(cleanMedia(given))
-  assert.equal(await sends({ imageBackend: 'novelai', naiModel: 'nai-diffusion-5-full' }), true, 'its usual reference: drawn by V4.5 then')
+  assert.equal(await sends({ imageBackend: 'novelai', naiModel: 'nai-diffusion-5-full' }), true, 'its reference picture')
   const picked = async model => media.sendsPicture(await media.settingsFor({ backend: 'novelai', model }))
-  assert.deepEqual([await picked('nai-diffusion-5-full'), await picked('nai-diffusion-4-5-full')], [false, true])
+  assert.deepEqual([await picked('nai-diffusion-5-full'), await picked('nai-diffusion-4-5-full'), await picked('nai-diffusion-4-full')], [true, true, false])
   assert.deepEqual([await sends({ imageBackend: 'openai', imageModel: 'gpt-image-1' }), await sends({ imageBackend: 'openai', imageModel: 'moss-image-v1' }), await sends({ imageBackend: 'sdwebui' })], [true, false, false])
 })
 

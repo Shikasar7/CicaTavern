@@ -11,7 +11,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { pairedPair, instance, card, chat, nodes, PNG } from './sync-helpers.mjs'
+import { frameStorageName } from '../server/frame-storage.mjs'
+import { pairedPair, instance, legacyHub, card, chat, nodes, PNG } from './sync-helpers.mjs'
 import { canonical, mergeChat, mergeParts, partHashes, partsOf, rebuild } from '../server/sync/parts.mjs'
 import { call, createSyncServer, digitSeal, isPrivateAddress, newKeyPair, pairKey, pairSecret, postJson, seal, send, unseal, CHUNK, PROTO } from '../server/sync/channel.mjs'
 import { createApplier, relBelongs } from '../server/sync/apply.mjs'
@@ -117,7 +118,7 @@ test('sealed calls: only the key opens them, a changed byte or another purpose i
 })
 
 test('pairing needs the code: a wrong one is refused and voids it; an unpaired device is turned away', async t => {
-  const discoveryPort = 40000 + Math.floor(Math.random() * 20000)
+  const discoveryPort = 41000 + Math.floor(Math.random() * 8000)
   const a = await instance(t, { discoveryPort })
   const b = await instance(t, { discoveryPort })
   await a.ok('/api/sync/device', { method: 'PUT', body: { name: 'A', serve: true } })
@@ -544,6 +545,21 @@ test('a chat of many megabytes goes both ways', async t => {
   assert.deepEqual(await readdir(a.file('sync/staging')), [], 'nothing left on its way')
 })
 
+test('the paragraph a novel is read at stays on its device: scrolling on both is no conflict, nor is the file taken away', async t => {
+  const { a, b, idOfA } = await pairedPair(t)
+  await a.put('cards/c1/card.json', card('c1', 'Rain'))
+  await a.put('cards/c1/novel/book.json', { at: 1 })
+  await now(b, idOfA)
+  await a.put('cards/c1/novel/place.json', { chapter: 1, line: 3 })
+  await b.put('cards/c1/novel/place.json', { chapter: 1, line: 9 })
+  assert.deepEqual(await now(b, idOfA).then(done => [done.pulled, done.pushed, done.conflicts]), [0, 0, 0])
+  // The card changed beside it: taken over, each device's paragraph left.
+  await a.put('cards/c1/novel/book.json', { at: 2 })
+  await now(b, idOfA)
+  assert.equal((await b.read('cards/c1/novel/book.json')).at, 2)
+  assert.deepEqual([(await a.read('cards/c1/novel/place.json')).line, (await b.read('cards/c1/novel/place.json')).line], [3, 9])
+})
+
 test('what the player saves while a chat is being written is kept', async t => {
   const { a, b, idOfA } = await pairedPair(t)
   await a.put('cards/c1/card.json', card('c1', 'Lin'))
@@ -907,8 +923,11 @@ test('the steps of a pairing in their order, one pairing at a time', async t => 
 
 test('a long look at a big library is waited for; too big a request is answered, not cut off', async t => {
   const key = Buffer.alloc(32, 5).toString('base64')
+  // Longer over its work than the asking side goes without a word: a wait short enough for a busy machine to use up by
+  // itself (200 ms) would be no sign that nothing was said.
+  const patience = 3000
   const server = createSyncServer({ keyOf: async () => key, call: async () => {
-    await new Promise(resolve => setTimeout(resolve, 700))
+    await new Promise(resolve => setTimeout(resolve, patience + 1000))
     return { result: 'done' }
   } }, { beat: 40 })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -917,7 +936,7 @@ test('a long look at a big library is waited for; too big a request is answered,
     server.close()
   })
   const conn = { address: { host: '127.0.0.1', port: server.address().port }, me: 'some-device-01', key }
-  assert.equal((await call(conn, 'manifest', {}, undefined, { timeout: 200 })).result, 'done')
+  assert.equal((await call(conn, 'manifest', {}, undefined, { timeout: patience })).result, 'done')
   const answer = await send(conn.address, '/sync/v1/call', { method: 'POST', body: Buffer.alloc(9 * 1024 * 1024), headers: { 'x-sync-device': conn.me, 'x-sync-op': 'commit' } })
   assert.equal(answer.status, 413)
   await assert.rejects(call(conn, 'commit', { text: 'x'.repeat(7 * 1024 * 1024) }), error => error.status === 413 && !/ECONN/.test(error.message))
@@ -1110,19 +1129,97 @@ test('撤销这次 leaves what was changed or deleted since as it is, and says h
   assert.equal((await a.read('worldbooks/w1.json')).name, 'edited')
 })
 
+test('provider sync: custom credentials stay on each device until both opt in, including on a later edit', async t => {
+  const { a, b, idOfA, idOfB } = await pairedPair(t)
+  const pick = (side, id, keys) => side.ok(`/api/sync/peers/${id}`, { method: 'PUT', body: { include: keys ? ['providers', 'keys'] : ['providers'] } })
+  const make = side => ({ id: 'p', name: 'relay', api: 'openai-completions', baseURL: 'https://first.example/v1', apiKey: side,
+    headers: { 'X-Credential': side, 'X-Title': 'test' }, extraBody: { api_key: side, options: { auth: side, mode: 'slow' } }, models: ['small'] })
+  const get = async side => (await side.read('providers.json')).providers[0]
+  await pick(a, idOfB, true)
+  await pick(b, idOfA, false)
+  await a.put('providers.json', { providers: [make('a')] })
+  assert.deepEqual((await now(b, idOfA)).errors, [])
+  const bare = await get(b)
+  assert.deepEqual([bare.apiKey, bare.headers, bare.extraBody], ['', { 'X-Title': 'test' }, { options: { mode: 'slow' } }])
+  const mine = make('b')
+  await b.put('providers.json', { providers: [mine] })
+  const changed = make('a')
+  changed.extraBody.options.mode = 'fast'
+  await a.put('providers.json', { providers: [changed] })
+  const edited = await now(b, idOfA)
+  assert.deepEqual([edited.conflicts, edited.errors], [0, []])
+  mine.extraBody.options.mode = 'fast'
+  assert.deepEqual(await get(b), mine)
+  assert.deepEqual(await get(a), changed)
+  const quiet = await now(b, idOfA)
+  assert.deepEqual([quiet.pushed, quiet.pulled, quiet.merged, quiet.conflicts, quiet.errors], [0, 0, 0, 0, []])
+  const { device, id, hubs } = await another(t, a)
+  await pick(a, hubs, true)
+  await pick(device, id, true)
+  assert.deepEqual((await now(device, id)).errors, [])
+  assert.deepEqual(await get(device), changed)
+})
+
+test('a legacy hub: ordinary settings go, provider settings stay, no provider document is even requested', async t => {
+  const a = await instance(t), b = await instance(t)
+  await a.ok('/api/sync/device', { method: 'PUT', body: { name: 'A', serve: true } })
+  const { port, seen } = await legacyHub(t, a)
+  const { code } = await a.ok('/api/sync/pairing', { method: 'POST' })
+  const { id } = await b.ok('/api/sync/pair', { method: 'POST', body: { host: '127.0.0.1', port, code } })
+  const include = ['settings', 'providers']
+  for (const [device, peer] of [[a, (await a.ok('/api/sync')).peers[0].id], [b, id]]) {
+    await device.ok(`/api/sync/peers/${peer}`, { method: 'PUT', body: { include } })
+  }
+  await a.put('providers.json', { providers: [{ id: 'p', name: 'relay', baseURL: 'https://example.com', headers: { 'X-Credential': 'local' } }] })
+  await a.put('settings.json', { model: 'p/sample', scanDepth: 7 })
+  const sync = await now(b, id)
+  assert.deepEqual(sync.errors.map(error => error.key), ['providers'])
+  const settings = await b.read('settings.json')
+  assert.equal(settings.scanDepth, 7)
+  assert.notEqual(settings.model, 'p/sample')
+  assert.equal(await b.has('providers.json'), false)
+  assert.ok(seen.some(one => one.op === 'manifest' && one.keys.includes('providers')))
+  assert.ok(!seen.some(one => one.op !== 'manifest' && one.keys.includes('providers')))
+})
+
+test('a caller unaware of private provider fields cannot clear them, or obtain them without both ticks', async t => {
+  const { a, b, idOfB } = await pairedPair(t)
+  const conn = await connOf(b, a)
+  const kinds = ['providers', 'cards']
+  await a.ok(`/api/sync/peers/${idOfB}`, { method: 'PUT', body: { include: kinds } })
+  await a.put('cards/c1/card.json', card('c1', 'Lin'))
+  const here = { providers: [{ id: 'p', name: 'relay', baseURL: 'https://example.com', headers: { 'X-Credential': 'local' } }] }
+  await a.put('providers.json', here)
+  const old = (await call(conn, 'manifest', { kinds })).result
+  assert.deepEqual(old.kinds, ['cards'])
+  assert.ok(old.items['card:c1'])
+  assert.equal(old.items.providers, undefined)
+  await assert.rejects(call(conn, 'item', { kinds, key: 'providers' }), error => error.status === 403)
+  await assert.rejects(call(conn, 'commit', { kinds, key:'providers', delete:true }), error => error.status === 403)
+  assert.deepEqual(await a.read('providers.json'), here)
+  assert.ok((await peerView(a, idOfB)).problems.some(one => one.key === 'providers'))
+  const next = (await call(conn, 'manifest', { kinds, providerSecrets: 1 })).result
+  assert.equal(next.providerSecrets, 1)
+  assert.ok(next.items.providers)
+  assert.equal((await peerView(a, idOfB)).problems.length, 0)
+  const item = (await call(conn, 'item', { kinds, key: 'providers', providerSecrets: 1 })).result
+  assert.deepEqual(item.doc.providers[0].headers, {})
+})
+
 test('a provider moved to another address by a sync does not take this device\'s key there', async t => {
   const { a, b, idOfA, idOfB } = await pairedPair(t)
   for (const [side, id] of [[a, idOfB], [b, idOfA]]) await side.ok(`/api/sync/peers/${id}`, { method: 'PUT', body: { include: [...DEFAULTS, 'providers'] } })
-  const provider = (baseURL, apiKey, name = 'relay') => ({ providers: [{ id: 'p1', name, api: 'openai', baseURL, apiKey, headers: { 'x-api-key': `${apiKey}-header`, 'x-plain': '1' }, models: [] }] })
+  const provider = (baseURL, apiKey, name = 'relay') => ({ providers: [{ id: 'p1', name, api: 'openai', baseURL, apiKey, headers: { 'x-api-key': `${apiKey}-header`, 'x-plain': apiKey, 'X-Title': '1' }, extraBody: { api_key: apiKey }, models: [] }] })
   await a.put('providers.json', provider('https://first.example/v1', 'key-of-a'))
   await now(b, idOfA)
   const ofA = async () => (await a.read('providers.json')).providers[0]
   await b.put('providers.json', provider('https://first.example/v2', 'key-of-b', 'renamed'))
   await now(b, idOfA)
   assert.deepEqual([(await ofA()).name, (await ofA()).apiKey, (await ofA()).headers['x-api-key']], ['renamed', 'key-of-a', 'key-of-a-header'])
+  assert.deepEqual([(await ofA()).headers['x-plain'], (await ofA()).extraBody.api_key], ['key-of-a', 'key-of-a'])
   await b.put('providers.json', provider('https://second.example/v1', 'key-of-b'))
   await now(b, idOfA)
-  assert.deepEqual([(await ofA()).baseURL, (await ofA()).apiKey, (await ofA()).headers], ['https://second.example/v1', '', { 'x-plain': '1' }])
+  assert.deepEqual([(await ofA()).baseURL, (await ofA()).apiKey, (await ofA()).headers, (await ofA()).extraBody], ['https://second.example/v1', '', { 'X-Title': '1' }, null])
   // 撤销这次 brings the address back, and the key that was for it.
   const [batch] = await a.ok('/api/sync/history')
   assert.deepEqual((await a.ok(`/api/sync/history/${batch.id}/undo`, { method: 'POST' })).changed, [])
@@ -1289,6 +1386,81 @@ test('只同步选中的卡 as ticked on the listening side holds for every call
   assert.ok(await a.has('cards/c2/card.json') && await a.has('chats/h-c2.json'))
   assert.equal((await ask('item', { key: 'card:c1' })).result.doc.name, 'c1')
   for (const rel of ['cards/c1/CARD.JSON', 'cards/c1/card.json.', 'cards/c1/card.json ', 'cards/c1/Card.json']) assert.equal(relBelongs('card:c1', rel), false, rel)
+})
+
+test('only the cards ticked: no drafts, no order of the list, and of what frames keep only theirs and that of what is ticked beside', async t => {
+  const { a, b, idOfA, idOfB } = await pairedPair(t)
+  const store = (owner, value) => [`frame-storage/${frameStorageName(owner)}`, { owner, data: { k: value } }]
+  const fill = async (x, by) => {
+    for (const id of ['c1', 'c2']) {
+      await x.put(...store(id, by))
+      await x.put(`forge/${by}-${id}.json`, { id: `${by}-${id}`, name: by })
+    }
+    await x.put(...store(`preset:${by}`, by))
+  }
+  for (const id of ['c1', 'c2']) await a.put(`cards/${id}/card.json`, card(id, id))
+  await a.put('card-order.json', ['c2', 'c1'])
+  await fill(a, 'a')
+  const now = () => b.ok(`/api/sync/peers/${idOfA}/now`, { method: 'POST' })
+  const has = (x, owner) => x.has(store(owner)[0])
+  await b.ok(`/api/sync/peers/${idOfA}`, { method: 'PUT', body: { cards: ['c1'], include: ['cards', 'chats'] } })
+  assert.deepEqual((await now()).errors, [])
+  assert.deepEqual([await b.has('cards/c1/card.json'), await has(b, 'c1')], [true, true])
+  assert.deepEqual([await b.has('cards/c2/card.json'), await has(b, 'c2'), await has(b, 'preset:a'), await b.has('forge/a-c1.json'), await b.has('card-order.json')], [false, false, false, false, false])
+  // Not given by name either.
+  const conn = await connOf(b, a)
+  await a.ok(`/api/sync/peers/${idOfB}`, { method: 'PUT', body: { cards: ['c1'] } })
+  for (const key of [`frame:${frameStorageName('c2')}`, 'draft:a-c1', 'file:card-order.json']) await assert.rejects(call(conn, 'item', { key, kinds: ['cards'] }), error => error.status === 403)
+  // The other way, with what this side has of its own; the presets ticked bring what their frames keep.
+  await b.put('forge/b-c1.json', { id: 'b-c1', name: 'b' })
+  await b.put(...store('c3', 'b'))
+  await b.ok(`/api/sync/peers/${idOfA}`, { method: 'PUT', body: { include: ['cards', 'chats', 'presets'] } })
+  assert.deepEqual((await now()).errors, [])
+  assert.deepEqual([await a.has('forge/b-c1.json'), await has(a, 'c3'), await has(b, 'preset:a')], [false, false, true])
+})
+
+test('cards ticked after everything was synced: what is no longer in step is deleted on neither side, whichever deletes it', async t => {
+  const { a, b, idOfA, idOfB } = await pairedPair(t)
+  const frame = owner => `frame-storage/${frameStorageName(owner)}`
+  for (const id of ['c1', 'c2']) {
+    await a.put(`cards/${id}/card.json`, card(id, id))
+    await a.put(frame(id), { owner: id, data: { k: '1' } })
+    await a.put(`forge/d-${id}.json`, { id: `d-${id}`, name: id })
+  }
+  const now = () => b.ok(`/api/sync/peers/${idOfA}/now`, { method: 'POST' })
+  await now()
+  assert.ok(await b.has(frame('c2')) && await b.has('forge/d-c2.json'))
+  await a.ok(`/api/sync/peers/${idOfB}`, { method: 'PUT', body: { cards: ['c1'] } })
+  await rm(b.file(frame('c2')))
+  await rm(b.file('forge/d-c1.json'))
+  await rm(a.file('forge/d-c2.json'))
+  await rm(b.file(frame('c1')))
+  const done = await now()
+  assert.deepEqual([done.errors, done.held], [[], 0])
+  assert.deepEqual([await a.has(frame('c2')), await a.has('forge/d-c1.json'), await b.has('forge/d-c2.json')], [true, true, true])
+  // The ticked card's own is still in step.
+  assert.equal(await a.has(frame('c1')), await b.has(frame('c1')))
+  assert.deepEqual([(await now()).pulled, (await now()).pushed], [0, 0])
+})
+
+test('only the cards ticked, with a version before 4.0.1: it is not told that its drafts and what other cards\' frames keep are gone', async t => {
+  const { a, b, idOfB } = await pairedPair(t)
+  const frame = owner => `frame-storage/${frameStorageName(owner)}`
+  await a.put('cards/c1/card.json', card('c1', 'c1'))
+  await a.ok(`/api/sync/peers/${idOfB}`, { method: 'PUT', body: { cards: ['c1'] } })
+  const conn = await connOf(b, a)
+  const kinds = ['cards', 'chats']
+  // It sends them all the same, and they are taken; then they are deleted here.
+  const send = async (rel, key, doc) => {
+    const { result } = await call(conn, 'commit', { key, expect: null, doc, files: {}, base: { other: 'x', parts: {} }, batch: 'b1', kinds })
+    assert.equal(result.ok, true)
+    assert.ok(await a.has(rel))
+    await rm(a.file(rel))
+  }
+  await send(frame('c1'), `frame:${frameStorageName('c1')}`, { owner: 'c1', data: { k: '1' } })
+  await send(frame('c2'), `frame:${frameStorageName('c2')}`, { owner: 'c2', data: { k: '1' } })
+  const { result } = await call(conn, 'manifest', { kinds, cards: null })
+  assert.deepEqual(result.gone, [`frame:${frameStorageName('c1')}`])
 })
 
 test('a chat is sent as of one moment: never a message with a picture that is not among its files', async t => {
