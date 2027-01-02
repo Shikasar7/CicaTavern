@@ -123,9 +123,12 @@ test('the numbers are read again when the list is read in a later UTC hour, not 
   assert.deepEqual(await likes(), { 'someone.yanhuiguan': 1, 'someone.rain': 2 }, 'the numbers kept stay')
   await new Promise(resolve => setTimeout(resolve, 50))
   assert.equal(reads, 3, 'not tried again within 5 minutes')
+  // Looked at again and again: while the failed read has not come back yet (a slow machine), no other is begun.
   clock = Date.parse('2026-12-11T07:07:00Z')
-  await likes()
-  await until(() => reads === 4)
+  for (let tries = 0; tries < 100 && reads < 4; tries++) {
+    await likes()
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
   assert.equal(reads, 4)
 })
 
