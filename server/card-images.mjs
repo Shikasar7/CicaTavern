@@ -125,6 +125,20 @@ export function createCardImages(store) {
     })
   }
 
+  /** One picture called something else → the index, each where it was. @param {string} cardId @param {unknown} from @param {unknown} to */
+  function rename(cardId, from, to) {
+    const [was, clean] = [cleanImageName(from), cleanImageName(to)]
+    if (!clean) throw httpError(400, msg`界面图要有名字`)
+    return alone(cardId, async () => {
+      const images = await readCardImages(store.dirs, cardId)
+      if (!images[was]) throw httpError(404, msg`没有这张界面图`)
+      if (clean !== was && Object.hasOwn(images, clean)) throw httpError(409, msg`已经有一个叫「${clean}」的了`)
+      const next = Object.fromEntries(Object.entries(images).map(([name, file]) => [name === was ? clean : name, file]))
+      await writeJson(listFile(cardId), { images: next })
+      return { images: next }
+    })
+  }
+
   /** One picture's bytes and type, or null. @param {string} cardId @param {string} file */
   async function readPicture(cardId, file) {
     if (!IMAGE_FILE.test(file)) return null
@@ -144,5 +158,5 @@ export function createCardImages(store) {
     await writeJson(listFile(toId), { images })
   }
 
-  return { list, replace, put, remove, readPicture, inherit, dir }
+  return { list, replace, put, rename, remove, readPicture, inherit, dir }
 }

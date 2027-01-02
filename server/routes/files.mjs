@@ -14,7 +14,7 @@ export const NOT_HERE = Symbol('not here')
 
 export function createFiles({
   exportedCard, store, sendJson, changes, assetCache, remoteMedia, sendPiece, NO_FRAMES, frameUiOf, avatarThumbs, access,
-  accessToken, features, scenes, cardCgs, lookPictures, cardImages, rulebooks, music, WEB_ROOT, readBody, saves, stickers,
+  accessToken, features, scenes, cardCgs, lookPictures, cardImages, cardFiles, rulebooks, music, WEB_ROOT, readBody, saves, stickers,
   drawHistory, looks, palettes, themes, appearance, userAvatars, forge, media,
 }) {
   return async (url, req, res) => {
@@ -183,6 +183,14 @@ export function createFiles({
       if (!found) return sendJson(res, 404, { error: msg`没有这张界面图` })
       res.writeHead(200, { 'content-type': found.type, 'cache-control': 'max-age=31536000, immutable' })
       return res.end(found.data)
+    }
+    // 附带文件: a model or a sound, for the card's scripts to read; a sound and a video are asked for in pieces.
+    const cardFile = /^\/api\/card-files\/([\w-]+)\/([\w.]+)$/.exec(url.pathname)
+    if (req.method === 'GET' && cardFile) {
+      const found = await cardFiles.find(cardFile[1], cardFile[2])
+      if (!found) return sendJson(res, 404, { error: msg`这台设备上没有这个附带文件` })
+      res.setHeader('x-content-type-options', 'nosniff')
+      return sendPiece(req, res, found)
     }
     const skillPicture = /^\/api\/skills\/([\w-]+)\/([\w.-]+)$/.exec(url.pathname)
     if (req.method === 'GET' && skillPicture) {

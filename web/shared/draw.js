@@ -76,7 +76,7 @@ export const GEMINI_IMAGE_GONE = Object.freeze({ 'gemini-3-pro-image-preview': '
 /** A Gemini image model as it can still be asked for: a turned-off one becomes the one in its place. @param {string} model */
 export const liveGeminiImageModel = model => GEMINI_IMAGE_GONE[model] ?? model
 
-// 生图方案 (设置 → 配图与朗读 → 配图 → 生图方案, server/media.mjs cleanImagePresets): what one saved way of drawing
+// 生图方案 (设置 → 配图与声音 → 配图 → 生图方案, server/media.mjs cleanImagePresets): what one saved way of drawing
 // holds. The NovelAI token and the providers' keys stay where they are (one of each): a plan names a provider, a model
 // and the options, not a key. A plan drawing with an imported ComfyUI workflow names it by comfyWorkflowTag (the server
 // keeps each such workflow by it, media.mjs keepWorkflow), so switching plans switches the workflow too.

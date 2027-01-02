@@ -170,11 +170,12 @@ const SIGNS = {
   preset: new RegExp(String.raw`\b(?:loadPreset|createPreset|createOrReplacePreset|replacePreset|updatePresetWith|setPreset|deletePreset|renamePreset)\b|${ST_PRESETS.source}`),
   // SillyTavern's events around the request (server/page-request.mjs), by their constants or their names.
   request: /\b(?:CHAT_COMPLETION_(?:PROMPT|SETTINGS)_READY|GENERATE_AFTER_DATA|chat_completion_(?:prompt|settings)_ready|generate_after_data)\b/,
-  inject: /\b(injectPrompts|uninjectPrompts|setExtensionPrompt|(?:un)?registerMacroLike)\b/,
+  inject: /\bCicaTavern\s*(?:\?\.|\.)\s*chat\s*(?:\?\.|\.)\s*injections\b|\b(injectPrompts|uninjectPrompts|setExtensionPrompt|(?:un)?registerMacroLike)\b/,
   audio: /\bnew\s+Audio\b|<audio\b|\bAudioContext\b|\bCicaTavern\s*(?:\?\.|\.)\s*voice\s*(?:\?\.|\.)\s*(?:speak|stop)\b|\b(playAudio|pauseAudio|replaceAudioList|appendAudioList|setAudioSettings|getAudioList|getAudioSettings|getCurrentAudio|audioPlay|audioImport|audioSelect|audioEnable)\b/,
   buttons: /\b(replaceScriptButtons|appendInexistentScriptButtons|getScriptButtons|getButtonEvent|eventOnButton|updateScriptButtonsWith)\b/,
   // A 切磋 that is the story's sends a turn; 试招 does not.
   send: /\bCicaTavern\s*(?:\?\.|\.)\s*spar\b(?!\s*(?:\?\.)?\([^)]*\bpractice\s*:\s*true)|\bSillyTavern\s*\.\s*(sendMessage|generate)\b|\b(sendMessage|createChatMessages)\s*\([^)]*refresh/,
+  prepare: /\bCicaTavern\s*(?:\?\.|\.)\s*sendPipeline\b/,
   model: /\bCicaTavern\s*(?:\?\.|\.)\s*model\b|\b(generate|generateRaw|generateText|SillyTavern\.generateQuietPrompt)\s*\(/,
   net: /\bfetch\s*\(|\bXMLHttpRequest\b|\bnew\s+WebSocket\b|\bnew\s+EventSource\b|\$\s*\.\s*(ajax|get|post|getJSON)\s*\(|\baxios\b|\bsendBeacon\b/,
   // Code fetched and run; code loaded by address is loadsRemoteCode's (the usual libraries there do not count).
@@ -216,7 +217,18 @@ const REACH_SIGNS = { ...OVERLAY_SIGNS, appUi: /\bCicaTavern\s*(?:\?\.|\.)\s*ui\
 const OVERLAY_NEWER = /\bCicaTavern\s*(?:\?\.|\.)\s*(?:plugins?|sheet|onSheet|sim|onSim|simAct|switchHero|openSlab|spar|events|panel|settingsPage|page|scriptWindow|context|memory|vn|voice|model|chat)\b/
 // New in 4.0.0 under an ability older apps know (the rest are found by theirs): the app they need.
 const NEWER_API = { model: /\bCicaTavern\s*(?:\?\.|\.)\s*model\b/, messages: /\bCicaTavern\s*(?:\?\.|\.)\s*chat\b/ }
-/** Whether a plugin's code uses CicaTavern.commands, which apps before EXTEND_SINCE do not have. SillyTavern's own way in needs none: older apps take it and do nothing. */
+// New ways to use the existing model ability. Indirect calls still need an explicit requires.app.
+export function modelFeatures(pieces) {
+  const features = new Set()
+  for (const piece of pieces) {
+    const code = String(piece.code).replace(BRACKET_NAME, '.$2')
+    for (const found of code.matchAll(/\bCicaTavern\s*(?:\?\.|\.)\s*model\s*(?:\?\.|\.)\s*(budget\b|quota\b|generate\s*(?:\?\.)?\s*\()/g)) {
+      if (!found[1].startsWith('generate')) features.add('model.' + found[1])
+      else if (!features.has('model.generate.queue') && /(?:^|[,{])\s*['"]?queue['"]?\s*[:,}]/.test(callText(code, found.index + found[0].length))) features.add('model.generate.queue')
+    }
+  }
+  return [...features]
+}
 export const usesCommands = pieces => pieces.some(piece => /\bCicaTavern\b/.test(piece.code) && registersCommands(String(piece.code).replace(/\b(?:addCommand\w*|registerSlashCommand)\b/g, '')))
 const inOverlay = piece => piece.where === 'page' && piece.name === 'overlay'
 /** The abilities a plugin's code uses in a way apps before 4.0.0 do not have: one of these outside its overlay, or its overlay asking what only the others could. */

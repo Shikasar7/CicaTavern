@@ -285,7 +285,7 @@ test('provider voices: /audio/speech with the provider key, emotions as instruct
   await assert.rejects(media.speak({ text: '你好', voice: ref }), /404.*朗读接口/)
   const other = normalizeProvider({ name: '别家', api: 'openai-completions', baseURL: 'http://127.0.0.1:9/v1', apiKey: 'x', models: ['m'] }, null, new Set([provider.id]))
   await store.saveProviders([provider, other])
-  await assert.rejects(media.speak({ text: '你好', voice: `openai:${other.id}:alloy` }), /不是「配图与朗读」里选的朗读供应商/)
+  await assert.rejects(media.speak({ text: '你好', voice: `openai:${other.id}:alloy` }), /不是「配图与声音」里选的朗读供应商/)
 })
 
 test('the read-aloud cache keeps to its size: the takes played longest ago go first', async t => {
@@ -377,7 +377,7 @@ test('Fish and MiniMax: keys kept server-side, tags only for Fish, hex decoded, 
   await saveMedia(store, { fishModel: 'drama-3' })
   const broke = await media.speak({ text: '没钱也想听', voice: `fish:${FISH_VOICE}` }).catch(error => error)
   assert.equal(broke.status, 502)
-  assert.equal(broke.message, 'Fish Audio 余额不足（HTTP 402）：drama-3 按用量计费。去 fish.audio 充值，或在「配图与朗读 → 朗读来源 → Fish Audio」把模型换成 s3-pro-free（免费）。')
+  assert.equal(broke.message, 'Fish Audio 余额不足（HTTP 402）：drama-3 按用量计费。去 fish.audio 充值，或在「配图与声音 → 朗读来源 → Fish Audio」把模型换成 s3-pro-free（免费）。')
   await saveMedia(store, { fishModel: 's2.1-pro-free' })
   assert.equal((await media.speak({ text: '没钱也想听', voice: `fish:${FISH_VOICE}` })).mime, 'audio/mpeg')
   fake.fishBroke = false

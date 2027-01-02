@@ -19,6 +19,7 @@ export function initPluginPermissions({ api, el, guard, permissions, cardName, p
   const NOTES = plugin => ({
     send: t`你没有点它、它自己发出去的时候；每发一次按一轮对话计费。点它的按钮发送算你自己发的，不用问。`,
     model: t`每次按一次对话计费，内容不进对话。它在服务器上运行的部分没法当场问你，要先选「允许」。`,
+    prepare: t`读取本次输入和最近的可见消息，为本轮补充资料。首次运行会询问条数，额外调用模型另计费。`,
     transport: t`它看得到每次发出的全部内容；回复断掉时它可以续写或重发，多发的照常计费。这一项只管这台酒馆。`,
     background: t`关掉后它的后台任务都不跑，面板和按钮照常。`,
     net: plugin.hosts.length ? (plugin.background ? t`会连接：${plugin.hosts.join(t`、`)}。包括它在后台运行时` : t`会连接：${plugin.hosts.join(t`、`)}`) : t`它没有写要连接的地址，应用一个都不让它连`,

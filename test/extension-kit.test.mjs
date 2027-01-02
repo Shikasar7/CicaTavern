@@ -81,7 +81,7 @@ test('the tutorial has every member of ctx, every event and every element promis
   const guide = await readFile(path.join(ROOT, 'creator-kit/tutorial/12-扩展.md'), 'utf8')
   const code = await readFile(path.join(ROOT, 'web/extensions.js'), 'utf8')
   for (const member of ['on', 'beforeSend', 'onRender', 'ui.menu', 'ui.toast', 'ui.dialog', 'ui.settingsPage', 'ui.style', 'command', 'storage', 'api', 'chat', 'card', 'settings', 'app', 'id', 'release']) assert.ok(guide.includes(`\`ctx.${member}`), member)
-  for (const kind of [...FRAME_EVENT_KINDS.filter(one => !/^(panel|page)\./.test(one)), 'chat.open']) assert.ok(guide.includes(`\`${kind}\``), kind)
+  for (const kind of [...FRAME_EVENT_KINDS.filter(one => !/^(panel|page|injection)\./.test(one)), 'chat.open']) assert.ok(guide.includes(`\`${kind}\``), kind)
   const elements = /STABLE_ELEMENTS = Object\.freeze\(\{([^}]+)\}/.exec(code)[1].match(/'[^']+'/g).map(one => one.slice(1, -1))
   assert.equal(elements.length, 7)
   for (const selector of elements) assert.ok(guide.includes(`\`${selector}\``), selector)

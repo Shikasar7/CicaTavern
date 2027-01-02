@@ -78,7 +78,7 @@ export function cleanMemory(value) {
     tidy: {
       enabled: tidy.enabled === true,
       every: clamp(Math.round(Number(tidy.every) || MEMORY_DEFAULTS.tidy.every), 5, 30),
-      // 'helper' (配图与朗读's helper model), 'chat' (the chat's own, with the story in cache), or one model named.
+      // 'helper' (配图与声音's helper model), 'chat' (the chat's own, with the story in cache), or one model named.
       model: tidy.model === 'chat' ? 'chat' : typeof tidy.model === 'string' && /^[\w.-]+\/\S{1,200}$/.test(tidy.model) ? tidy.model : 'helper',
     },
     budget: clamp(Math.round(Number(saved.budget) || MEMORY_DEFAULTS.budget), 300, 20000),

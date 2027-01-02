@@ -459,6 +459,8 @@ interface SentFields {
   /** The worldbook entries that went with it (FoundEntry.ref), and their titles. */
   injected?: string[]
   injectedTitles?: string[]
+  /** The scripts' injections that were part of it (since 4.1): 编辑重发 sends them with its new version. */
+  sentWith?: ScriptInjection[]
   /** 长期记忆: the entries it brought back (recallKey), and their titles, a plugin's own words among them. */
   recalled?: string[]
   recalledTitles?: string[]
@@ -630,6 +632,12 @@ export interface ScriptInjection {
   scan: boolean
   /** Goes with one turn. */
   once?: boolean
+  /** A `once` one that is part of the player's message (what they did in the card's picture): kept with it, `sentWith`. */
+  withMessage?: boolean
+  /** What the player is told of it, over the input box and on the message. Absent: the beginning of `content`. */
+  label?: string
+  /** The reply it was done at, while it waits: it goes with a message after that one, or after another version of it. */
+  at?: string
   /** The same `once` prompt made again while a reply was being written: how many times. */
   again?: number
 }

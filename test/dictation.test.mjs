@@ -126,7 +126,7 @@ test('voice input over HTTP: provider with its key and default model, names as a
 
   // Not chosen yet: the page is told where to choose.
   const unset = await transcribe({})
-  assert.deepEqual([unset.status, unset.body.error], [400, '还没选语音输入用什么转写：在「配图与朗读 → 语音输入」里选'])
+  assert.deepEqual([unset.status, unset.body.error], [400, '还没选语音输入用什么转写：在「配图与声音 → 语音输入」里选'])
 
   const provider = (await call('/api/providers', { method: 'POST', body: { name: '听写', api: 'openai-completions', baseURL: `${fake.base}/v1`, apiKey: KEY, models: ['chat'] } })).body
   const saved = await call('/api/media/settings', { method: 'PUT', body: { sttSource: 'provider', sttProvider: provider.id, sttLanguage: 'zh' } })

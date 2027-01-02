@@ -25,7 +25,7 @@
             "provider-add", "provider-templates", "provider-api-key", "provider-model-list", "provider-model-pictures", "model-default", "model-thinking",
             "provider-api-type", "provider-network", "provider-max-tokens", "provider-advanced", "provider-stream", "provider-cache-ttl",
             "provider-export", "provider-import", "provider-deepseek", "provider-openrouter", "provider-anthropic", "provider-openai",
-            "provider-chatgpt-plan", "chatgpt-plan-switches", "chatgpt-plan-limits", "chatgpt-plan-sign-out",
+            "provider-chatgpt-plan", "chatgpt-plan-switches", "chatgpt-plan-limits", "chatgpt-plan-sign-out", "official-addons",
             "provider-gemini", "provider-gemini-agent-platform", "provider-kimi", "provider-zhipu", "provider-qwen", "provider-siliconflow",
             "provider-volcengine", "provider-grok", "provider-ollama", "provider-relay", "provider-claude-subscription",
             "prompt-cache-providers", "proxy-settings", "proxy-status", "proxy-scope", "proxy-android"
@@ -146,7 +146,7 @@
             "game-bond", "game-pace", "game-perks", "game-beyond", "game-follow", "game-skill-adds", "game-skill-free", "game-start-persona",
             "game-foe-adds", "game-skill-cutin", "game-big-perks", "game-growth-page", "game-gear-list", "game-milestones", "game-forms",
             "game-packs", "game-command", "game-types", "game-tame", "game-spoils", "game-conditions", "game-holds", "game-guard", "game-plight",
-            "game-heroes", "game-sanity", "game-bag", "game-teach", "game-talent-items", "game-money", "game-sound", "game-spar"
+            "game-heroes", "game-sanity", "game-bag", "game-teach", "game-talent-items", "game-money", "game-spar"
           ]
         },
         {
@@ -203,12 +203,12 @@
         },
         {
           "id": "voice",
-          "title": "朗读和语音输入",
-          "summary": "先用免费的；再给每个人配一个音色",
-          "en": {"title": "Read aloud and voice input", "summary": "Start with the free options, then give each character a voice"},
+          "title": "朗读、音乐和语音输入",
+          "summary": "先用免费的；再给每个人配一个音色，放自己的背景音乐",
+          "en": {"title": "Read aloud, music and voice input", "summary": "Start with the free options, give each character a voice, play your own music"},
           "features": [
             "tts-read", "tts-click-line", "tts-card-voices", "tts-default-voice", "tts-cast-voices", "tts-sources", "tts-browser",
-            "tts-provider", "tts-fish", "tts-minimax", "tts-moss", "tts-qwen", "tts-gemini", "tts-bridge", "stt-dictation", "stt-sources",
+            "tts-provider", "tts-fish", "tts-minimax", "tts-moss", "tts-qwen", "tts-gemini", "tts-bridge", "game-sound", "stt-dictation", "stt-sources",
             "stt-provider", "stt-browser", "stt-whisper", "stt-phone"
           ]
         },
@@ -238,7 +238,7 @@
           "en": {"title": "Managing cards", "summary": "Sorting, updating, asset packs and exporting; status bars, variables and card scripts"},
           "features": [
             "card-asset-pack", "card-update-version", "card-search", "card-menu", "card-pin", "card-favorite", "card-reorder", "card-groups",
-            "card-archive", "card-delete", "card-delete-chats", "card-export", "card-export-charx", "card-export-pack", "card-avatar",
+            "card-archive", "card-delete", "card-delete-chats", "card-export", "card-export-charx", "card-export-pack", "card-files", "card-avatar",
             "card-info-panel", "mvu-variables", "mvu-status-panel", "mvu-status-bar", "mvu-fill-variables", "mvu-turn-issues", "card-ui-frames",
             "card-ui-inner-pages", "card-ui-chat-page", "card-ui-face-takeover", "card-ui-sheet", "card-scripts-switch", "card-ui-permissions", "card-ui-relay",
             "card-ui-generate", "card-ejs-template", "card-helper-scripts", "card-script-hooks", "card-script-buttons", "card-script-fullscreen",
@@ -291,7 +291,7 @@
           "features": [
             "workshop-publish", "workshop-publish-update", "workshop-credits", "workshop-proposals", "workshop-update-withdraw",
             "workshop-account", "workshop", "workshop-installed", "workshop-dots", "workshop-adult", "workshop-report", "workshop-third-party",
-            "workshop-counts", "workshop-comments", "workshop-follow", "workshop-levels", "workshop-polls", "workshop-mods", "workshop-make-mod",
+            "workshop-counts", "workshop-comments", "workshop-follow", "workshop-levels", "discord", "workshop-polls", "workshop-mods", "workshop-make-mod",
             "workshop-mod-file", "plugin-overlay", "plugins", "plugins-transport", "plugins-make"
           ]
         },
@@ -316,7 +316,7 @@
           "summary": "手机访问、多端同步、备份搬家，三种怎么选",
           "en": {"title": "Phone and computer together", "summary": "Phone access, sync, or moving once with a backup: how to choose"},
           "features": [
-            "lan-access", "lan-home-screen", "lan-tailscale", "lan-troubleshoot", "chat-multi-device-sync", "lan-sync", "phone-background",
+            "lan-access", "lan-home-screen", "lan-tailscale", "lan-troubleshoot", "chat-multi-device-sync", "lan-sync", "reply-alerts", "phone-background",
             "chat-package", "data-backup-move", "data-backup-passphrase", "lan-sync-workshop", "lan-sync-conflicts"
           ]
         },
@@ -407,7 +407,7 @@
     "group-chat-view": { "file": "docs/guide/img/group.webp", "alt": "群聊显示：每个人的话带头像" },
     "novel-vn": { "file": "docs/guide/img/novel-vn.webp", "alt": "把小说读成视觉小说" },
     "stickers": { "file": "docs/guide/img/stickers.webp", "alt": "表情包，角色会在群聊里发" },
-    "media-settings": { "file": "docs/guide/img/media.webp", "alt": "「配图与朗读」窗口" },
+    "media-settings": { "file": "docs/guide/img/media.webp", "alt": "「配图与声音」窗口" },
     "draw-count": { "file": "docs/guide/img/pics.webp", "alt": "一条回复画几张，各在画的那一句下面" },
     "image-presets": { "file": "docs/guide/img/image-presets.webp", "alt": "生图方案连 ComfyUI 工作流一起记" },
     "draw-methods": { "file": "docs/guide/img/draw-methods.webp", "alt": "「画图方式」：选一种，再选供应商和模型" },

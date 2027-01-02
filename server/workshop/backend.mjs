@@ -127,7 +127,7 @@ const backendWords = () => {
     '头像必须是 PNG 或 WebP': msg`头像要用 PNG 或 WebP`,
     '这张头像已被管理员撤下，请换一张': msg`这张头像被管理员撤下了：换一张`,
     '只能选择已解锁的称号': msg`这个称号还没解锁`,
-    '请先绑定 Discord 账号': msg`先在「我的发布」里绑定 Discord 账号`,
+    '请先绑定 Discord 账号': msg`先在「我的发布 → 等级与成就」里关联 Discord`,
     'Discord 同步尚未开放': msg`Discord 身份组同步还没开放`,
     '成人源未开放': msg`成人源还没开放`,
     '深渊区暂未开放': msg`深渊区暂未开放`,
@@ -247,13 +247,13 @@ export function createBackend({ root, addresses = () => BACKEND, proxy = () => n
   const token = async () => (await session())?.token ?? null
 
   /** One call, each address in turn from the last good one; a network failure moves on, an answer does not. */
-  // `binary`: the answer's bytes and type (an avatar), not JSON.
-  async function call(method, route, { body, raw = null, auth = true, type = 'application/json', binary = false, timeout = TIMEOUT_MS, onSent = null } = {}) {
+  // `binary`: the answer's bytes and type (an avatar), not JSON. `as`: with this token, not the one kept here.
+  async function call(method, route, { body, raw = null, auth = true, as = null, type = 'application/json', binary = false, timeout = TIMEOUT_MS, onSent = null } = {}) {
     const list = (await addresses()).filter(usableBackend)
     if (!list.length) throw httpError(503, msg`工坊后端还没有开放`)
     const order = last && list.includes(last) ? [last, ...list.filter(url => url !== last)] : list
     const headers = { 'user-agent': userAgent, accept: 'application/json' }
-    const bearer = auth ? await token() : null
+    const bearer = as ?? (auth ? await token() : null)
     if (bearer) headers.authorization = `Bearer ${bearer}`
     const payload = raw ?? (body === undefined ? null : Buffer.from(JSON.stringify(body)))
     if (payload) {
@@ -279,7 +279,7 @@ export function createBackend({ root, addresses = () => BACKEND, proxy = () => n
       } catch {
         json = null
       }
-      if (res.status === 401 && bearer) await rm(sessionFile, { force: true }).catch(() => {})
+      if (res.status === 401 && bearer && !as) await rm(sessionFile, { force: true }).catch(() => {})
       if (res.status < 200 || res.status >= 300) throw backendError(res.status, json, { method, route })
       if (json === null) throw httpError(502, msg`工坊后端的回复读不懂`)
       return json
@@ -304,15 +304,21 @@ export function createBackend({ root, addresses = () => BACKEND, proxy = () => n
     async verify(ticket, code) {
       return keep(await call('POST', '/login/email/verify', { body: { ticket, code }, auth: false }))
     },
-    oauthStart: provider => call('POST', '/login/oauth/start', { body: { provider } }),
+    /** `link`: not a login, but that account joined to the one logged in here (关联 Discord). */
+    oauthStart: (provider, link = false) => call('POST', '/login/oauth/start', { body: { provider, ...(link ? { link: true } : {}) } }),
     /**
      * → { waiting }, { confirm } (the sign-in page shows a code to type here), or the login kept. With `code`, the code
      * typed: the backend finishes the login only when it is the one its page showed (a link sent to someone else logs
      * no one in).
+     * With `link` the backend wants the login that began it, and answers with one more for the same account: given back
+     * at once (it would stay among the devices), the one here goes on.
      */
-    async oauthPoll(state, code) {
-      const answer = await call('POST', '/login/oauth/poll', { body: code === undefined ? { state } : { state, code }, auth: false })
-      return answer.waiting || answer.confirm ? answer : keep(answer)
+    async oauthPoll(state, code, link = false) {
+      const answer = await call('POST', '/login/oauth/poll', { body: code === undefined ? { state } : { state, code }, auth: link })
+      if (answer.waiting || answer.confirm) return answer
+      if (!link) return keep(answer)
+      if (answer.token) await call('POST', '/logout', { as: answer.token }).catch(() => null)
+      return { linked: true }
     },
     async me() {
       const answer = await call('GET', '/me')

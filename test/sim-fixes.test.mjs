@@ -482,7 +482,7 @@ test('switching venues hides the old book, retries failure and ignores late resp
   const sim = { cardId: 'a', book: { level: 'on' }, mod: {} }
   const ui = { chat: { cardId: 'b' } }, requests = []
   const load = handler('async function loadSim(chat', '\n\n/**', {
-    sim, ui, DIRECT_CARD: 'direct', hasSimHistory: () => false, rules: { sound: true }, refreshSimBoard() {}, renderChat() {},
+    sim, ui, DIRECT_CARD: 'direct', hasSimHistory: () => false, pageSound: { make: async () => ({ useEffects() {} }) }, refreshSimBoard() {}, renderChat() {},
     api: () => new Promise((resolve, reject) => requests.push({ resolve, reject })),
   })
   const first = load(ui.chat)

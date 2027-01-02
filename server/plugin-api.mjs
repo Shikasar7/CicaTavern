@@ -100,7 +100,9 @@ export function chatMessages(chat, { from = 0, limit = PAGE } = {}) {
     chars += text.length
     if (messages.length && chars > PAGE_CHARS) break
     const versions = versionsOf(chat, node)
-    messages.push({ messageId: id, nodeId: node.id, role: node.role === 'user' ? 'user' : 'assistant', text, hidden: node.hidden === true, version: Math.max(0, versions.indexOf(node)), versions: versions.length })
+    // 游戏规则: the roll the player's message was settled by, for a picture of the dice to show again, never to roll again.
+    const check = node.role === 'user' && node.check ? { roll: node.check.roll, stat: node.check.stat, modifier: node.check.modifier, total: node.check.total, dc: node.check.dc, tier: node.check.tier } : null
+    messages.push({ messageId: id, nodeId: node.id, role: node.role === 'user' ? 'user' : 'assistant', text, hidden: node.hidden === true, version: Math.max(0, versions.indexOf(node)), versions: versions.length, ...(check ? { check } : {}) })
   }
   const next = start + messages.length
   return { total: path.length, from: start, next: next < path.length ? next : null, messages }

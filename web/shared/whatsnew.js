@@ -34,6 +34,14 @@ export function compareReleases(a, b) {
 /** The release series a version belongs to: 1.8.1 → "1.8". */
 export const seriesOf = version => String(version ?? '').split(/[.-]/).slice(0, 2).map(part => Number.parseInt(part, 10) || 0).join('.')
 
+// Filter before deciding which versions are unread or available in the picker.
+// A release may add something on just one platform.
+export function notesForEdition(versions, edition) {
+  return (Array.isArray(versions) ? versions : [])
+    .map(entry => ({ ...entry, items: (entry.items ?? []).filter(item => !item.not?.includes(edition)) }))
+    .filter(entry => entry.items.length)
+}
+
 /** Notes with pages, up to the one running. */
 const shippedUpTo = (versions, current) => (Array.isArray(versions) ? versions : [])
   .filter(entry => entry?.version && Array.isArray(entry.items) && entry.items.length && compareVersions(entry.version, current) <= 0)

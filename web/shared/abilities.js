@@ -33,6 +33,7 @@ export const ABILITY_TABLE = Object.freeze([
   { code: 'send', asked: true, reason: true, pluginOnly: false, cardOnly: false, page: true, server: false, since: '3.0.0', grant: 'send' },
   { code: 'model', asked: true, reason: true, pluginOnly: false, cardOnly: false, page: true, server: true, since: '3.0.0', grant: 'generate' },
   { code: 'net', asked: true, reason: true, pluginOnly: false, cardOnly: false, page: true, server: true, since: '3.0.0', grant: 'relay' },
+  { code: 'prepare', asked: true, reason: true, pluginOnly: true, cardOnly: false, page: true, server: false, since: '4.1.0', grant: null },
   { code: 'transport', asked: true, reason: true, pluginOnly: true, cardOnly: false, page: false, server: true, since: '3.2.0', grant: null },
   // A card's, a preset's or a global script's own way to change the request: SillyTavern's events around it (server/page-request.mjs).
   { code: 'request', asked: true, reason: true, pluginOnly: false, cardOnly: true, inPresets: true, page: true, server: false, since: '4.0.0', grant: 'request' },
@@ -191,6 +192,7 @@ export const abilityWords = ({ t }) => ({
   send: { words: t`自己替你发送消息`, short: t`自己发送`, tag: t`会自己发送` },
   model: { words: t`自己调用模型（每次都计费）`, short: t`调用模型`, tag: t`会调用模型` },
   net: { words: t`连接网络`, short: t`联网`, tag: t`联网` },
+  prepare: { words: t`发送前读取最近的对话并给本轮补充资料`, short: t`发送前准备`, tag: t`发送前准备` },
   transport: { words: t`改写发给模型的请求和收到的回复`, short: t`改写请求和回复`, tag: t`改写请求` },
   request: { words: t`在发送前读到并改写发给模型的请求`, short: t`改写请求`, tag: t`改写请求` },
   system: { words: t`读剧情存档和记忆簿`, short: t`读存档和记忆` },

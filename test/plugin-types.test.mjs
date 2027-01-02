@@ -91,7 +91,7 @@ test('the kit\'s templates pass as they are, and a new sample does', async () =>
       else if (/\.html$/.test(one.name)) [...read(file).matchAll(/<script>([\s\S]*?)<\/script>/g)].forEach((match, i) => { files[`${file.replace(/\//g, '__')}.${i}.js`] = match[1] })
     }
   }
-  for (const name of readdirSync(path.join(ROOT, 'creator-kit', 'templates')).filter(one => one.startsWith('plugin-') || one === 'card-frame-ui')) add(`creator-kit/templates/${name}`)
+  for (const name of readdirSync(path.join(ROOT, 'creator-kit', 'templates')).filter(one => one.startsWith('plugin-') || ['card-frame-ui', 'card-stage'].includes(one))) add(`creator-kit/templates/${name}`)
   const uses = Object.values(files).filter(text => text.includes('CicaTavern.')).length
   assert.ok(uses >= 7, `${uses} pieces of the templates use the object`)
   files['sample.js'] = `

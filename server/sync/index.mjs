@@ -19,8 +19,8 @@ import { lanAddresses } from '../access.mjs'
 import { AUTO_KEEP } from '../saves.mjs'
 import { FRAME_OWNER_CHARS } from '../frame-storage.mjs'
 import { chatOfData, dataKey, isPluginData } from '../plugin-data.mjs'
-import { canonical, conflictDetail, MEMORY_PART, memoryStamp, needsMemoryUpgrade, mergeChat, mergeParts, mergeSaves, partHash, partHashes, partsOf, rebuild, sha } from './parts.mjs'
-import { cleanKinds, createItems, DEFAULT_KINDS, docKindOf, hashFile, isVirtual, KINDS, kindOfKey, leftOut, orderOf, parseKey, validKey } from './items.mjs'
+import { canonical, cardFilesIn, conflictDetail, MEMORY_PART, memoryStamp, needsMemoryUpgrade, mergeChat, mergeParts, mergeSaves, partHash, partHashes, partsOf, rebuild, sha } from './parts.mjs'
+import { cleanKinds, createItems, DEFAULT_KINDS, docKindOf, hashFile, isSharedMusic, isVirtual, KINDS, kindOfKey, leftOut, orderOf, parseKey, validKey } from './items.mjs'
 import { createApplier, GAVE_WAY, newBatchId, relBelongs } from './apply.mjs'
 import { addressOf, call, CHUNK, createSyncServer, digitSeal, discover, DISCOVERY_PORT, hello, isNonce, newKeyPair, newNonce, pairKey, pairProof, pairSecret, localNetworks, postJson, PROTO, sameProof, startResponder, sweepOf } from './channel.mjs'
 
@@ -693,7 +693,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         const known = await goneStill(list, skip)
         if (!only) await noteMissing(list, skip, kinds)
         const deleted = [...known.values()].filter(one => allowedKey(one.key) && (!only || only.includes(one.key)) && (one.back || (inTime(one.at) && !one.apart?.includes(peer.id))))
-        return { result: { kinds: [...kinds], providerSecrets: 1, cards, items: out, skip: Object.fromEntries(skip), damaged, gone, name: device.name, deleted, ...(plugins ? { plugins: [...plugins].map(([name, { local }]) => ({ name, local })) } : {}) } }
+        return { result: { kinds: [...kinds], providerSecrets: 1, sharedMusic: 1, cards, items: out, skip: Object.fromEntries(skip), damaged, gone, name: device.name, deleted, ...(plugins ? { plugins: [...plugins].map(([name, { local }]) => ({ name, local })) } : {}) } }
       }
       case 'item': {
         await allow(args.key, { reads: true })
@@ -1283,6 +1283,8 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       }
       for (const key of keys) {
         if (heldBySame.has(key) || skipped.has(key) || (chatOfData(key) && !chatGoes(chatOfData(key)))) continue
+        // A version that does not know them would turn each down, and every sync with it would end in errors.
+        if (manifest.sharedMusic !== 1 && isSharedMusic(key)) continue
         const l = local.get(key)?.fp ?? null
         const r = remote.get(key)?.fp ?? null
         // Missing on one side, and the other no longer counts it as agreed on (its 只同步选中的卡 left it out): it comes back.
@@ -1611,7 +1613,21 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         if (side === 'mine') return pushItem(conn, peer, key, { opts, expectRemote: theirs.fp, note: GAVE_WAY })
         return pullItem(conn, peer, key, { opts, expectLocal: mine.fp, batchOf, label: mine.label, note: GAVE_WAY })
       }
-      if (key.startsWith('card:')) Object.assign(files, await joinSaves(conn, key, { base: hurt.includes(savesRel(key)) ? null : base, mine, theirs, opts }))
+      if (key.startsWith('card:')) {
+        Object.assign(files, await joinSaves(conn, key, { base: hurt.includes(savesRel(key)) ? null : base, mine, theirs, opts }))
+        for (const folder of ['files', 'images']) {
+          const dir = `cards/${parseKey(key).id}/${folder}`
+          const rel = `${dir}.json`
+          if (!files[rel]) continue
+          const source = files[rel] === mine.files[rel]?.hash ? sourceFrom(mine) : await fetchFiles(conn, key, { [rel]: theirs.files[rel] }, opts.kinds, mine)
+          const list = JSON.parse(await readFile((await source(files[rel])).file, 'utf8'))
+          for (const name of cardFilesIn(folder, list)) {
+            const asset = `${dir}/${name}`
+            const file = mine.files[asset] ?? theirs.files[asset]
+            if (file && !files[asset]) files[asset] = file.hash
+          }
+        }
+      }
       // The one background picture the merged settings name, whichever side has it.
       if (key === 'settings') {
         const rel = `ui/${doc.appearance?.backdrop ?? ''}`

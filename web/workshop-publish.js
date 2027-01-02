@@ -11,6 +11,7 @@
 // with everything kept. The 声明, and the 18+ one line by line, are ticked there as ever.
 // The server builds the 投稿 (server/workshop/publish.mjs): the file, the 投稿单 and the author key's signature.
 import { t } from '/i18n.js'
+import { inputQuery } from '/finger.js'
 import { guideMark } from '/manual-links.js'
 import { PART_TEXT, sizeText } from '/card-pack.js'
 import { leftWords } from '/workshop-downloads.js'
@@ -133,8 +134,8 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
     const readParts = async () => {
       if (type !== 'card' && type !== 'mod') return
       const got = await api(`/api/cards/${localId}/pack`).catch(error => ({ parts: [], failed: error.message || String(error) }))
-      // A mod brings pictures and rules, not the card's other settings.
-      parts = { ...got, parts: (got.parts ?? []).filter(part => type !== 'mod' || MOD_PARTS.includes(part.key)) }
+      // A mod brings pictures and rules, not the card's other settings. 附带文件 are not taken in yet: said (filesLeft).
+      parts = { ...got, filesLeft: (got.parts ?? []).some(part => part.key === 'files'), parts: (got.parts ?? []).filter(part => part.key !== 'files' && (type !== 'mod' || MOD_PARTS.includes(part.key))) }
     }
     await readParts()
     if (dialog !== box || !box.open) return
@@ -521,13 +522,13 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
     }
 
     /** A card's 素材 to tick. Ticked or not here, they are chosen (发布更新 asks of a record that does not say). */
-    const partRows = () => parts.parts.map(part => el('label', { class: 'check-row' }, [
+    const partRows = () => [...parts.parts.map(part => el('label', { class: 'check-row' }, [
       el('input', { type: 'checkbox', checked: state.parts.includes(part.key), onchange: event => {
         state.parts = event.target.checked ? [...state.parts, part.key] : state.parts.filter(key => key !== part.key)
         state.partsChosen = !askParts() || state.parts.length > 0
       } }),
       t`${PART_TEXT()[part.key]?.[0] ?? part.key}（${part.count}，${sizeText(part.bytes)}）`,
-    ]))
+    ])), parts.filesLeft ? el('p', { class: 'hint', text: t`这张卡的附带文件（模型、声音等）还不能投到工坊，这次不会带上。` }) : null].filter(Boolean)
     /** Only the card, or with those ticked: asked of a record that does not say (askParts), on 发布更新 and in the steps. */
     const partsPick = () => {
       const rows = el('div', { class: 'ws-form', hidden: !state.parts.length }, partRows())
@@ -1162,7 +1163,7 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         el('div', { class: 'ws-body' }, [adoptingNote(), page]),
       )
       // The one thing to write each time, ready to be (not on a phone: the keyboard would cover the page).
-      if (matchMedia('(hover: hover) and (pointer: fine)').matches) changes.focus({ preventScroll: true })
+      if (inputQuery('(hover: hover) and (pointer: fine)').matches) changes.focus({ preventScroll: true })
     }
 
     checkStep.title = () => t`检查`

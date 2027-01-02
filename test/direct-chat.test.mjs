@@ -9,6 +9,7 @@ import { createApp } from '../server/http.mjs'
 import { booksForCard } from '../server/chats.mjs'
 import { directSummaryInstruction, recapBlock } from '../server/recap.mjs'
 import { markdownHtml } from '../web/render.js'
+import { historyForSend } from '../web/send-pipeline.js'
 import { DIRECT_CARD } from '../web/shared/basic.js'
 
 /** A model that says one thing and keeps what it was sent; the app around it, with one provider set up. */
@@ -150,4 +151,22 @@ test('too much at once is refused before anything is asked, and a chat of a card
   await turn(story.id, { parentId: story.path.at(-1).id, input: '你好', files: [{ name: 'a.txt', text: '不该发出去' }] })
   assert.doesNotMatch(sent(seen[0]), /不该发出去/)
   assert.match(system(seen[0]), /叙述者/)
+})
+
+test('编辑重发 after deleting both replies still branches from the deleted parent, with preparation', async t => {
+  const { call, turn } = await setup(t)
+  const { id, replyTip } = await call('/api/chats', { method: 'POST', body: { cardId: DIRECT_CARD } })
+  const first = await turn(id, { parentId: replyTip, input: 'first' })
+  const second = await turn(id, { parentId: first.nodeId, input: 'second' })
+  for (const nodeId of [second.nodeId, first.nodeId]) await call(`/api/chats/${id}/delete-message`, { method: 'POST', body: { nodeId } })
+  const view = await call(`/api/chats/${id}`)
+  const last = view.path[view.path.length - 1]
+  assert.equal(last.parent, first.nodeId)
+  assert.ok(!view.path.some(node => node.id === last.parent))
+  assert.deepEqual(historyForSend(view, last.parent).filter(message => message.role === 'user').map(message => message.text), ['first'])
+  const model = view.model || (await call('/api/settings')).model
+  const edited = await turn(id, { input: 'edited', resends: last.id, parentId: last.parent, preparation: { tip: view.replyTip, contexts: ['note'], model } })
+  assert.equal(edited.type, 'done', JSON.stringify(edited))
+  const path = (await call(`/api/chats/${id}`)).path
+  assert.deepEqual(path.filter(node => node.role === 'user').map(node => node.text), ['first', 'edited'])
 })

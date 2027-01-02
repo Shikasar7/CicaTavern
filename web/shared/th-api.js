@@ -292,6 +292,27 @@ export const runsOnPage = item => {
  */
 export const mayRunOnPage = item => runsOnPage(item) || item?.kind === 'hooks'
 
+/**
+ * What a page script's author asks of its window (plans/97), in the line comments the script begins with: `// @cica-window`,
+ * a window of its own, not the one its card's (or preset's) other scripts share; `// @cica-on-demand`, that too, and it
+ * starts only when one of its buttons is pressed (a 3D stage: megabytes nobody who came to read should wait for).
+ * SillyTavern and an app before 4.1.0 pass the comments over: there it starts with the chat, in the shared window.
+ * → { own, onDemand }
+ */
+export function windowMarks(code) {
+  const marks = { own: false, onDemand: false }
+  for (const line of String(code ?? '').slice(0, 2000).split('\n')) {
+    const text = line.trim()
+    if (!text) continue
+    if (text.slice(0, 2) !== '//') break
+    const said = /^\/\/\s*@cica-(window|on-demand)$/.exec(text)
+    if (!said) continue
+    marks.own = true
+    if (said[1] === 'on-demand') marks.onDemand = true
+  }
+  return marks
+}
+
 // ── What a plugin must have declared (plans/19 第八节 5) for each request its code makes, in one place: the page's
 // frames (web/app.js pluginGate, runFrameSlash), the server's sandbox (server/card-scripts.mjs hostCall) and the
 // workshop's scan of what code can do (server/workshop/scan.mjs) all go by these, so what is checked when it runs is
@@ -333,8 +354,9 @@ const OWN_READS = { getPreset: 'in_use', getCompletionPresetByName: 'in_use', ge
 // CicaTavern.model, .chat and the writing half of .memory (web/frame-api.js), by their names; and the library's.
 export const API_NEEDS = Object.freeze({
   ...LIBRARY_NEEDS,
-  'model.list': 'model', 'model.pick': 'model', 'model.generate': 'model', 'model.stop': 'model',
-  'chat.info': 'system', 'chat.messages': 'history', 'chat.addVersion': 'messages', 'chat.showVersion': 'messages',
+  'sendPipeline.register': 'prepare',
+  'model.list': 'model', 'model.budget': 'model', 'model.quota': 'model', 'model.pick': 'model', 'model.generate': 'model', 'model.stop': 'model',
+  'chat.info': 'system', 'chat.messages': 'history', 'chat.injections': 'inject', 'chat.addVersion': 'messages', 'chat.showVersion': 'messages',
   'memory.add': 'memoryWrite', 'memory.update': 'memoryWrite', 'memory.remove': 'memoryWrite',
 })
 /** CicaTavern.changes needs no ability: a frame sees and takes back what its own owner wrote, nothing else (server/routes/changes.mjs). */

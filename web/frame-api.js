@@ -1,21 +1,19 @@
 // CicaTavern.model, .chat and the writing half of .memory (plans/84), as the page answers them for a card's or a plugin's
 // frame: who may, how many calls at once, and what the page shows after. What they do is the server's
 // (server/plugin-api.mjs). A refusal says which it is in `code`.
+import { modelQueue, AT_ONCE, A_MINUTE } from '/model-queue.js'
 import { t } from '/i18n.js'
 import { loadCatalog, watchModels } from '/model-catalog.js'
 import { pluginRunnable } from '/shared/plugin-state.js'
 import { LIBRARY_READS, LIBRARY_WRITES } from '/shared/th-api.js'
 
 const refuse = (code, message) => Object.assign(new Error(message), { code })
-// Calls to a model, for each owner on its own (a card, a preset's scripts, a plugin): so many at once, so many a minute.
-const AT_ONCE = 2
-const A_MINUTE = 10
 /** A changed thing as a frame is told of it: 'persona:<id>' → { kind, id, name }. */
 const itemOf = (key, label) => {
   const [kind, id = ''] = String(key).split(':')
   return { kind, id, name: label }
 }
-const WHAT = { 'chat.info': 'info', 'chat.messages': 'messages', 'model.list': 'models' }
+const WHAT = { 'chat.info': 'info', 'chat.messages': 'messages', 'model.list': 'models', 'model.budget': 'budget' }
 
 /**
  * @param host - { api, el, toast, chat() (the open one), plugin(owner) → its record or null, mayCall(owner) → bool (asks the
@@ -24,54 +22,99 @@ const WHAT = { 'chat.info': 'info', 'chat.messages': 'messages', 'model.list': '
  *   at another version of its latest reply),
  *   callFrame(controller, frame) (the call ends with its frame), changed() (the plugins' records, read again),
  *   rewriting(owner) (it is writing the latest archive again: a model is given the story before that one, plugin-compaction.js),
- *   undone(answer) (a change was taken back: the page's lists and the open chat follow), library(method, args, context)
+ *   undone(answer) (a change was taken back: the page's lists and the open chat follow), injectsAs(context) (whose the frame's injections are), library(method, args, context)
  *   (the player's presets, personas, cards, lorebooks: web/library-api.js) }
  * @returns { answer(args, context), pick(plugin) → { label }, null or { kept: true }, stopAll(owner?, quiet?) }
  */
 export function initFrameApi(host) {
-  const calls = new Map() // `${owner}\n${id}` → { owner, controller }
-  const times = new Map() // owner → when its calls of the last minute went
+  const { submit, calls, quota, recheck } = modelQueue()
   let picking = null
 
   const chatOr = () => host.chat() ?? (() => { throw refuse('no-chat', t`没有打开的对话`) })()
   const ask = async (chat, plugin, what, args, more = {}) => host.api(`/api/chats/${chat.id}/frame-api`, { method: 'POST', body: { what, args, ...(plugin ? { plugin: plugin.id } : {}), ...more } })
 
-  async function generate(args, { card: owner, frame, window: source }, plugin) {
+  function limitError(code) {
+    if (code === 'busy') return refuse(code, t`同时最多调用 ${AT_ONCE} 次模型，等一次写完再试`)
+    if (code === 'too-many') return refuse(code, t`一分钟最多调用 ${A_MINUTE} 次模型`)
+    if (code === 'stopped') return refuse(code, t`已停止`)
+    return refuse(code, t`这个 id 正在用`)
+  }
+
+  async function generate(args, { card: owner, frame, window: source, preparation, extension, overlay }, plugin) {
     const chat = chatOr()
-    // What cannot go anyway is not asked of the player.
+    const queue = args.queue === true
+    if (args.queue !== undefined && typeof args.queue !== 'boolean') throw refuse('invalid', 'queue: boolean')
+    if (queue && overlay) throw refuse('unavailable', 'queue: unsupported in overlay')
     if (!String(args.prompt ?? '').trim()) throw refuse('invalid', t`prompt 不能为空`)
-    if (!host.mayCall(owner)) throw refuse('not-allowed', host.notAllowed(owner))
+    if (preparation?.aborted) throw limitError('stopped')
+    if (!(extension && preparation) && !host.mayCall(owner)) throw refuse('not-allowed', host.notAllowed(owner))
     if (host.chat()?.id !== chat.id) throw refuse('chat-changed', t`对话已切换`)
     const id = String(args.id || '').slice(0, 100)
+    if (!id) throw limitError('invalid')
     const key = `${owner}\n${id}`
-    if (!id || calls.has(key)) throw refuse('invalid', t`这个 id 正在用`)
-    if ([...calls.values()].filter(call => call.owner === owner).length >= AT_ONCE) throw refuse('busy', t`同时最多调用 ${AT_ONCE} 次模型，等一次写完再试`)
-    const recent = (times.get(owner) ?? []).filter(at => Date.now() - at < 60_000)
-    if (recent.length >= A_MINUTE) throw refuse('too-many', t`一分钟最多调用 ${A_MINUTE} 次模型`)
-    times.set(owner, [...recent, Date.now()])
     const controller = new AbortController()
-    calls.set(key, { owner, controller })
-    host.callFrame(controller, frame)
-    let full = ''
-    // As a frame's generate: the notice stays while it runs, a click on it stops the calls.
-    host.toast(t`${host.nameOf(owner)}正在调用模型，点这条提示可以停止`, 600000)
-    try {
+    const cancel = () => controller.abort()
+    const tip = chat.replyTip
+    const last = chat.path.at(-1)?.id
+    const again = host.rewriting(owner)
+    function check() {
+      const current = host.chat()
+      if (current?.id !== chat.id || current.replyTip !== tip || current.path.at(-1)?.id !== last ||
+          current.model !== chat.model || again !== host.rewriting(owner)) {
+        throw refuse('chat-changed', t`对话或分支已切换，本次模型调用已取消`)
+      }
+      if (preparation?.aborted || (frame && !host.listens(frame, source))) throw limitError('stopped')
+      if (plugin) {
+        const live = host.plugin(owner)
+        if (!pluginRunnable(live)) throw refuse('unavailable', t`插件不可用，请重新打开`)
+        if (!live.uses?.includes('model')) throw refuse('not-allowed', host.notAllowed(owner))
+      }
+      if (!extension && !host.allowed(owner)) throw refuse('not-allowed', host.notAllowed(owner))
+    }
+    let selection
+    async function capture() {
+      const saving = host.savingGrant(owner)
+      const { value } = await host.api(`/api/chats/${chat.id}/frame-api`, {
+        method:'POST', signal:controller.signal,
+        body:{ what:'queueTarget', args:{ model:args.model, maxTokens:args.maxTokens, tip }, ...(plugin ? { plugin:plugin.id } : {}) },
+      })
+      if (typeof value !== 'string' || !value) throw refuse('failed', t`没有读到排队时的模型，已取消调用`)
+      selection = value
+      if (saving) await saving
+    }
+    async function start() {
+      let full = ''
+      if (!preparation) host.toast(t`${host.nameOf(owner)}正在调用模型，点这条提示可以停止`, 600000)
       const { text, model, cut, usage } = await host.stream(chat.id, {
         ...(plugin ? { plugin: plugin.id } : {}),
-        ...(host.rewriting(owner) ? { again: true } : {}),
+        ...(queue ? { queue:true } : {}),
+        ...(job.waited ? { waitingFor: { tip, selection } } : {}),
+        ...(again ? { again: true } : {}),
         ask: { prompt: args.prompt, system: args.system, context: args.context, model: args.model, maxTokens: args.maxTokens },
       }, controller.signal, delta => {
         full += delta
-        if (args.stream === true) source?.postMessage({ agentTavernApiStream: { frame, id, text: full } }, '*')
+        if (args.stream === true) source?.postMessage({ agentTavernApiStream: { frame, id:args.ticket || id, text: full } }, '*')
       })
+      if (controller.signal.aborted) throw limitError('stopped')
+      if (queue) check()
       return { text, model, cut, usage }
+    }
+    const job = { key, owner, ticket:args.ticket, controller, queue, check, capture, start }
+    preparation?.addEventListener('abort', cancel, { once:true })
+    host.callFrame(controller, frame)
+    try {
+      const result = submit(job, limitError)
+      if (job.waited && !job.started && !preparation) host.toast(t`${host.nameOf(owner)}正在排队，尚未发送，点这条提示可以停止`, 600000)
+      return await result
     } catch (error) {
-      if (controller.signal.aborted) throw refuse('stopped', t`已停止`)
+      if (job.problem) throw job.problem
+      if (controller.signal.aborted) throw limitError('stopped')
       throw error.code ? error : refuse('failed', error.message)
     } finally {
-      const { quiet } = calls.get(key)
-      calls.delete(key)
-      if (!calls.size && !quiet) host.toast(controller.signal.aborted ? t`已停止模型调用` : t`模型调用完成`, 2000)
+      preparation?.removeEventListener('abort', cancel)
+      if (!calls.size && !job.quiet && !preparation && (job.started || job.waited)) {
+        host.toast(!job.started || controller.signal.aborted ? t`已停止模型调用` : t`模型调用完成`, 2000)
+      }
     }
   }
 
@@ -146,10 +189,18 @@ export function initFrameApi(host) {
     const owner = context.card
     const plugin = host.plugin(owner)
     if (/^plugin:/.test(owner ?? '') && !pluginRunnable(plugin)) throw refuse('unavailable', t`插件不可用，请重新打开`)
+    if (method === 'model.quota') return { ...quota(owner), queueSupported: !context.overlay }
     if (method === 'model.generate') return generate(args, context, plugin)
     if (method === 'model.stop') {
       let stopped = 0
-      for (const [key, call] of calls) if (call.owner === owner && (!args.id || key === `${owner}\n${args.id}`)) { call.controller.abort(); stopped++ }
+      for (const [key, call] of calls) {
+        if (call.owner !== owner || (args.id && key !== `${owner}\n${String(args.id).slice(0, 100)}`)) continue
+        // A stale signal from a second frame with a duplicate id must not cancel
+        // the first frame's call. Explicit stop(id) still addresses the owner.
+        if (args.ticket && args.ticket !== call.ticket) continue
+        call.controller.abort()
+        stopped++
+      }
       return stopped
     }
     if (method === 'model.pick') {
@@ -173,6 +224,7 @@ export function initFrameApi(host) {
     }
     if (LIBRARY_READS.includes(method) || LIBRARY_WRITES.includes(method)) return host.library(method, Array.isArray(args) ? args : [], context)
     const chat = chatOr()
+    if (method === 'chat.injections') return (await ask(chat, plugin, 'injections', { from: host.injectsAs(context) })).value
     if (WHAT[method]) return (await ask(chat, plugin, WHAT[method], args)).value
     if (method === 'chat.addVersion' || method === 'chat.showVersion') {
       if (host.busy()) throw refuse('busy', t`正在生成，稍后再试`)
@@ -196,7 +248,7 @@ export function initFrameApi(host) {
         throw typeof error?.code === 'string' ? error : refuse('failed', error?.message ?? String(error))
       }
     },
-    pick,
+    pick, recheck,
     /** The calls under way, for the page to end with the frame they came from. */
     controllers: () => [...calls.values()].map(call => call.controller),
     /** Every call, or one owner's: who stops those says so itself (`quiet`), or leaves it to the notice of the calls. */

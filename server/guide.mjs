@@ -144,7 +144,7 @@ export function createGuide(store, { engine } = {}) {
     const result = await engine.sideCall(chat, picked === 'chat' || picked === 'helper' ? null : picked, { system: guideSystem(chat.names), messages: [{ role: 'user', content }] }, {
       signal,
       onText,
-      missing: msg`剧情向导要用供应商的模型：在「配图与朗读」里选一个辅助模型，或在顶栏选一个供应商的模型`,
+      missing: msg`剧情向导要用供应商的模型：在「配图与声音」里选一个辅助模型，或在顶栏选一个供应商的模型`,
     })
     return { text: result.text, model: result.model }
   }

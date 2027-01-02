@@ -91,4 +91,4 @@ If the card comes with several art styles, “Change art style…” under “�
 
 [Features of this chapter (in Chinese)](../reference/roster.md)
 
-[← Pictures](pictures.md) · [Contents](../../guide.en.md) · [Read aloud and voice input →](voice.md)
+[← Pictures](pictures.md) · [Contents](../../guide.en.md) · [Read aloud, music and voice input →](voice.md)

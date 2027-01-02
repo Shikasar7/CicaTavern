@@ -175,6 +175,35 @@ test('the three samples: installed by hand, used, switched off, deleted; the pag
   await page.until("document.querySelectorAll('.extension').length === 2 && document.querySelectorAll('.extensions-removed li').length === 1")
 })
 
+test('ctx: prepare sees edited input, signal links model call, unregister removes it', options, async t => {
+  const one = await start(t)
+  const page = await one.open()
+  await one.ready(page)
+  await installed(page, 'prepare.cicaext', packMade('prepare-fixture', `
+    export function activate(ctx) {
+      ctx.beforeSend(text => text + '-edited')
+      window.removeReader = ctx.sendPipeline.register({id:'reader', historyLimit:0, async prepare({signal,input,messages,reportProgress}) {
+        reportProgress(1,2)
+        if (messages.length || (await ctx.model.budget({maxTokens:1000})).maxTokens!==1000) throw Error('budget or history')
+        const ready = (await ctx.model.list()).find(m=>m.ready && m.id==='chat')
+        if (!(await ctx.model.quota()).queueSupported) throw Error('queue')
+        const reply = await ctx.model.generate({model:ready.id,context:'none',prompt:input,signal,maxTokens:1000,queue:true})
+        return {context:'REFERENCE_EXT_' + reply.text}
+      }})
+    }`))
+  await page.clickWhen(button('安装并启用'))
+  await page.until('!!window.removeReader')
+  await page.evaluate("window.confirm=()=>true;document.querySelector('#input').value='first';document.querySelector('#composer').requestSubmit();true")
+  await page.until("document.querySelector('#transcript').innerText.includes('first-edited') && !document.querySelector('#input').disabled",10000)
+  assert.equal(one.asked.length,2)
+  assert.match(one.asked[0],/first-edited/)
+  assert.match(one.asked[1],/REFERENCE_EXT_/)
+  await page.evaluate("removeReader();document.querySelector('#input').value='second';document.querySelector('#composer').requestSubmit();true")
+  await page.until("document.querySelector('#transcript').innerText.includes('second-edited') && !document.querySelector('#input').disabled",10000)
+  assert.equal(one.asked.length,3)
+  assert.doesNotMatch(one.asked[2],/REFERENCE_EXT_/)
+})
+
 test('ctx: every member', options, async t => {
   const one = await start(t)
   const page = await one.open()
@@ -202,7 +231,7 @@ test('ctx: every member', options, async t => {
   await page.clickWhen(button('安装并启用'))
   await page.until('window.ctx')
   // The parts that stay from version to version (tutorial/12 lists the same).
-  assert.deepEqual(JSON.parse(await page.evaluate("JSON.stringify(Object.keys(ctx).sort())")), ['api', 'app', 'beforeSend', 'card', 'chat', 'command', 'id', 'on', 'onRender', 'release', 'settings', 'storage', 'ui'])
+  assert.deepEqual(JSON.parse(await page.evaluate("JSON.stringify(Object.keys(ctx).sort())")), ['api', 'app', 'beforeSend', 'card', 'chat', 'command', 'id', 'model', 'on', 'onRender', 'release', 'sendPipeline', 'settings', 'storage', 'ui'])
   assert.deepEqual(JSON.parse(await page.evaluate("JSON.stringify([Object.keys(ctx.ui).sort(), Object.keys(ctx.storage).sort(), Object.keys(ctx.app).sort()])")), [['dialog', 'menu', 'settingsPage', 'style', 'toast'], ['all', 'get', 'remove', 'set'], ['edition', 'has', 'platform', 'version']])
   assert.deepEqual(JSON.parse(await page.evaluate("JSON.stringify([ctx.app.has('ui.menu'), ctx.app.has('storage.get'), ctx.app.has('command'), ctx.app.has('nothing.here'), ctx.app.has('toString'), ctx.app.edition, ctx.id])")), [true, true, true, false, false, 'release', 'all-of-it'])
   assert.deepEqual(JSON.parse(await page.evaluate("import('/extensions.js').then(module => JSON.stringify(Object.values(module.STABLE_ELEMENTS).filter(selector => !document.querySelector(selector))))")), [], 'the elements promised are there')

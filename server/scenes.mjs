@@ -639,7 +639,7 @@ export function createScenes(store, { media, history = null, overlay = read => r
    */
   async function withMoodTags(cardId, entryId, mood, signal) {
     if (mood.tags) return mood
-    const { tags } = await media.lookWords(cardId, { entry: entryId, kind: mood.kind, name: mood.name }, signal, { unset: msg`「${mood.name}」还没写画成什么样：自己写上，或者在「配图与朗读」里选一个辅助模型，让它按名字写` })
+    const { tags } = await media.lookWords(cardId, { entry: entryId, kind: mood.kind, name: mood.name }, signal, { unset: msg`「${mood.name}」还没写画成什么样：自己写上，或者在「配图与声音」里选一个辅助模型，让它按名字写` })
     await changeSprites(cardId, async all => {
       const kept = moodIn(all, entryId, mood.id)
       if (kept && !kept.tags) kept.tags = tags
@@ -778,7 +778,7 @@ export function createScenes(store, { media, history = null, overlay = read => r
   /** An outfit with the tags to draw it by, written from its name and kept when it has none (withMoodTags, for the 名册). */
   async function withOutfitTags(cardId, entryId, outfit, signal) {
     if (outfit.tags) return outfit
-    const { tags } = await media.lookWords(cardId, { entry: entryId, kind: 'outfit', name: outfit.name }, signal, { unset: msg`「${outfit.name}」还没写衣服的样子：自己写上英文 tag，或者在「配图与朗读」里选一个辅助模型，让它按名字写` })
+    const { tags } = await media.lookWords(cardId, { entry: entryId, kind: 'outfit', name: outfit.name }, signal, { unset: msg`「${outfit.name}」还没写衣服的样子：自己写上英文 tag，或者在「配图与声音」里选一个辅助模型，让它按名字写` })
     await changeWardrobe(cardId, entryId, list => list.map(item => (item.id === outfit.id && !item.tags ? { ...item, tags } : item)))
     return { ...outfit, tags }
   }

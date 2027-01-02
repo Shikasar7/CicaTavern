@@ -780,7 +780,7 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
   /** One request, with what it came to counted under the book. */
   async function ask(cardId, book, request, signal) {
     const ref = await modelRef(book)
-    if (!ref) throw httpError(400, msg`还没有能整理章节的模型：在「设置 → 模型」或「配图与朗读」的辅助模型里选一个供应商的模型`)
+    if (!ref) throw httpError(400, msg`还没有能整理章节的模型：在「设置 → 模型」或「配图与声音」的辅助模型里选一个供应商的模型`)
     const { provider, modelId } = resolveRef(ref, await store.getProviders())
     let result
     try {

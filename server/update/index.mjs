@@ -121,7 +121,7 @@ const settle = promise => promise.then(info => ({ info }), error => ({ error }))
  * @param features - the edition's; features.updates is 'zip' (Windows package), 'apk' (phone) or null.
  * @param proxy - the app's proxy URL right now, or null.
  * @param relaunch - the arguments the restarted server gets: { port, data, edition, idleExit, proxy?, listen? }.
- * @param busy - true while a turn or the card creator is writing (no restart then).
+ * @param busy - true while a turn or the card creator is writing, 'addons' while an add-on is changed (no restart then).
  * @param onShutdown - stops this server once the switch-over has started.
  * Tests replace: root, version, feed, mirror (null: none), publicKey (latest.json's),
  * mirrorAfterMs, now, env, platform, check (the bundled Node's self-test),
@@ -541,7 +541,8 @@ export function createUpdater({
   async function switchTo(target, mode) {
     // A restart now would stop the download or unpacking halfway and leave its files behind (a second one too).
     if (working()) throw failure(409, msg`正在下载或安装更新，等这一步做完再切换`)
-    if (busy()) throw failure(409, msg`正在生成，等它写完再重启`)
+    const doing = busy()
+    if (doing) throw failure(409, doing === 'addons' ? msg`正在安装或卸载附加包，等它做完再重启` : msg`正在生成，等它写完再重启`)
     if (!onShutdown) throw failure(400, msg`这个服务不能从页面重启：关掉控制台窗口，再从桌面图标打开`)
     const from = { path: root, version }
     const folder = await stateFolder()

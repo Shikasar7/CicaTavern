@@ -15,7 +15,7 @@ import { dropImage, dropOldImage, oldImageFiles, pickImage, redrawImage } from '
 import { bindChatBook, bookByName, chatBookFor, chatBooks, createChatBook, fieldChange, setFrameVars, thEntry, withChatChanges, writeChatBook } from '../frames.mjs'
 import { anchorOf, changeGuide } from '../guide-text.mjs'
 import { msg } from '../i18n.mjs'
-import { injectPrompts, uninjectPrompts } from '../injections.mjs'
+import { injectPrompts, uninjectPrompts, waitingActs } from '../injections.mjs'
 import { DECLARED_MAX, declaredKey, declaredMacro, MACRO_POLICY } from '../macros.mjs'
 import { memoryWorldFile } from '../memory.mjs'
 import { changePlot, chatPlot, refreshPlot } from '../plot.mjs'
@@ -603,9 +603,10 @@ export function chatRoutes({
     // A card frame's injectPrompts / uninjectPrompts (compat.js): kept on the chat for its next turns (injections.mjs).
     ['POST', /^\/api\/chats\/([\w-]+)\/injections$/, ([id], body) => store.withChat(id, async () => {
       const chat = await store.getChat(id)
-      const changed = Array.isArray(body?.uninject) ? uninjectPrompts(chat, body.uninject) : injectPrompts(chat, body?.prompts, { once: body?.once === true, from: typeof body?.from === 'string' ? body.from : null, writing: engine.isRunning(id) })
+      const at = activePath(chat).findLast(node => node.role === 'assistant')?.id ?? ''
+      const changed = Array.isArray(body?.uninject) ? uninjectPrompts(chat, body.uninject) : injectPrompts(chat, body?.prompts, { once: body?.once === true, withMessage: body?.withMessage === true, at, from: typeof body?.from === 'string' ? body.from : null, writing: engine.isRunning(id) })
       if (changed) await store.saveChat(chat)
-      return { injections: chat.scriptInjections ?? [] }
+      return { injections: chat.scriptInjections ?? [], acts: waitingActs(chat, at) }
     })],
     // A card frame's event of the card's own (compat.js eventEmit, a name that is none of SillyTavern's or MVU's) to the
     // card's scripts on the server; what they make of the latest floor's variables is saved as 编辑状态 saves it.

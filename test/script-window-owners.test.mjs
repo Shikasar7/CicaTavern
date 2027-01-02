@@ -91,8 +91,8 @@ async function withPage(query, run) {
     await run(code => view.evaluate(`(async () => {
       const wait = ms => new Promise(r => setTimeout(r, ms))
       const until = async test => { for (let i = 0; i < 300 && !test(); i++) await wait(50); return test() }
-      const layer = document.querySelector('.script-layer')
-      const mode = () => (!layer.classList.contains('open') ? 'away' : layer.classList.contains('full') ? 'full' : layer.classList.contains('docked') ? 'docked' : 'big')
+      const layer = () => document.querySelector('.script-layer.open')
+      const mode = () => (!layer() ? 'away' : ['full', 'docked'].find(name => layer().classList.contains(name)) ?? 'big')
       const button = (label, n = 0) => [...document.querySelectorAll('.script-bar .script-btn')].filter(b => b.textContent === label)[n]
       const windows = () => [...document.querySelectorAll('iframe.script-frame')].map(f => ({ key: f.dataset.script, scripts: JSON.parse(f.dataset.scripts || '[]'), id: f.dataset.frame }))
       ${code}
@@ -108,7 +108,7 @@ test("a chat's page scripts: the card's in one window, each global one in its ow
     const result = await inPage(`
       await until(() => windows().length === 2 && toasts.some(t => t.startsWith('G-loaded')))
       await until(() => mode() !== 'away')
-      const out = { windows: windows(), title: document.querySelector('.script-window-title').textContent, buttons: [...document.querySelectorAll('.script-bar .script-btn')].map(b => b.textContent) }
+      const out = { windows: windows(), title: layer()?.querySelector('.script-window-title').textContent, buttons: [...document.querySelectorAll('.script-bar .script-btn')].map(b => b.textContent) }
       // Another frame's event: heard, nothing pops up big.
       const before = mode()
       await ui.deliver('ping', [], 'elsewhere')
@@ -198,7 +198,7 @@ test('a window put away before the card\'s scripts shared one stays put away (dr
       // Brought back: the record it was kept under goes.
       document.querySelector('.script-chips .script-chip').click()
       await until(() => JSON.parse(localStorage.getItem('agentTavernScriptsAway') || '[]').length === 0)
-      return { chips, shown: document.querySelector('.script-window-title').textContent, away: JSON.parse(localStorage.getItem('agentTavernScriptsAway') || '[]') }
+      return { chips, shown: layer()?.querySelector('.script-window-title').textContent, away: JSON.parse(localStorage.getItem('agentTavernScriptsAway') || '[]') }
     `)
     assert.deepEqual(result.chips, ['「青」的脚本'])
     assert.equal(result.shown, '「青」的脚本')

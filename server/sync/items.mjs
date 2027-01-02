@@ -18,6 +18,7 @@ import { frameStorageName } from '../frame-storage.mjs'
 import { chatOfData, dataKey, isPluginData } from '../plugin-data.mjs'
 import { oldImageFiles, withoutOldImages } from '../draw-history.mjs'
 import { DIRECT_CARD } from '../../web/shared/basic.js'
+import { SHARED_MUSIC, SHARED_MUSIC_FILE } from '../../web/shared/game/sound.js'
 import { AVATAR_FILE } from '../../web/shared/personas.js'
 
 /** The kinds, in the order the page lists them; history and keys are off unless ticked. */
@@ -31,7 +32,7 @@ const JUNK = /\.tmp$|\.bak$|\.bak-|\.bad-\d+$|\.before-|\.importing-/
 const FRAME_STORAGE_FILE = /^[0-9a-f]{40}\.json$/
 // The pictures of 我的配色 and 我的主题, each an item.
 const OWN_PICTURE = /^(palette|theme)-[a-z0-9]{6,20}\.(jpg|png|webp)$/
-const ownPicture = name => OWN_PICTURE.test(name) || AVATAR_FILE.test(name)
+const ownFile = name => OWN_PICTURE.test(name) || AVATAR_FILE.test(name) || SHARED_MUSIC_FILE.test(name)
 // Not ending in a dot or a space either: to Windows programs card.json. is card.json.
 const SEGMENT = /^(?!\.{1,2}$)[^\\/:*?"<>|\0-\x1f]{0,179}[^\\/:*?"<>|\0-\x1f. ]$/
 
@@ -44,7 +45,7 @@ const FILES = {
   'card-order.json': 'cards', 'group-order.json': 'cards',
   'regex.json': 'lists', 'regex-sets.json': 'lists', 'personas.json': 'lists', 'persona.json': 'lists', 'styles.json': 'lists',
   'blockwords.json': 'lists', 'prompt-library.json': 'lists', 'looks.json': 'lists', 'genre-packs.json': 'lists',
-  'model-context.json': 'settings', 'palettes.json': 'settings', 'themes.json': 'settings',
+  'model-context.json': 'settings', 'palettes.json': 'settings', 'themes.json': 'settings', [SHARED_MUSIC]: 'settings',
   'voice-keys.json': 'keys', 'tts-key.json': 'keys', 'novelai.json': 'keys', 'image-keys.json': 'keys',
 }
 const COMFY = /^comfy-workflow(-[\w-]+)?\.json$/
@@ -93,6 +94,9 @@ export const isVirtual = key => ['settings', 'providers', 'globals', REGEX_SETS]
 /** What a plugin keeps for a chat last: the chat has to be there. */
 export const orderOf = key => (chatOfData(key) ? KIND_ORDER.length : KIND_ORDER.indexOf(kindOfKey(key)))
 
+/** Whether a key is of 所有卡通用的音乐 (music.mjs): a version before 4.1.0 turns it down, so it is not offered any. */
+export const isSharedMusic = key => key === `file:${SHARED_MUSIC}` || (key.startsWith('ui:') && SHARED_MUSIC_FILE.test(key.slice(3)))
+
 /** Whether a key may name something this module reads or writes (a key from the other device is checked first). */
 export function validKey(key) {
   const { type, id } = parseKey(key)
@@ -102,7 +106,7 @@ export function validKey(key) {
   if (['card', 'chat', 'book', 'preset', 'draft', 'look'].includes(type)) return SAFE_ID.test(id) && !(type === 'card' && id === DIRECT_CARD)
   if (type === 'frame') return FRAME_STORAGE_FILE.test(id)
   // The background picture goes with the settings that name it.
-  if (type === 'ui') return ownPicture(id)
+  if (type === 'ui') return ownFile(id)
   if (type === 'plib') return SEGMENT.test(id) && !id.includes('/')
   return false
 }
@@ -226,7 +230,7 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
     if (!info?.isFile()) return null
     const { files } = await loadCache()
     const known = files.get(rel)
-    const json = rel.endsWith('.json')
+    const json = rel.endsWith('.json') && !/^cards\/[^/]+\/files\//.test(rel)
     if (matches(known, info) && (!json || known.j)) return { hash: known.h, size: info.size, mtime: info.mtimeMs }
     let hash
     try {
@@ -539,7 +543,7 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
     }
     if (kinds.has('settings')) {
       out.push('settings')
-      for (const name of await names('ui')) if (OWN_PICTURE.test(name)) out.push(`ui:${name}`)
+      for (const name of await names('ui')) if (OWN_PICTURE.test(name) || SHARED_MUSIC_FILE.test(name)) out.push(`ui:${name}`)
     }
     if (kinds.has('providers')) {
       out.push('providers')

@@ -199,11 +199,13 @@ export const FIELDS = Object.freeze({
         keys: list('关键词（3.1.0 起，最多 12 个）：最近两轮或玩家这一轮的话里提到其中一个才列，并排在前面', str('一个词，最多 20 字')),
       })),
       images: obj('界面图：名字 → 文件名（parts 里有 images 时）；卡片界面用 CicaTavern.assetUrl({ image }) 取', {}),
+      files: obj('附带文件（4.1.0 起，parts 里有 files 时）：名字 → files/ 里的文件名，什么格式都行，每个最多 64 MB，合计 256 MB、200 个。卡的脚本用 CicaTavern.assetUrl({ file }) 取。更旧的应用跳过这一项，别的照装', {}),
       ...styleFields,
     }),
     notes: [
       '最方便的做法：在 CicaTavern 里把卡做好，用「导出角色卡 → 带上图片和设置」导出，再照这个清单改。',
       'files.json 列出包里每个文件；多一个、少一个或者指纹对不上，都装不上。',
+      '带附带文件（files）的包暂时不能投到官方工坊，可以把文件包直接发给别人。写法见 tutorial/03a-三维和游戏画面.md。',
       '自己加的表情和动作：closet.moods.<人物id> 写 [{ id: "xabcdefghi", name: "坏笑", kind: "face", tags: "smirk" }]，图写在 closet.own.<人物id>.xabcdefghi，文件放在 sprites/。装到已有的卡上时，同一个人同名的算同一个，换成包里的图。衣柜里有、包里没有的那几套衣服会留着。',
       '口型图（4.0.0 起）：立绘记录里写 live: { mouth: "文件名", mouthBox: [左, 上, 右, 下] }，文件放在 sprites/。mouthBox 是在原图上的比例（0 到 1），宽不超过 0.2、高不超过 0.1。口型图横排三格、每格一样宽，从左到右是微张、张开、圆唇；每格的宽高比和框在原图上的实际像素一致，总宽能被 3 整除，整张不超过 3072×1024。框的上面三分之一不会变，嘴要画在下面。格式不对时嘴不动，也不报错。',
       '几种画风：sprites.<人物id> 写 { file, styles: { aurora: { file } } }，outfits、expressions 里的每张图也一样；cgs 里一组写 { name, pictures: [...], styles: { aurora: [...] } }。某种画风没有的图，玩家看到的是默认画风那张。立绘页每人一个画风开关，聊天页 ⋯ 里有「换画风…」。',

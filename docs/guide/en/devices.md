@@ -60,6 +60,14 @@ Importing merges. It doesn't erase what is on the new device. Where both have th
 
 To move a single chat, click “⇩” on its row and choose “Chat package (.tavernchat)”. On the other device, use “Import archive”. That device needs to have the card first.
 
+## Get notified when a reply is ready
+
+Open **Settings → More → Reply alerts**, turn on **Notify me when a reply is ready**, allow notifications and send a test. This preference applies to this device only. Once you switch away, you get an alert when the full reply has been saved. Alerts never include character names or chat text. Click the alert to return to the chat.
+
+The Android app can also show progress while in the background. Phones with Live Updates may show elapsed time in the status bar. If you only see a progress notification, check **Live Update settings**. Some OPPO phones have a separate Fluid Cloud switch. Leave progress off for completion alerts alone. For banners, check your phone's settings for both the app and the Reply ready notification category.
+
+On a computer, keep the tab you sent the message from open. The tab title changes even if the browser blocks notifications. To enable system notifications, use localhost or HTTPS and allow notifications in the site settings next to the address bar.
+
 ## Common problems
 
 - **Replies stop when you switch away from the app on your phone**: the phone's system paused the app. On the phone, open **Settings → More → Background** and go through the four items there once. This doesn't affect a phone browser connected to your computer, because the reply is written on the computer. [Details, in Chinese](../reference/devices.md#phone-background)

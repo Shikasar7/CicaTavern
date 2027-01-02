@@ -16,7 +16,7 @@ export function createDrawing({ readBody, media, sendJson, asAsked, scenes, stor
       res.writeHead(200, { 'content-type': audio.mime, 'cache-control': 'no-store' })
       return res.end(audio.buffer)
     }
-    // 试听 in 配图与朗读: the form's unsaved voice settings and typed keys, nothing cached.
+    // 试听 in 配图与声音: the form's unsaved voice settings and typed keys, nothing cached.
     if (req.method === 'POST' && url.pathname === '/api/media/voices/preview') {
       const body = await readBody(req)
       const text = name => (typeof body[name] === 'string' ? body[name] : '')

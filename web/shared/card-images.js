@@ -16,7 +16,8 @@ const UNSAFE = /[/\\:*?"<>|\u0000-\u001f\u007f]/g
 /** A picture's name as kept: no /\:*?"<>| or control characters, spaces run together, at most 40 characters; '' for none. */
 export function cleanImageName(value) {
   if (typeof value !== 'string') return ''
-  return value.replace(UNSAFE, '').replace(/\s+/g, ' ').trim().slice(0, MAX_IMAGE_NAME).trim()
+  const name = value.replace(UNSAFE, '').replace(/\s+/g, ' ').trim().slice(0, MAX_IMAGE_NAME).trim()
+  return name === '__proto__' ? '' : name
 }
 
 /**

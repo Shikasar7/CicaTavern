@@ -7,6 +7,7 @@
 import { t } from '/i18n.js'
 import { waysOfFrames } from '/render.js'
 import { frameWorld } from '/frame-world.js'
+import { DISCORD } from '/shared/manual.js'
 
 let dialog = null
 
@@ -38,6 +39,7 @@ async function copy(text, area) {
 const RELOADS = () => ({
   coldStart: t`打开应用`, foreground: t`回到前台时页面不完整`, processEnded: t`页面进程被系统结束`,
   navigationFailed: t`载入失败`, checkTimeout: t`页面没有回应`, incomplete: t`页面不完整`,
+  startStopped: t`启动到一半被切走，没有接着读`,
 })
 /** The iPhone's record as lines of the report: no names, no text, only times and reasons. */
 export function reloadLines(events, words = RELOADS()) {
@@ -46,6 +48,7 @@ export function reloadLines(events, words = RELOADS()) {
     time(one.time), words[one.reason] ?? one.reason,
     one.attempt ? t`第 ${one.attempt} 次重试` : '',
     one.ready ? t`${Math.max(0, Math.round((one.ready - one.time) * 10) / 10)} 秒后可用` : t`没有确认可用`,
+    one.crashes ? t`在前台连续崩溃 ${one.crashes} 次` : '',
     one.memoryWarning ? t`内存警告 ${time(one.memoryWarning)}` : '',
   ].filter(Boolean).join(' · '))
 }
@@ -114,11 +117,12 @@ export function openDiagnostics({ api, el, toast, saveFile, getChat, device = nu
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}${pad(now.getMinutes())}`
   dialog.replaceChildren(
     el('h2', { text: t`错误日志` }),
-    el('p', { class: 'hint', text: t`出了问题时，把下面这份日志发给开发者（QQ 群、GitHub 或私信），能更快找到原因。日志只存在这台设备上，应用不会自己发出去；下面就是要发的全部内容，可以先看一遍。里面有最近的错误和操作记录（改了哪些设置、点了哪些操作，不记内容），没有对话和角色卡的内容，密钥、令牌和电脑的用户名已经去掉。` }),
+    el('p', { class: 'hint', text: t`出了问题时，把下面这份日志发给开发者（Discord、QQ 群、GitHub 或私信），能更快找到原因。日志只存在这台设备上，应用不会自己发出去；下面就是要发的全部内容，可以先看一遍。里面有最近的错误和操作记录（改了哪些设置、点了哪些操作，不记内容），没有对话和角色卡的内容，密钥、令牌和电脑的用户名已经去掉。` }),
     el('label', { class: 'check-row' }, [withTurn, el('span', { text: chat ? t`附带当前对话的最后一轮（你的输入和模型的原始输出）：回复的格式、视觉小说里认错人这类问题用得上` : t`附带当前对话的最后一轮（先打开一个对话）` })]),
     area,
     drafts,
     el('label', { class: 'check-row' }, [apart, el('span', { text: t`卡片界面都用旧的方式载入：4.0.1 以前能用的卡，现在界面打不开或者点了没反应时试试` })]),
+    el('p', { class: 'hint diag-discord' }, [t`Discord 服务器：`, el('a', { href: DISCORD, target: '_blank', rel: 'noopener noreferrer', text: t`CicaTavern 小酒馆` })]),
     el('div', { class: 'row end diag-actions' }, [
       button(t`清空记录`, async () => {
         if (!confirm(t`清空这台设备上记录的错误和操作？清空后，之前的记录就导不出来了。`)) return

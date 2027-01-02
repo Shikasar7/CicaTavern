@@ -2,7 +2,7 @@
 // Qwen-Audio-TTS on Alibaba Cloud Bailian (DashScope) through a provider set up
 // with the 通义千问 template: its key, and its address with /compatible-mode/v1
 // swapped for DashScope's own /api/v1 (the compatible mode has no /audio/speech).
-// 配图与朗读 picks the provider, the model and, if wanted, which voices to offer;
+// 配图与声音 picks the provider, the model and, if wanted, which voices to offer;
 // none listed = a few system voices of that model (a voice goes with its own model only). A reply's
 // [emotion] tags become the request's instruction, for the models that take one in plain words.
 // CosyVoice answers at the same address; Qwen3-TTS at another, with a body of its own. The service answers with a
@@ -92,7 +92,7 @@ export function createQwenSource() {
     async synth({ voice, text, instructions }, ctx) {
       const { media, proxy, signal } = ctx
       const provider = providerOf(ctx)
-      if (!provider) throw httpError(400, msg`还没选通义千问朗读用的供应商：在「配图与朗读 → 朗读来源」里选用「通义千问」模板建的那个`)
+      if (!provider) throw httpError(400, msg`还没选通义千问朗读用的供应商：在「配图与声音 → 朗读来源」里选用「通义千问」模板建的那个`)
       const model = media.qwenTtsModel
       const native = { ...provider, baseURL: dashscopeBase(provider) }
       let json

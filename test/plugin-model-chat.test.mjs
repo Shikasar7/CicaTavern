@@ -35,6 +35,10 @@ async function start(t) {
     const request = JSON.parse(body)
     const words = request.messages.map(one => (typeof one.content === 'string' ? one.content : one.content.map(part => part.text ?? '').join('')))
     asked.push({ model: request.model, max: request.max_tokens ?? request.max_completion_tokens, words })
+    if (words.at(-1) === '拒绝上限') {
+      res.writeHead(400, { 'content-type':'application/json' })
+      return res.end(JSON.stringify({ error:{ message:'max_tokens exceeds maximum 500 tokens' } }))
+    }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     const send = content => res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`)
     send('她推开')
@@ -102,8 +106,243 @@ test('the file is seen to need 4.0.0 and to do what it does', () => {
   assert.equal(pluginNeedsApp(plugin).app, '4.0.0')
   const only = code => pluginNeedsApp({ ...plugin, pages: { panel: { html: `<script>${code}${END}` } } }).app
   assert.equal(only('CicaTavern.model.generate({ prompt: 1 })'), '4.0.0')
+  assert.equal(only("CicaTavern.model.budget({})"), '4.1.0')
+  assert.equal(only("CicaTavern.model.quota()"), '4.1.0')
+  assert.equal(only("CicaTavern?.model?.generate({ prompt:make('x'), queue:true })"), '4.1.0')
+  assert.equal(only("CicaTavern.model['generate']({prompt:'one', 'queue':yes})"), '4.1.0')
+  assert.equal(only("CicaTavern.model.generate({prompt:'one'}); other({queue:true})"), '4.0.0')
   assert.equal(only("CicaTavern?.chat?.['addVersion']('x')"), '4.0.0')
   assert.notEqual(only('generate({ user_input: 1 })'), '4.0.0')
+})
+
+test('first grant still saving: 13 batches cross the minute in order, no early dispatch or second question', { skip:!browserPath() }, async t => {
+  const { page, run, asked } = await start(t)
+  // Hold the first grant's PUT through completion of the two already sent calls.
+  // Jump the monotonic clock near each expiry; timers and the bridge are real.
+  await page.evaluate(`window.ms = 0; performance.now = () => ms
+    const fetch0 = window.fetch
+    const grant = new Promise(resolve => { window.saveGrant = resolve })
+    window.lookups = 0
+    window.fetch = async (url, init) => {
+      if (String(url).endsWith('/global-scripts/permissions')) await grant
+      const reply = await fetch0(url, init)
+      if (String(url).endsWith('/frame-api') && JSON.parse(init.body).what === 'queueTarget') lookups++
+      return reply
+    }; 0`)
+  const result = await run(`
+    if ((await CicaTavern.model.quota()).remaining !== 10) throw Error('initial quota')
+    window.finished = []
+    window.all = Promise.all(Array.from({length:13}, (_,i) => CicaTavern.model.generate({
+      id:'batch'+i, model:'helper', context:'none', prompt:'sample'+i, queue:true
+    }).then(() => finished.push(i), e => finished.push(e.code))))
+    await CicaTavern.model.generate({prompt:'canceled', id:'gone', queue:true}).catch(e => e.code)
+  `, {wait:false})
+  await page.until('lookups === 12', 5000)
+  assert.equal((await run("return CicaTavern.model.stop('gone')")).value, 1)
+  await result.done()
+  const settled = n => run('while (finished.length < ' + n + ') await new Promise(r=>setTimeout(r,10)); return CicaTavern.model.quota()')
+  const first = (await settled(2)).value
+  assert.equal(first.queued, 11)
+  assert.equal(first.inFlight, 0)
+  assert.equal(asked.length, 2)
+  await page.evaluate('ms = 59900; saveGrant(); 0')
+  const tenth = (await settled(10)).value
+  assert.equal(tenth.queued, 3)
+  assert.equal(tenth.remaining, 0)
+  assert.equal(tenth.resetInMs, 100)
+  assert.equal((await run("return CicaTavern.model.generate({prompt:'no wait'})")).code, 'too-many')
+  assert.equal(asked.length, 10)
+  await page.evaluate('ms = 119800')
+  const twelfth = (await settled(12)).value
+  assert.equal(twelfth.queued, 1)
+  await page.evaluate('ms = 119900')
+  const last = (await settled(13)).value
+  assert.equal(last.queued + last.inFlight, 0)
+  assert.equal(last.remaining, 7)
+  assert.equal(asked.length, 13)
+  assert.deepEqual(asked.map(item => item.words.at(-1)).sort(), Array.from({length:13}, (_,i) => 'sample'+i).sort())
+  assert.equal(await page.evaluate('asks.length'), 1)
+})
+
+test('page queue: quota is read-only, stop and AbortSignal remove only waiters, release drains FIFO', { skip:!browserPath() }, async t => {
+  const { page, run, asked, hold } = await start(t)
+  const quota = async () => (await run('return CicaTavern.model.quota()')).value
+  assert.deepEqual(await quota(), { limit:10, windowMs:60000, concurrency:2, remaining:10, inFlight:0, queued:0, resetInMs:0, nextInMs:0, queueSupported:true })
+  assert.equal(await page.evaluate('asks.length'), 0)
+  assert.equal(asked.length, 0)
+  const open = hold()
+  t.after(open)
+  const batch = await run(`
+    window.abortCall = new AbortController()
+    const ask = id => CicaTavern.model.generate({
+      prompt:id, id, context:'none', queue:true,
+      signal:id==='cancel' ? abortCall.signal : undefined,
+    }).then(r => r.text, e => e.code)
+    window.batch = Promise.all(['慢1','慢2','cancel','stop','third','fourth'].map(ask))
+    return CicaTavern.model.quota()
+  `)
+  assert.equal(batch.value.inFlight, 2)
+  assert.equal(batch.value.queued, 4)
+  assert.equal(batch.value.nextInMs, null)
+  assert.equal(batch.value.remaining, 8)
+  assert.equal((await run("return CicaTavern.model.generate({prompt:'fail fast'})")).code, 'busy')
+  assert.equal((await run("return CicaTavern.model.generate({prompt:'bad id', id:'third', queue:true})")).code, 'invalid')
+  assert.equal((await run("abortCall.abort(); return CicaTavern.model.stop('stop')")).value, 1)
+  assert.equal((await quota()).queued, 2)
+  assert.equal((await run("return CicaTavern.model.stop('慢1')")).value, 1)
+  const tail = await run('return batch', {wait:false})
+  open()
+  assert.deepEqual((await tail.done()).value, ['stopped','她推开门。','stopped','stopped','她推开门。','她推开门。'])
+  assert.deepEqual(asked.map(item => item.words.at(-1)).filter(text => !text.startsWith('慢')).sort(), ['fourth','third'])
+  const after = await quota()
+  assert.equal(after.remaining, 6)
+  assert.equal(after.queued + after.inFlight, 0)
+  assert.ok(after.resetInMs > 0 && after.resetInMs <= 60000)
+  assert.equal(after.nextInMs, 0)
+  assert.equal(await page.evaluate('asks.length'), 1)
+})
+
+for (const reason of ['branch', 'permission', 'stop-all']) {
+  test('waiting plugin prompt is not sent after ' + reason, { skip:!browserPath() }, async t => {
+    const { run, asked, hold, app, read, pluginId, send } = await start(t)
+    const open = hold()
+    t.after(open)
+    const result = await run(`
+      window.result = Promise.all(['慢1','慢2','stale'].map(prompt =>
+        CicaTavern.model.generate({prompt, queue:true, context:'none'}).then(r => 'done', e => e.code)))
+      return CicaTavern.model.quota()
+    `)
+    assert.equal(result.value.queued, 1)
+    if (reason === 'branch') {
+      const chat = await read()
+      addVersion(chat, '另一页切换到这个版本')
+      await app.store.saveChat(chat)
+    } else if (reason === 'permission') {
+      await send('/api/global-scripts/permissions', {plugin:pluginId, kind:'generate', decision:'deny'}, 'PUT')
+    } else {
+      assert.equal((await run('return CicaTavern.model.stop()')).value, 3)
+    }
+    open()
+    const outcomes = (await run('return result')).value
+    if (reason === 'stop-all') assert.deepEqual(outcomes, ['stopped','stopped','stopped'])
+    else assert.equal(outcomes.at(-1), reason === 'branch' ? 'chat-changed' : 'not-allowed')
+    assert.ok(!asked.some(item => item.words.includes('stale')))
+    const q = (await run('return CicaTavern.model.quota()')).value
+    assert.equal(q.inFlight + q.queued, 0)
+  })
+}
+
+test('closing the caller while resolving its queued target aborts the lookup and never sends it', { skip:!browserPath() }, async t => {
+  const { run, page, asked, hold, frame } = await start(t)
+  const open = hold()
+  t.after(open)
+  await page.evaluate(`
+    const fetch0 = window.fetch
+    window.signals = []
+    window.sent = []
+    const gate = new Promise(resolve => { window.releaseLookup = resolve })
+    window.fetch = async (url, init) => {
+      if (String(url).endsWith('/frame-generate')) {
+        signals.push(init.signal)
+        sent.push(JSON.parse(init.body).ask.prompt)
+      }
+      const response = await fetch0(url, init)
+      if (String(url).endsWith('/frame-api') && JSON.parse(init.body).what === 'queueTarget') {
+        signals.push(init.signal)
+        await gate
+      }
+      return response
+    }; 0`)
+  const q = await run(`
+    for (const prompt of ['慢1','慢2','never']) CicaTavern.model.generate({prompt, context:'none', queue:true}).catch(() => {})
+    return CicaTavern.model.quota()
+  `)
+  assert.equal(q.value.queued, 1)
+  await page.until('signals.length === 3')
+  await page.evaluate(frame + '.remove()')
+  await page.until('signals.every(signal => signal.aborted)')
+  open()
+  await page.evaluate('releaseLookup(); 0')
+  assert.deepEqual(await page.evaluate('sent'), ['慢1','慢2'])
+  assert.ok(asked.every(item => !item.words.includes('never')))
+})
+
+for (const model of ['helper', 'own', 'chat']) {
+  test('queued ' + model + ' stays bound to its original target even when another page chooses a new one', { skip:!browserPath() }, async t => {
+    const { app, page, provider, run, asked, hold, read, send, pluginId } = await start(t)
+    const choose = name => send('/api/plugins/' + pluginId + '/model', {model:provider.id + '/' + name}, 'PUT')
+    if (model === 'own') await choose('small')
+    const open = hold()
+    t.after(open)
+    // Synchronise on the local read, not on a delay or the model's response.
+    await page.evaluate(`window.captured = false; const fetch0 = window.fetch; window.fetch = async (url, init) => {
+      const result = await fetch0(url, init)
+      if (String(url).endsWith('/frame-api') && JSON.parse(init.body).what === 'queueTarget') window.captured = result.status
+      return result
+    }; 0`)
+    const result = await run(`
+      const ask = prompt => CicaTavern.model.generate({ prompt, model:'helper', context:'none' })
+      window.blockers = Promise.all([ask('慢1'),ask('慢2')])
+      window.waiter = CicaTavern.model.generate({ model:'${model}', context:'${model === 'chat' ? 'chat':'none'}', prompt:'old data', queue:true }).then(r => r.text, e => e.code)
+      return CicaTavern.model.quota()
+    `)
+    assert.equal(result.value.queued, 1)
+    await page.until('window.captured', 5000)
+    assert.equal(await page.evaluate('window.captured'), 200)
+    if (model === 'helper') {
+      const settings = await app.store.getSettings()
+      await app.store.saveSettings({...settings, media:{...settings.media, helperModel:provider.id+'/third'}})
+    } else if (model === 'own') await choose('third')
+    else {
+      const chat = await read()
+      const tip = activePath(chat).at(-1)
+      tip.model = provider.id+'/third'
+      tip.api.model = 'third'
+      await app.store.saveChat(chat)
+    }
+    open()
+    const reply = await run('await blockers; return waiter')
+    assert.equal(reply.value, 'model-changed')
+    assert.deepEqual(asked.map(x => x.model), ['small', 'small'])
+    assert.equal((await run("return CicaTavern.model.generate({ prompt:'fresh', model:'" + model + "', context:'none' })")).value.model, '第三个')
+  })
+}
+
+test('failed local selection read costs no slot, failed upstream call is not retried', { skip:!browserPath() }, async t => {
+  const { page, run, asked, hold } = await start(t)
+  const open = hold()
+  t.after(open)
+  await page.evaluate(`const fetch0 = window.fetch; window.fetch = (url, init) =>
+    String(url).endsWith('/frame-api') && JSON.parse(init.body).what === 'queueTarget' ? Promise.resolve(new Response('{}')) : fetch0(url, init); 0`)
+  assert.equal((await run(`
+    const ask = prompt => CicaTavern.model.generate({ prompt, context:'none', queue:true })
+    window.blockers = Promise.all([ask('慢1'), ask('慢2')])
+    return ask('never')
+  `)).code, 'failed')
+  assert.equal((await run('return CicaTavern.model.quota()')).value.remaining, 8)
+  open()
+  await run('await blockers')
+  assert.equal((await run("return CicaTavern.model.generate({prompt:'拒绝上限', context:'none', queue:true})")).code, 'failed')
+  assert.equal(asked.length, 3)
+  assert.equal(asked.at(-1).words.at(-1), '拒绝上限')
+})
+
+test('budget matches the actual output cap and does not call a model or disclose configuration', {skip:!browserPath()}, async t => {
+  const { app, provider, run, asked, page } = await start(t)
+  const estimate = async options => run('return CicaTavern.model.budget(' + JSON.stringify(options) + ')')
+  assert.deepEqual((await estimate({})).value, { model:'chat', maxTokens:32000, upstreamMaxTokens:null })
+  assert.equal((await estimate({model:'own'})).code,'no-model')
+  assert.equal((await estimate({model:'helper',maxTokens:0})).code,'invalid')
+  await app.store.saveProviders([{...provider,maxTokens:60000}])
+  assert.deepEqual((await estimate({model:'helper'})).value, { model:'helper', maxTokens:60000, upstreamMaxTokens:null })
+  assert.equal((await estimate({model:'helper',maxTokens:1000})).value.maxTokens,1000)
+  assert.equal((await estimate({model:'helper',maxTokens:65536})).value.maxTokens,60000)
+  assert.equal(await page.evaluate('asks.length'),0)
+  assert.equal(asked.length,0)
+  await run("return CicaTavern.model.generate({model:'helper',context:'none',prompt:'one'})")
+  assert.equal(asked[0].max,60000)
+  await app.store.saveProviders([{...provider,maxTokens:60000,extraBody:{max_tokens:8192}}])
+  assert.equal((await estimate({model:'helper'})).value.maxTokens,8192)
 })
 
 test('a rewrite by the model the player picked, as a version beside the old one', { skip: browserPath() ? false : 'no Chrome or Edge on this machine' }, async t => {

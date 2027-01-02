@@ -4,6 +4,7 @@
 // tidying it comes to), the book's 目录 for both (a chapter to open, how far tidying is, what it is tidied with), and what
 // the visual novel asks of a book: the chapter after this one, and the CG of the chapter just opened.
 import { t } from '/i18n.js'
+import { inputQuery } from '/finger.js'
 import { decodeTextFile } from '/shared/card-edit.js'
 import { readEpub } from '/shared/epub.js'
 import { chapterList } from '/novel-list.js'
@@ -120,7 +121,7 @@ export function initNovelVn(deps) {
         const fresh = priced.get(chosen.model)
         const { estimate, first } = fresh
         estimateLine.textContent = !estimate.model
-          ? t`还没有能整理章节的模型：先在「设置 → 模型」里添加供应商，或在「配图与朗读」里选辅助模型。不整理也能读，只是说话人靠程序认。`
+          ? t`还没有能整理章节的模型：先在「设置 → 模型」里添加供应商，或在「配图与声音」里选辅助模型。不整理也能读，只是说话人靠程序认。`
           : chosen.marking === 'off'
             ? t`不整理：不发给模型，说话人和地点靠程序从原文里认，认不准的地方多一些。`
             : first.chapters < estimate.chapters
@@ -172,10 +173,10 @@ export function initNovelVn(deps) {
           el('option', { value: 'off', text: t`不整理：不花钱，说话人靠程序认` }),
         ])]),
         modelRow,
-        el('label', { class: 'novel-vn-row check' }, [el('input', { type: 'checkbox', checked: true, onchange: event => { chosen.cg = event.target.checked } }), el('span', { text: t`每章挑一幕画成 CG（读到那一句时显示，用「配图与朗读」里的画图方式）` })]),
+        el('label', { class: 'novel-vn-row check' }, [el('input', { type: 'checkbox', checked: true, onchange: event => { chosen.cg = event.target.checked } }), el('span', { text: t`每章挑一幕画成 CG（读到那一句时显示，用「配图与声音」里的画图方式）` })]),
         el('label', { class: 'novel-vn-row' }, [el('span', { text: t`画风` }), style]),
         estimateLine,
-        el('p', { class: 'hint', text: t`立绘在人物第一次说话时画，背景到了新地点时画，都用「配图与朗读」里设好的画图方式，一张一张来。配音用「朗读」里设好的音色，整理时会给每个人挑一个。` }),
+        el('p', { class: 'hint', text: t`立绘在人物第一次说话时画，背景到了新地点时画，都用「配图与声音」里设好的画图方式，一张一张来。配音用「朗读」里设好的音色，整理时会给每个人挑一个。` }),
         el('div', { class: 'row end' }, [el('button', { type: 'button', class: 'btn', text: t`换一个文件`, onclick: intro }), el('span', { class: 'grow' }), el('button', { type: 'button', class: 'btn', text: t`取消`, onclick: close }), start]),
       ].filter(Boolean))
       drawModel()
@@ -331,7 +332,7 @@ export function initNovelVn(deps) {
     if (!book) return close()
     took(book)
     draw(book)
-    if (matchMedia('(hover: hover) and (pointer: fine)').matches) list.focus()
+    if (inputQuery('(hover: hover) and (pointer: fine)').matches) list.focus()
   }
 
   /**
@@ -353,7 +354,7 @@ export function initNovelVn(deps) {
       box.append(
         el('h2', { text: t`放成视觉小说，要边读边整理吗？` }),
         el('p', { text: t`整理是让模型标出每句话是谁说的、什么表情、在哪里，立绘、背景和配音才跟得上。不整理也能看，说话的人靠程序认，会有认错的。` }),
-        el('p', { class: 'hint', text: t`打开哪一章才整理哪一章（顺手把下一章也整理好），发给 ${book.estimate.model}。剩下 ${left} 章都读完大约 ${costWords(book.estimate)}。立绘、背景和 CG 用「配图与朗读」里的画图方式画，付费接口另外计费。` }),
+        el('p', { class: 'hint', text: t`打开哪一章才整理哪一章（顺手把下一章也整理好），发给 ${book.estimate.model}。剩下 ${left} 章都读完大约 ${costWords(book.estimate)}。立绘、背景和 CG 用「配图与声音」里的画图方式画，付费接口另外计费。` }),
         el('div', { class: 'row end' }, [
           el('button', { type: 'button', class: 'btn', text: t`取消`, onclick: () => done('') }),
           el('button', { type: 'button', class: 'btn', text: t`不整理，直接看`, onclick: () => done('off') }),

@@ -158,7 +158,7 @@
     // 界面大小, before anything is laid out (theme.js fitInterface).
     const u = Number(r && r.ui)
     if (u >= .85 && u <= 1.3 && u !== 1) {
-      if (matchMedia('(hover: none)').matches) document.querySelector('meta[name="viewport"]').content = `width=${Math.round(root.clientWidth / u)}, initial-scale=${u}, viewport-fit=cover`
+      if (/Android|iP(hone|ad|od)/.test(navigator.userAgent) || matchMedia('(hover: none)').matches) document.querySelector('meta[name="viewport"]').content = `width=${Math.round(root.clientWidth / u)}, initial-scale=${u}, viewport-fit=cover`
       else if ('currentCSSZoom' in Element.prototype && !(window.cicatavernNative && window.cicatavernNative.pageZoom)) {
         root.style.zoom = String(u)
         root.style.setProperty('--page-zoom', String(u))
@@ -173,6 +173,7 @@
         <img class="brand-mark" src="/icon.png" alt="" width="38" height="38">
         <span class="brand-line"><span class="brand-name">CicaTavern</span><button type="button" class="brand-version" id="whatsnew-open" title="这一版更新了什么" hidden></button></span>
         <span class="brand-sub">用自己的 API 游玩角色卡</span>
+        <button type="button" class="brand-replies" id="reply-unread" aria-live="polite" hidden></button>
         <button type="button" class="pane-fold" id="fold-left" title="收起左栏" aria-label="收起左栏" aria-controls="left">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5" /></svg>
         </button>
@@ -188,7 +189,7 @@
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12" /></svg>
         <span class="wide-label">导入角色卡、世界书或预设</span>
         <span class="short-label">导入</span>
-        <input type="file" id="import-input" accept=".png,.json,.zip,.cicapack,.cicamod,.cicaext,.charx,.txt,.md,.epub,image/png,application/json,application/zip,text/plain,application/epub+zip" multiple hidden>
+        <input type="file" id="import-input" accept=".png,.json,.zip,.cicapack,.cicamod,.cicaext,.cicaaddon,.charx,.txt,.md,.epub,image/png,application/json,application/zip,text/plain,application/epub+zip" multiple hidden>
       </label>
       <button class="import forge-open" id="forge-open" type="button" title="和创作向导聊一聊，把一个模糊的想法慢慢聊成一张完整的角色卡">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16c3.5-.6 6.3-2.4 8.4-5.4L16 5l-1-1-5.6 3.6C6.4 9.7 4.6 12.5 4 16Z" /><path d="M8.5 11.5 4 16" /></svg>
@@ -239,6 +240,7 @@
              wider, both wrappers step aside (display: contents). -->
         <div class="topbar-row" id="topbar-row" hidden>
           <div class="topbar-pills">
+            <button class="pill" id="chat-sound" title="音乐与音效：换歌、调音量或关掉" hidden>音乐</button>
             <button class="pill" id="chat-preset" title="这个对话用的预设" hidden></button>
             <select class="pill model-select" id="chat-model" title="这个对话用的模型（缓存按模型区分，切换后下一轮会重新写入缓存）" hidden></select>
             <button class="pill" id="memory-book" title="长期记忆（Beta）：记忆簿" hidden>记忆<span class="ctx-use" id="memory-count" hidden></span></button>
@@ -328,6 +330,7 @@
         </div>
         <div class="branch-note" id="branch-note" hidden></div>
         <div class="branch-note draft-writers" id="draft-writers" hidden></div>
+        <div class="branch-note acts-note" id="acts-note" role="group" hidden></div>
         <div class="direct-tip" id="direct-tip" hidden>
           <span>目前还没有角色卡，建议导入或创建角色卡后进行游玩~</span>
           <span class="direct-tip-actions">
@@ -548,7 +551,7 @@
         <p class="hint" id="memory-recall-hint" hidden>有插件在挑每轮想起哪些记忆：它挑的也按「每轮最多想起多少字」算，长期记忆关着也一样。插件自己写的记忆比较长时，可以把这个数调大，最多 20000。</p>
         <p class="hint">Beta：还在试验，默认关。压缩上下文时，写剧情存档的同一次调用顺带把人物、事件、物品与地点、约定与伏笔记成一条条（多写约 1–3k token）。之后哪一轮提到它们（关键词、别名或相近的说法），就把相关的几条附在这一轮的消息里，不动固定前缀，缓存照常命中。只想起已经压缩掉的部分；记忆簿在顶栏「记忆」里，可以查看、修改、固定和删除。</p>
         <p class="hint" id="memory-plugin-model-hint" hidden>记忆插件也可以用上面选择的整理模型。插件只发选定的资料，没选辅助模型或模型不可用时，不会自动改用对话模型。</p>
-        <p class="hint">内置记忆簿：边玩边整理每次多一次模型调用。整理用的模型：「辅助模型」是「配图与朗读」里选的那个（没选时用对话模型），只把最近这几轮原文和记忆簿交给它，花得少，但它不知道更早的剧情，前因后果偶尔记偏；「对话模型」就是你正在聊天的模型，带着整段对话一起看（大部分按缓存价计费），能联系前后文，记得更准，故事越长每次花得越多。也可以直接指定一个模型，和辅助模型一样只看最近这几轮；记忆簿窗口里「现在整理」旁边也能换。第一次压缩之前整理出的条目只记不发：那时原文都还在上下文里。</p>
+        <p class="hint">内置记忆簿：边玩边整理每次多一次模型调用。整理用的模型：「辅助模型」是「配图与声音」里选的那个（没选时用对话模型），只把最近这几轮原文和记忆簿交给它，花得少，但它不知道更早的剧情，前因后果偶尔记偏；「对话模型」就是你正在聊天的模型，带着整段对话一起看（大部分按缓存价计费），能联系前后文，记得更准，故事越长每次花得越多。也可以直接指定一个模型，和辅助模型一样只看最近这几轮；记忆簿窗口里「现在整理」旁边也能换。第一次压缩之前整理出的条目只记不发：那时原文都还在上下文里。</p>
       </div>
       <div data-section="books">
         <div id="book-options" class="book-options muted small">先选择一张角色卡</div>
@@ -597,6 +600,23 @@
       <div data-section="reading">
         <label class="check-row"><input type="checkbox" name="replyToTop"> 回复写完后回到它的开头</label>
         <p class="hint">普通模式下，模型写完一轮后回到这条回复的第一行，不用自己往上翻。视觉小说模式一句一句读，不受影响。</p>
+      </div>
+      <div data-section="reminders">
+        <label class="check-row"><input type="checkbox" id="reply-alerts"> 回复写完后通知我</label>
+        <p class="hint">只在切到别处时提醒，不显示角色名和对话内容。开关立即生效，只保存在这台设备上。</p>
+        <div id="reply-progress-options" hidden>
+          <label class="check-row"><input type="checkbox" id="reply-progress"> 在后台显示生成进度</label>
+          <p class="hint" id="reply-progress-hint"></p>
+        </div>
+        <p class="hint" id="reply-access" role="status"></p>
+        <p class="hint" id="reply-local-address" hidden></p>
+        <div class="row reply-alert-actions">
+          <button type="button" class="btn small" id="reply-grant" hidden>允许通知</button>
+          <button type="button" class="btn small" id="reply-test" hidden>发送测试通知</button>
+          <button type="button" class="btn small" id="reply-settings" hidden>系统通知设置</button>
+          <button type="button" class="btn small" id="reply-progress-settings" hidden>进度通知设置</button>
+          <button type="button" class="btn small" id="reply-promotion-settings" hidden>实时活动设置</button>
+        </div>
       </div>
       <div data-section="background">
         <p class="hint">有些手机切到后台或锁屏后，会停掉应用或断网，回复就写到一半断了，或者提示连接失败。按下面设置一次就好。</p>

@@ -34,6 +34,7 @@
 | [01 第一张角色卡](tutorial/01-第一张角色卡.md) | 从样板改出一张卡，导入，开一段对话 |
 | [02 带素材的卡（文件包）](tutorial/02-带素材的卡（文件包）.md) | 立绘、场景、CG、界面图怎么跟着卡走 |
 | [03 卡片界面和状态栏](tutorial/03-卡片界面和状态栏.md) | 回复里的网页界面；代码只放一份；按名字取卡里的图 |
+| [03a 三维和游戏画面](tutorial/03a-三维和游戏画面.md) | 和正文并排的三维场景、桌游、地图；点了才启动；模型跟着文件包走；画面里的动作写进剧情 |
 | [04 游戏规则](tutorial/04-游戏规则.md) | 检定、背包、战斗、敌人图鉴写进卡里；敌人的图跟着文件包走 |
 | [04a 模拟经营](tutorial/04a-模拟经营.md) | 一家店的场地、伙计、阵营、事件和结局写进卡里，程序算账，模型写故事 |
 | [05 插件](tutorial/05-插件.md) | 不属于哪张卡、在所有对话里运行的小程序 |
@@ -72,9 +73,11 @@
 | [templates/card-mvu](templates/card-mvu) | 带变量的卡，看格式用：变量、清单、两端的状态栏、EJS 条目怎么写才能跑；玩法按自己的卡来定 | 「导入角色卡、世界书或预设」选 `card.json` |
 | [templates/card-game-rules](templates/card-game-rules) | 带游戏规则的卡：检定、背包、战斗、两个开局技能、两种敌人 | 「导入角色卡、世界书或预设」选 `card.json` |
 | [templates/card-frame-ui](templates/card-frame-ui) | 带卡片界面的卡：界面代码只放一份（`@frame-ui`），用 `CicaTavern.assetUrl` 显示卡包里的一张图 | 先 `pack`，「导入角色卡、世界书或预设」选打出来的 `.cicapack` |
+| [templates/card-stage](templates/card-stage) | 带画面的卡：和正文并排的一间值班室，能拆信、点灯，不用引擎。布景和声音是附带文件，画面里的动作写进剧情（4.1.0 起） | 先 `pack`，「导入角色卡、世界书或预设」选打出来的 `.cicapack`，按「上灯塔」 |
 | [templates/plugin-panel](templates/plugin-panel) | 一个插件：脚本加右栏面板，数这段对话聊了几回合 | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json` |
 | [templates/plugin-library](templates/plugin-library) | 一个插件：点一下装好一张卡、一本世界书、一个人设、一个预设，能改，也能整套收回 | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json` |
 | [templates/plugin-sim-board](templates/plugin-sim-board) | 一个插件：把模拟经营的盘面换成一页账本，能完整玩一天 | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json`，开一张有模拟经营的卡 |
+| [templates/plugin-prepare](templates/plugin-prepare) | 发送前等待资料模型，补充本轮参考（4.1.0 起，额外调用可能计费）。不是改写请求的短钩子，也不在后台跑 | `node tools/cica-workshop.mjs new plugin-prepare scene`，检查后打包，见[教程](tutorial/05-插件.md#prepare) |
 | [templates/plugin-transport](templates/plugin-transport) | 一个插件：发给模型前给这一轮加一句要求，存下前去掉一个标签（请求钩子） | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json` |
 | [templates/plugin-recall](templates/plugin-recall) | 一个插件：这一轮提到了还没兑现的约定，就让模型先想起它（挑记忆，4.0.1 起） | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json` |
 | [templates/plugin-background](templates/plugin-background) | 一个插件：每 5 轮在后台把新的剧情记成一两句话，面板里列出来（后台任务，4.0.1 起） | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json` |

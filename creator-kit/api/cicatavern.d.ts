@@ -1,4 +1,4 @@
-// 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.1 的代码生成，不要手改。
+// 由 scripts/creator-kit.mjs build 按 CicaTavern 4.1.0 的代码生成，不要手改。
 // CicaTavern 对象的类型声明：在编辑器里写插件和卡时有补全和提示，参数写错会标出来。可选，不用它一样能写。
 // 用法见 tutorial/05-插件.md「编辑器里的补全和提示」。旧版应用里没有的接口，看说明里的 @since。
 
@@ -55,7 +55,7 @@ declare namespace Cica {
      */
     spar(name: string, options?: SparOptions | null): Promise<SparResult>
     /**
-     * 卡自己的一张图的地址，没有就是空字符串。ask 是 { sprite, expression?, outfit? }、{ scene }、{ cg, index? }、{ image }、{ avatar: true } 之一；只给一个字符串时先找人物的立绘、再找场景。expression 也可以是自己加的表情或动作的名字；和 outfit 一起写时，那套衣服有这个表情的图就给那张（4.0.0 起）。卡有几种画风时，立绘和 CG 按这一条消息上的画风给（这种画风没有的退回默认那张）
+     * 卡自己的一张图或一个附带文件的地址，没有就是空字符串。ask 是 { sprite, expression?, outfit? }、{ scene }、{ cg, index? }、{ image }、{ file }、{ avatar: true } 之一；只给一个字符串时先找人物的立绘、再找场景。expression 也可以是自己加的表情或动作的名字；和 outfit 一起写时，那套衣服有这个表情的图就给那张（4.0.0 起）。卡有几种画风时，立绘和 CG 按这一条消息上的画风给（这种画风没有的退回默认那张）。要当 WebGL 贴图，或者要在画布上读像素：先写 image.crossOrigin = 'anonymous'，再设 src（4.1.0 起，更早的版本只能显示）。{ file: '名字' } 是文件包里的附带文件（4.1.0 起，模型、动作、声音、字体、表格都行），用 fetch 读，声音和视频也能直接放进 audio、video；地址只在这一次打开里有效，不要存起来
      *
      * 只有卡能用
      *
@@ -64,7 +64,7 @@ declare namespace Cica {
      */
     assetUrl(ask?: string | AssetAsk | null): string
     /**
-     * 卡的全部图，按人物、场景、CG、界面图列出地址，给人物志、地图、CG 画廊用；有自己加的表情和动作的人物多一项 moods（id、name、kind、url），画过表情的衣服多 expressions 和 moods（4.0.0 起）；卡有几种画风时 style 是这一条消息上整体用的画风 id，styles 是卡的画风（id、name、note、samples 例图地址），立绘和 CG 都按这条消息上的画风给
+     * 卡的全部图，按人物、场景、CG、界面图列出地址，给人物志、地图、CG 画廊用；有自己加的表情和动作的人物多一项 moods（id、name、kind、url），画过表情的衣服多 expressions 和 moods（4.0.0 起）；卡有几种画风时 style 是这一条消息上整体用的画风 id，styles 是卡的画风（id、name、note、samples 例图地址），立绘和 CG 都按这条消息上的画风给。卡有附带文件时多一项 files（name、type、size、url，4.1.0 起）
      *
      * 只有卡能用
      * @since 2.9.1
@@ -135,6 +135,7 @@ declare namespace Cica {
     page: Page
     vn: Vn
     voice: Voice
+    sendPipeline: SendPipeline
     model: Model
     chat: Chat
     memory: Memory
@@ -339,34 +340,34 @@ declare namespace Cica {
 
   interface ScriptWindow {
     /**
-     * 打开这个插件自己的脚本窗（脚本、面板、设置页里都能调）。size 是 'big'（默认）、'docked'（右下角小窗）或 'full'（盖住整个应用，没画到的地方透明，只适合自己画满整个窗口的界面，比如游戏画面）。玩家点 × 收起过这个窗口时，要玩家刚在这个插件的任一框架里点过才打开，并且从此不再算收起；没点过就不弹，只让屏幕边上的标签亮一下，返回 { ok: false, reason: 'dismissed' }，可以提示玩家「点一下打开」。没收起过的照开。脚本还什么都没画时，5 秒内画出来就按 size 打开（返回时 mode 还是 'away'）。面板和设置页调用时，插件有几段页面脚本就打开第一段的窗口
+     * 打开自己的脚本窗。size 是 'big'（默认）、'docked'（右下角小窗）、'split'（4.1.0 起，和正文并排：宽的在左边，窄的在上面，正文照样能读能打字；视觉小说里先用小窗，退出后回到并排）或 'full'（盖住整个应用，没画到的地方透明，只适合自己画满整个窗口的界面，比如游戏画面）。玩家收起过这个窗口时，要玩家刚点过（按脚本的按钮、点脚本画的东西、点这个插件的任一框架）才打开，并且从此不再算收起；没点过就不弹，只让屏幕边上的标签亮一下，返回 { ok: false, reason: 'dismissed' }，可以提示玩家「点一下打开」。没收起过的照开。脚本还什么都没画时，5 秒内画出来就按 size 打开（返回时 mode 还是 'away'），所以先画一句「正在加载」再调。插件的脚本、面板、设置页里都能调，插件有几段页面脚本时，面板和设置页打开的是第一段的窗口。卡、预设和全局脚本 4.1.0 起能用，要在脚本的窗口里调；消息里的界面没有自己的脚本窗，返回 'no-script'，要打开就发脚本的按钮事件：eventEmit(getButtonEvent('按钮名'))
      *
-     * 只有插件能用；要不要玩家刚点过：玩家收起过才要
+     * 卡和插件都能用；要不要玩家刚点过：玩家收起过才要
      *
-     * 失败时：不抛错：玩家收起过又没点过 reason 是 'dismissed'；没有打开的对话 'no-chat'；插件没有在页面上跑的脚本 'no-script'
+     * 失败时：不抛错：玩家收起过又没点过 reason 是 'dismissed'；没有打开的对话 'no-chat'；没有在页面上跑的脚本，或者 4.0.x 上由卡、预设、全局脚本调用 'no-script'
      * @since 4.0.0
      */
     open(options?: ScriptWindowOptions | null): Promise<ScriptWindowResult>
     /**
-     * 插件自己收起脚本窗：不算玩家收起，输入框上方的按钮和 scriptWindow.open 照常能打开。收起后脚本的界面不变时窗口不会自己回来；清空再画才会
+     * 自己收起脚本窗：不算玩家收起，输入框上方的按钮和 scriptWindow.open 照常能打开。收起后脚本的界面不变时窗口不会自己回来；清空再画才会。卡、预设和全局脚本 4.1.0 起能用
      *
-     * 只有插件能用
+     * 卡和插件都能用
      *
      * 失败时：不会失败
      * @since 4.0.0
      */
     close(): Promise<ScriptWindowResult>
     /**
-     * 脚本窗现在怎么显示：away 收着，docked 右下角小窗，big 大窗口，full 盖住整个应用。面板和设置页刚载入的一瞬间可能还是 'away'，以 onChange 为准
+     * 脚本窗现在怎么显示：away 收着，docked 右下角小窗，big 大窗口，split 和正文并排（4.1.0 起），full 盖住整个应用。插件的面板和设置页刚载入的一瞬间可能还是 'away'，以 onChange 为准。卡、预设和全局脚本 4.1.0 起在自己的脚本窗里有，消息里的界面一直是 'away'
      *
-     * 只有插件能用
+     * 卡和插件都能用
      * @since 4.0.0
      */
     mode(): ScriptWindowMode
     /**
-     * 脚本窗的显示变了就调用 fn({ mode, by })：by 是 'player'（玩家点收起、按 Esc、缩小、放大、点边上的标签、按输入框上方的按钮）、'plugin'（这个插件自己 open、close）或 'app'（脚本画了或清空了界面、换了对话、别的窗口顶替了它）。收到 away 时把自己的界面状态清掉，下次再画应用一定看得到；返回的函数用来停止
+     * 脚本窗的显示变了就调用 fn({ mode, by })：by 是 'player'（玩家点收起、按 Esc、缩小、放大、点边上的标签、按输入框上方的按钮）、'plugin'（这个插件自己 open、close）、'script'（卡、预设、全局脚本自己 open、close，4.1.0 起）或 'app'（脚本画了或清空了界面、换了对话、别的窗口顶替了它或盖住了整个应用）。收到 away 时停掉动画和声音，再显示时接着画；只在显示方式变了时通知，大小变了听网页自己的 resize。返回的函数用来停止
      *
-     * 只有插件能用
+     * 卡和插件都能用
      * @since 4.0.0
      */
     onChange(fn: (change: ScriptWindowChange) => void): Stop
@@ -534,7 +535,7 @@ declare namespace Cica {
 
   // ─── 卡的图 ───
 
-  /** 卡的一张图。写了好几种时只认一种，先后是 asset、avatar、sprite、scene、cg、image、foe、skill、name */
+  /** 卡的一张图。写了好几种时只认一种，先后是 asset、file、avatar、sprite、scene、cg、image、foe、skill、name */
   interface AssetAsk {
     /** true 是卡的头像 */
     avatar?: boolean
@@ -556,6 +557,8 @@ declare namespace Cica {
     foe?: string | null
     /** 游戏规则里一个技能的名字（技能特写） */
     skill?: string | null
+    /** 一个附带文件的名字，要完全一样：assetIndex().files 里的 name（4.1.0 起） */
+    file?: string | null
     /** 素材包里一个文件的名字，要下载到本机了才有：assetIndex().cached 里的 name */
     asset?: string | null
     /** 和 sprite 一样，两个都写时用 sprite */
@@ -564,7 +567,7 @@ declare namespace Cica {
     name?: string | null
   }
 
-  /** 卡的全部图；地址都能直接放进 img 的 src */
+  /** 卡的全部图和附带文件；图的地址都能直接放进 img 的 src，文件用 fetch 读 */
   interface AssetIndex {
     /** 没有头像是空字符串 */
     avatar: string
@@ -577,6 +580,8 @@ declare namespace Cica {
     cgs: AssetCg[]
     /** 界面图 */
     images: AssetPicture[]
+    /** 文件包里的附带文件；没有时没有这一项（4.1.0 起） */
+    files?: (AssetFile & { size: number })[]
     /** 卡的素材包里下载到本机的文件；没有时没有这一项 */
     cached?: AssetFile[]
     /** 游戏规则里的敌人、魔宠和形态的图 */
@@ -1240,12 +1245,12 @@ declare namespace Cica {
   type PanelDone = boolean | undefined
 
   interface ScriptWindowOptions {
-    /** big 大窗口（默认），docked 右下角小窗，full 盖住整个应用 */
-    size?: 'big' | 'docked' | 'full'
+    /** big 大窗口（默认），docked 右下角小窗，split 和正文并排（4.1.0 起），full 盖住整个应用 */
+    size?: 'big' | 'docked' | 'split' | 'full'
   }
 
-  /** away 是收着 */
-  type ScriptWindowMode = 'away' | 'docked' | 'big' | 'full'
+  /** away 是收着；split 是和正文并排，4.1.0 起 */
+  type ScriptWindowMode = 'away' | 'docked' | 'big' | 'split' | 'full'
 
   interface ScriptWindowResult {
     ok: boolean
@@ -1256,8 +1261,8 @@ declare namespace Cica {
 
   interface ScriptWindowChange {
     mode: ScriptWindowMode
-    /** 谁改的 */
-    by: 'player' | 'plugin' | 'app'
+    /** 谁改的：plugin 是插件自己，script 是卡、预设、全局脚本自己（4.1.0 起） */
+    by: 'player' | 'plugin' | 'script' | 'app'
   }
 
   interface PageOpenResult {
@@ -1323,7 +1328,59 @@ declare namespace Cica {
 
   // ─── 调模型 ───
 
+  interface SendPipeline {
+    /**
+     * 玩家普通发送时，扩展改字之后，按 priority 由小到大依次调用 prepare({ chatId, turnId, input, messages, signal, reportProgress })。historyLimit 默认 12，0–50 条；reportProgress(current, total) 只显示数字。返回 { context: 临时参考文字 } 或 null，可异步。建议在插件常驻脚本登记；只支持无持久会话的 API 正文模型。调用模型还要声明 model 并把 signal 传给 generate。返回注销函数
+     *
+     * 只有插件能用；插件要声明 `prepare`
+     *
+     * 失败时：参数不合法抛错；玩家拒绝、失败或超时跳过，不改输入
+     * @since 4.1.0
+     */
+    register(options: {
+      id: string
+      /** 默认 0，小的先执行 */
+      priority?: number
+      /** 1–120000 毫秒，默认 30000 */
+      timeoutMs?: number
+      /** 最近可见消息条数，0–50，默认 12 */
+      historyLimit?: number
+      prepare(turn: Preparation): ReferenceData | null | Promise<ReferenceData | null>
+    }): Stop
+  }
+
+  interface Preparation {
+    readonly chatId: string
+    readonly turnId: string
+    readonly input: string
+    /** 目标分支的最近可见消息（默认 12 条），不含本次输入 */
+    readonly messages: readonly { readonly role: 'user' | 'assistant'; readonly text: string }[]
+    readonly signal: AbortSignal
+    reportProgress(current: number, total: number): void
+    reportProgress(progress: { current: number; total: number }): void
+  }
+
+  interface ReferenceData { context: string }
+
   interface Model {
+    /**
+     * 只查本页自己的本地额度，不询问授权，不调用模型，不是供应商余额。limit 为每 windowMs 毫秒最多几次，remaining 为剩余次数，concurrency 为并发上限，inFlight 已发出，queued 在等待。resetInMs 是最早一笔额度释放还需的毫秒（无记录为 0），nextInMs 是当前有空位还需的毫秒（并发满或等候前序核对时可能为 null、可用为 0，不预留）。queueSupported 为 true 才可传 queue:true。后台任务没有此方法
+     *
+     * 卡和插件都能用；插件要声明 `model`
+     *
+     * 失败时：undeclared、not-allowed、unavailable
+     * @since 4.1.0
+     */
+    quota(): Promise<ModelQuota>
+    /**
+     * 只估算本次请求在酒馆内的输出上限，不发模型请求。与 generate 使用同样的选择和上限；上游真实上限未知。普通框架、独立悬浮页和原生扩展可用
+     *
+     * 卡和插件都能用；插件要声明 `model`
+     *
+     * 失败时：no-model（未就绪）、invalid（参数不合法）、undeclared、unavailable、no-chat
+     * @since 4.1.0
+     */
+    budget(options?: { model?: ModelId; maxTokens?: number }): Promise<{ model: ModelId; maxTokens: number; upstreamMaxTokens: null }>
     /**
      * 能用哪几个模型：id 是 'chat'（这段对话的模型）、'helper'（玩家选的辅助模型）、'own'（玩家给这个插件单独选的，只有插件有）；label 是模型的名字，ready 为 false 就是没选或用不了。看不到供应商、地址和密钥
      *
@@ -1343,16 +1400,16 @@ declare namespace Cica {
      */
     pick(): Promise<PickedModel | null>
     /**
-     * 调一次模型，内容不进对话。context 是 'chat'（默认，带角色卡、世界书和剧情）或 'none'（只发 system 和 prompt）；model 是 model.list 里的 id，默认 'chat'；maxTokens 不写是 32000（玩家在供应商里填的「最大输出 token」更大就按玩家的，更小也按玩家的），最多 65536。思考也算在里面。4.0.x 默认 8192，最多 32768。onText(目前为止的全文) 边写边调用。cut 为 true 是写到上限被截断；usage 是 { input, output }。回复正在写时也能调。每个插件（或卡）同时 2 次、每分钟 10 次，各算各的
+     * 调一次模型，内容不进对话。普通框架从 4.1.0 起可传 AbortSignal 取消，也可传 queue:true 按调用方先到先等空位（悬浮页和后台任务不支持排队）。默认不排队。等待不扣次数，失败不重试。准备阶段要传当轮 signal，等待也算超时。context 是 'chat'（默认，带角色卡、世界书和剧情）或 'none'（只发 system 和 prompt）；model 是 model.list 里的 id，默认 'chat'；maxTokens 不写是 32000（玩家在供应商里填的「最大输出 token」更大就按玩家的，更小也按玩家的），最多 65536。思考也算在里面。4.0.x 默认 8192，最多 32768。onText(目前为止的全文) 边写边调用。cut 为 true 是写到上限被截断；usage 是 { input, output }。回复正在写时也能调。每个插件（或卡）同时 2 次、每分钟 10 次，各算各的
      *
      * 卡和插件都能用；插件要声明 `model`
      *
-     * 失败时：看 error.code：no-model（选的那个没有，不会改用别的）、not-allowed（玩家没允许）、busy、too-many、stopped、invalid、chat-changed、failed
+     * 失败时：看 error.code：no-model（选的那个没有，不会改用别的）、not-allowed（玩家没允许）、busy、too-many、stopped、invalid、chat-changed、model-changed（排队期间更换模型）、failed
      * @since 4.0.0
      */
     generate(options: GenerateOptions): Promise<GenerateResult>
     /**
-     * 停下自己用 model.generate 发出的调用，写 id 只停那一个；返回停了几个
+     * 停下自己的 model.generate 调用（包括排队的），写 id 只停那一个；返回停了几个
      *
      * 卡和插件都能用；插件要声明 `model`
      *
@@ -1378,6 +1435,18 @@ declare namespace Cica {
     label: string
   }
 
+  interface ModelQuota {
+    limit: number
+    windowMs: number
+    remaining: number
+    concurrency: number
+    inFlight: number
+    queued: number
+    resetInMs: number
+    nextInMs: number | null
+    queueSupported: boolean
+  }
+
   interface GenerateOptions {
     /** 不能是空的 */
     prompt: string
@@ -1387,7 +1456,11 @@ declare namespace Cica {
     context?: 'chat' | 'none'
     /** 默认 chat；选的那个没有时报 no-model，不会换成别的 */
     model?: ModelId
-    /** 最多写多少 Token，1 到 32768 的整数，默认 8192 */
+    /** 4.1.0 普通框架：等本地空位，不重试。默认 false。先查 quota().queueSupported。 */
+    queue?: boolean
+    /** 普通框架 4.1.0 起支持取消；准备阶段请传入该轮 signal */
+    signal?: AbortSignal
+    /** 最多写多少 Token，4.1.0 起 1 到 65536，4.0.x 最多 32768、默认 8192 */
     maxTokens?: number
     /** 边写边调用，text 是到目前为止的全文；悬浮页和后台任务里不调用 */
     onText?: ((text: string) => void) | null
@@ -1418,7 +1491,7 @@ declare namespace Cica {
      */
     info(): Promise<ChatInfo>
     /**
-     * 读当前分支的整段对话，一次最多 100 楼（合计约 30 万字）；from 是从第几楼读起，负数从末尾数；next 是下一页的 from，读完是 null。每楼 { messageId, nodeId, role, text, hidden, version, versions }
+     * 读当前分支的整段对话，一次最多 100 楼（合计约 30 万字）；from 是从第几楼读起，负数从末尾数；next 是下一页的 from，读完是 null。每楼 { messageId, nodeId, role, text, hidden, version, versions }。玩家那一楼做过检定时多一项 check { roll, stat, modifier, total, dc, tier }（4.1.0 起），是已经存下的结果，拿来重放骰子，不要再掷
      *
      * 卡和插件都能用；插件要声明 `history`
      *
@@ -1426,6 +1499,15 @@ declare namespace Cica {
      * @since 4.0.0
      */
     messages(options?: MessagesOptions): Promise<MessagesPage>
+    /**
+     * 自己用 injectPrompts 放进这段对话的提示词，只有编号，没有内容。waiting 是玩家接着最新一楼说话时会带上的：[{ id, once, withMessage }]。sent 是当前分支上随玩家的消息发出去过的：[{ nodeId, id }]，从早到晚，nodeId 是玩家那一楼；只有放的时候写了 withMessage: true 的才记。换分支、删消息、编辑重发以后重新读一次，就知道玩家在这条线上做过什么
+     *
+     * 卡和插件都能用；插件要声明 `inject`
+     *
+     * 失败时：看 error.code：no-chat、undeclared、unavailable
+     * @since 4.1.0
+     */
+    injections(): Promise<OwnInjections>
     /**
      * 给最新的回复加一个版本并翻到它：变量和游戏照原来那版，原来那版还在，玩家左右翻就能换回。写 nodeId（开始时最新回复的）就只在它还是最新一楼、还显示着时才加。4.0.1 起，最新一楼只有思考、没有正文时，放进去的就是这一轮的正文，变量和游戏按它算
      *
@@ -1498,6 +1580,25 @@ declare namespace Cica {
     version: number
     /** 一共几版 */
     versions: number
+    /** 玩家这一楼做过的检定，已经存下的结果；没做过时没有这一项（4.1.0 起） */
+    check?: {
+      /** 骰面 */
+      roll: number
+      stat: string
+      modifier: number
+      total: number
+      dc: number
+      /** crit 大成功，success 成功，close 付出代价，fail 失败 */
+      tier: 'crit' | 'success' | 'close' | 'fail'
+    }
+  }
+
+  /** 自己用 injectPrompts 放进这段对话的提示词 */
+  interface OwnInjections {
+    /** 还没发的；once 只跟下一轮，withMessage 算玩家下一条消息的一部分 */
+    waiting: { id: string; once: boolean; withMessage: boolean }[]
+    /** 当前分支上算作玩家消息的一部分发出去过的，从早到晚；nodeId 是玩家那一楼 */
+    sent: { nodeId: string; id: string }[]
   }
 
   interface AddVersionOptions {
@@ -1983,6 +2084,7 @@ declare namespace Cica {
     'generation.stream': GenerationStreamEvent
     'generation.end': GenerationEndEvent
     'chat.branch': ChatBranchEvent
+    'injection.removed': InjectionRemovedEvent
     'message.added': MessageAddedEvent
     'message.edited': MessageEditedEvent
     'message.removed': MessageRemovedEvent
@@ -2058,6 +2160,13 @@ declare namespace Cica {
 
   interface MessageRemovedEvent extends FloorEvent {
     kind: 'message.removed'
+  }
+
+  /** 玩家在输入框上方点掉了你放的、还没发的动作；只发给放它的那张卡或插件（4.1.0 起） */
+  interface InjectionRemovedEvent extends EventBase {
+    kind: 'injection.removed'
+    chatId: string
+    ids: string[]
   }
 
   interface PanelChangeEvent extends EventBase {

@@ -114,7 +114,7 @@ const TEMPLATES = [
     name: t`硅基流动`, api: 'openai-completions', baseURL: 'https://api.siliconflow.cn/v1', apiKeyEnv: 'SILICONFLOW_API_KEY', proxy: 'direct',
     site: 'https://cloud.siliconflow.cn', keys: 'https://cloud.siliconflow.cn/account/ak',
     models: [{ id: 'deepseek-ai/DeepSeek-V4-Flash' }, { id: 'Qwen/Qwen3.6-35B-A3B' }],
-    note: t`国内直连，密钥在 cloud.siliconflow.cn 创建，模型 ID 写成「厂商/模型」。也能在「配图与朗读 → 朗读来源 → 供应商的朗读接口」里选它朗读（FunAudioLLM/CosyVoice2-0.5B）。`,
+    note: t`国内直连，密钥在 cloud.siliconflow.cn 创建，模型 ID 写成「厂商/模型」。也能在「配图与声音 → 朗读来源 → 供应商的朗读接口」里选它朗读（FunAudioLLM/CosyVoice2-0.5B）。`,
   },
   {
     name: t`火山方舟 Agent Plan`, api: 'openai-responses', baseURL: 'https://ark.cn-beijing.volces.com/api/plan/v3', apiKeyEnv: 'ARK_API_KEY', proxy: 'direct',

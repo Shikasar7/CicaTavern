@@ -162,6 +162,18 @@ export function initExtensions(deps) {
         })
         return () => { for (const off of offs) off() }
       },
+      sendPipeline: {
+        register(options) {
+          const off = deps.sendPipeline.register(one, () => running.get(one.id) === one, options)
+          return hold(() => {}, off)
+        },
+      },
+      model: {
+        list: () => deps.sendPipeline.list(one),
+        quota: () => deps.sendPipeline.quota(one),
+        budget: options => deps.sendPipeline.budget(one, options),
+        generate: options => deps.sendPipeline.generate(one, options),
+      },
       beforeSend: fn => addTo(one.before, { fn: needsFunction(fn, 'ctx.beforeSend') }),
       onRender(fn) {
         const handler = { fn: needsFunction(fn, 'ctx.onRender'), seen: new WeakSet() }
@@ -650,6 +662,7 @@ export function initExtensions(deps) {
     stream,
     chatOpened: chat => tell('chat.open', { chatId: chat?.id ?? null, cardId: chat?.cardId ?? null }),
     drawn, beforeSend, entries,
+    remindBeforeSend: () => waiting?.say(),
     get asksBeforeSend() { return [...running.values()].some(one => one.before.size) },
     /** Whose code an error came from, by the addresses in its stack; noted on its row. '' when nobody's. */
     blame(error) {

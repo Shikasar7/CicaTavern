@@ -150,16 +150,18 @@ function bootstrap(apiVersion, hasMember, themeVars, plainNames, eventKinds, not
     settingsPage: { open: () => page('pluginSettings') },
     page: { open: () => page('pluginPage', { action: 'open' }), close: () => page('pluginPage', { action: 'close' }) },
     scriptWindow: {
-      open: options => page('pluginWindow', { action: 'open', size: options && typeof options.size === 'string' ? options.size : 'big' }),
-      close: () => page('pluginWindow', { action: 'close' }),
+      open: options => page('scriptWindow', { action: 'open', size: options && typeof options.size === 'string' ? options.size : 'big' }),
+      close: () => page('scriptWindow', { action: 'close' }),
     },
     // An overlay hears a call's text whole at the end only: no onText here.
     model: {
+      quota: () => app('model.quota'),
+      budget: ({ model, maxTokens } = {}) => app('model.budget', { model, maxTokens }),
       list: () => app('model.list'), pick: () => app('model.pick'), stop: id => app('model.stop', { id: id === undefined ? '' : String(id) }),
       generate: ({ onText, id, ...options } = {}) => app('model.generate', { ...options, id: String(id ?? '') || 'o-' + Date.now().toString(36) + '-' + ++modelCalls }),
     },
     chat: {
-      info: () => app('chat.info'), messages: ({ from, limit } = {}) => app('chat.messages', { from, limit }),
+      info: () => app('chat.info'), messages: ({ from, limit } = {}) => app('chat.messages', { from, limit }), injections: () => app('chat.injections'),
       addVersion: (text, { nodeId } = {}) => app('chat.addVersion', { text: String(text ?? ''), nodeId }), showVersion: nodeId => app('chat.showVersion', { nodeId }),
     },
     context: { usage: () => page('pluginRead', { what: 'usage' }), archive: () => page('pluginRead', { what: 'archive' }), onCompaction: fn => notices('context', fn) },
@@ -198,7 +200,7 @@ const PAGE_OPS = {
   pluginPost: {}, pluginsList: {}, pluginsEmit: {}, pluginsAsk: {}, voiceSpeak: {}, voiceStop: {},
   simAct: {}, switchHero: {}, openSlab: { opens: 'app' }, spar: { opens: 'app', when: args => args.practice === true },
   appApi: { opens: 'app', when: args => args.method === 'model.pick' }, pluginRead: { chat: true }, vnState: { chat: true }, pluginStorage: { chat: true },
-  pluginPanel: { opens: 'panel' }, pluginPage: { opens: 'page' }, pluginSettings: { opens: 'settings' }, pluginWindow: { opens: 'script' },
+  pluginPanel: { opens: 'panel' }, pluginPage: { opens: 'page' }, pluginSettings: { opens: 'settings' }, scriptWindow: { opens: 'script' },
 }
 // CicaTavern.presets, .personas, .characters, .books: an overlay has none of Tavern Helper's functions.
 const LIBRARY_METHODS = [...LIBRARY_READS, ...LIBRARY_WRITES].filter(method => method.includes('.'))
@@ -467,7 +469,7 @@ export function initOverlays({ api, el, toast, plugins, current, pending, dock, 
       throw new Error('UNKNOWN_METHOD')
     }
 
-    const contextOf = (valid, clicked = false) => ({ frame: 'overlay-' + id, window: frame?.contentWindow ?? null, card: 'plugin:' + id, node: null, clicked, alive: valid })
+    const contextOf = (valid, clicked = false) => ({ overlay: true, frame: 'overlay-' + id, window: frame?.contentWindow ?? null, card: 'plugin:' + id, node: null, clicked, alive: valid })
     /** Asked of the page as the plugin's other frames ask it (PAGE_OPS). */
     async function pageOp(seq, op, given, valid) {
       const how = Object.prototype.hasOwnProperty.call(PAGE_OPS, op) ? PAGE_OPS[op] : null

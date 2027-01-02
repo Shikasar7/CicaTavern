@@ -1,6 +1,7 @@
 // SillyTavern regex scripts (card `extensions.regex_scripts`), shared by the
 // server (text sent to the model) and the web UI (text shown to the player).
 import { reasoningSource, reasoningSpans } from './basic.js'
+import { swift, swiftSource } from './lookbehind.js'
 
 // A chunk with any of these the page shows in a frame of its own, styles kept and its scripts run (web/render.js,
 // regex.js's trial). The workshop's scan (server/workshop/scan.mjs) counts the same text as code: one list for both.
@@ -357,7 +358,8 @@ export function patternOf(script, macros = t => t) {
   let source = script.findRegex
   if (script.substituteRegex === 1) source = macros(source)
   else if (script.substituteRegex === 2) source = source.replace(/\{\{[^}]+\}\}/g, m => escapeRegex(macros(m)))
-  return regexFromString(source)
+  const regex = regexFromString(source)
+  return regex && swift(regex)
 }
 
 // Closed by as many backticks as it opened with (render.js's FENCE).
@@ -444,6 +446,7 @@ const SOURCES = ${JSON.stringify(SOURCES)}
 const FENCED = ${FENCED}
 const effectOf = ${effectOf}
 const escapeRegex = ${escapeRegex}
+${swiftSource()}
 ${[regexFromString, appliesTo, patternOf, closedSpans, outOfThinking, applyScripts, regexTarget, thRegex].join('\n')}
 return { applyScripts, regexTarget, thRegex }
 })()`

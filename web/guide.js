@@ -4,6 +4,7 @@
 // the panel reads it again while one is being written. The plan is the chat's (chat.guide, its view from
 // server/guide-text.mjs guideView): taking, changing and ending it answer with the chat.
 import { t } from '/i18n.js'
+import { inputQuery } from '/finger.js'
 import { withFix } from '/manual-links.js'
 import { watchModels } from '/model-catalog.js'
 import { markdownHtml } from '/render.js'
@@ -19,7 +20,7 @@ const POLL_MS = 900
 const SPOT_KEY = 'cicatavern.guideDock'
 const SIZE_KEY = 'cicatavern.guideSize'
 // On a phone the keyboard's Enter key starts a new line (it has no Shift+Enter); the button sends.
-const touchKeyboard = matchMedia('(hover: none) and (pointer: coarse)')
+const touchKeyboard = inputQuery('(hover: none) and (pointer: coarse)')
 const phone = matchMedia('(max-width: 560px)')
 
 const ICON_COMPASS = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.2" /><path d="M12.9 7.1 11.2 11.2 7.1 12.9 8.8 8.8Z" /></svg>'

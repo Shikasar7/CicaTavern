@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { zipEntries } from '../web/shared/zip.js'
 import { createApp } from '../server/http.mjs'
 import { buildTool, FORBIDDEN, LICENSE_ID, templates, staleKitFiles } from '../scripts/creator-kit.mjs'
 import { schemas, writeSpec } from '../scripts/creator-kit-spec.mjs'
@@ -149,6 +150,15 @@ test('pack: a card folder with a picture → a 文件包 the app reads; a mod fo
   await checkCicapack(bytes)
   assert.equal(cardFileOfPack(bytes).name, 'card.png')
   assert.ok(packed.notes.some(note => note.includes('cicatavern-pack.json')), 'says it wrote the smallest manifest')
+
+  await mkdir(path.join(card, 'files'))
+  await writeFile(path.join(card, 'files', 'bell.bin'), 'ring')
+  await writeFile(path.join(card, 'files', 'private.txt'), 'notes')
+  await writeFile(path.join(card, 'cicatavern-pack.json'), json({ format: 'cicatavern-card-pack', version: 1, card: 'card.png', parts: ['files'], files: { 铃: 'bell.bin' } }))
+  const again = await report(file, ['pack', card])
+  assert.equal(again.code, 0, JSON.stringify(again.findings))
+  assert.deepEqual(zipEntries(await readFile(again.out)).map(one => one.name).filter(name => name.startsWith('files/')), ['files/bell.bin'])
+  assert.ok(again.notes.some(note => note.includes('没打进去') && note.includes('files/private.txt')))
 
   const mod = path.join(dir, 'pack', 'more-tea')
   await mkdir(mod, { recursive: true })

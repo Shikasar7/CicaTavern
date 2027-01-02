@@ -93,7 +93,7 @@ export async function openPlotDraft({ api, el, guard, toast, problemText = item 
   // Which model writes, and where it is picked.
   function modelLine(view) {
     if (!view.model) return null
-    const where = { forge: t`在创作页右上角换`, chat: t`在对话顶栏换`, helper: t`辅助模型，在「设置 → 配图与朗读」换`, default: t`默认模型，在「设置 → 模型」换` }[view.model.source]
+    const where = { forge: t`在创作页右上角换`, chat: t`在对话顶栏换`, helper: t`辅助模型，在「设置 → 配图与声音」换`, default: t`默认模型，在「设置 → 模型」换` }[view.model.source]
     return el('p', { class: 'plot-draft-model muted small', text: view.job ? t`用「${view.model.label}」写` : t`用「${view.model.label}」写（${where}）` })
   }
 

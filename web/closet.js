@@ -4,6 +4,7 @@
 // it is missed, outfits and moods are added and changed beside it (server/scenes.mjs), and drawing goes through the visual
 // novel's queue (web/vn.js enqueue), so the window stays usable meanwhile. Loaded when first opened (vn.js openCloset).
 import { t } from '/i18n.js'
+import { inputQuery } from '/finger.js'
 import { showHead } from '/game-look.js'
 import { ACTION_ICONS } from '/menu.js'
 import { OUTFITS } from '/media-roster.js'
@@ -720,7 +721,7 @@ export function initCloset(host) {
     parts.body.classList.add('editing')
     parts.panel.scrollTop = 0
     // A phone's keyboard would cover the form before it is seen.
-    if (matchMedia('(hover: hover) and (pointer: fine)').matches) form.querySelector('input[type="text"], textarea')?.focus({ preventScroll: true })
+    if (inputQuery('(hover: hover) and (pointer: fine)').matches) form.querySelector('input[type="text"], textarea')?.focus({ preventScroll: true })
   }
 
   const field = (text, input, hint = '') => el('label', {}, [el('span', { text }), input, hint ? el('span', { class: 'hint', text: hint }) : null])
@@ -1178,7 +1179,7 @@ export function initCloset(host) {
       if (ticket !== at.ticket || !dialog.open) return
       arts.set(cardId, view.artStyles ?? null)
       host.take(cardId, view)
-      // As 配图与朗读 tells of a saved cast (web/media.js): with 这张卡本身是谁, which takeRoster would leave as it was.
+      // As 配图与声音 tells of a saved cast (web/media.js): with 这张卡本身是谁, which takeRoster would leave as it was.
       document.dispatchEvent(new CustomEvent('cicatavern:card-media', { detail: { cardId, media } }))
     } catch (error) {
       if (ticket === at.ticket && dialog.open) dialog.close()

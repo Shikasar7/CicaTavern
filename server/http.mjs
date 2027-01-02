@@ -7,6 +7,7 @@ import { sendStaticCode } from './static-code.mjs'
 // the access token. Mutating requests must carry X-Agent-Tavern (a custom
 // header forces a CORS preflight we never approve).
 import { emitTurn } from './turn-events.mjs'
+import { replyActivity, replyReceipts } from './reply-activity.mjs'
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
@@ -20,7 +21,7 @@ import { asNextVersion, backfillEntryPositions, cardSummary, directCard, greetin
 import { scriptsOf, notePluginWrite, onPluginWriters, useWorkshopPlugins, useWorkshopRegex, workshopWriter, chatSummary, chatView as viewOfChat, selectNode, activePath, bodyDue, rebuildPrompt, importSillyTavern, booksForCard, presetFor, playerOf, chatPicks } from './chats.mjs'
 import { onSchemaProblem } from './schema.mjs'
 import { cardScriptsFor, onCardScriptProblem } from './card-scripts.mjs'
-import { dropInjections } from './injections.mjs'
+import { dropInjections, injectionsOf } from './injections.mjs'
 import { unpackedFileRefs, unpackedFileWords } from './file-refs.mjs'
 import { compareVersions } from './update/release.mjs'
 import { syncRoutes } from './routes/sync.mjs'
@@ -75,6 +76,7 @@ import { createBlockWords } from './blockwords.mjs'
 import { createScenes } from './scenes.mjs'
 import { createCardCgs } from './card-cgs.mjs'
 import { createCardImages } from './card-images.mjs'
+import { createCardFiles } from './card-files.mjs'
 import { createAvatarThumbs } from './avatar-thumb.mjs'
 import { createDrawHistory } from './draw-history.mjs'
 import { createSaves } from './saves.mjs'
@@ -84,7 +86,7 @@ import { createPromptLibrary } from './prompts.mjs'
 import { createGallery } from './gallery.mjs'
 import { createStorage } from './storage.mjs'
 import { createStickers } from './stickers.mjs'
-import { MAX_PACK, PACK_MANIFEST, createCardPacks } from './card-pack.mjs'
+import { MAX_PACK, PACK_MANIFEST, cleanParts, createCardPacks } from './card-pack.mjs'
 import { BACKUP_MANIFEST, backupName, createBackup } from './backup.mjs'
 import { cleanPassphrase } from './sealed.mjs'
 import { recoverChatRestores } from './chat-restore.mjs'
@@ -107,7 +109,9 @@ const pageScripts = list => (Array.isArray(list) ? withoutMarks(list) : list)
 import { chatPackage, savePackagePicture } from './transfer.mjs'
 import { forAnyWork, forStoriesOnly } from './story-session.mjs'
 import { createStore, defaultDataRoot, httpError, newId, PRIVACY_NOTICE, readJsonFile, writeJson } from './store.mjs'
-import { contextInfo } from './context.mjs'
+import { contextInfo, estimateTokens } from './context.mjs'
+import { createTag } from '../web/shared/i18n.js'
+import { promptRules } from '../web/shared/blockwords.js'
 import { canTidy, memorySelection } from './plugin-memory-model.mjs'
 import { addVersion, chatInfo, chatMessages, modelList, modelPlaces, pluginModels, refusal, versionsOf, versionToShow, withPluginModel, writeEntry } from './plugin-api.mjs'
 import { readOf, readTurns } from './plugin-reads.mjs'
@@ -146,6 +150,8 @@ import { worldbookRoutes } from './routes/worldbooks.mjs'
 import { backgroundRoutes } from './routes/background.mjs'
 import { createExtensions } from './extensions.mjs'
 import { extensionRoutes } from './routes/extensions.mjs'
+import { createAddons } from './addons.mjs'
+import { addonRoutes } from './routes/addons.mjs'
 import { appearanceRoutes } from './routes/appearance.mjs'
 import { presetRoutes } from './routes/presets.mjs'
 import { forgeRoutes } from './routes/forge.mjs'
@@ -428,9 +434,10 @@ function readCardUpload(body, packed = null) {
  *   root, feed, check, spawnSwitch...).
  * @param toolGuard - tests: where the file tools may go (tools/paths.mjs createGuard), instead of this computer's.
  * @param chatgpt - tests: { endpoints } in place of OpenAI's addresses (server/chatgpt/login.mjs OPENAI).
+ * @param addons - tests: { publicKey, platform } in place of the key 官方附加包 are signed with (server/addons.mjs).
  * @param workshop - tests: { sources } in place of the official 工坊 source (server/workshop/index.mjs).
  */
-export function createApp({ dataRoot, chatForm = 1, compressViews = true, compressStatic, proxy, onShutdown, boot = null, idleExitMs = 0, edition = 'personal', accessToken = null, update = {}, contentUpdates = null, toolGuard = null, workshop: workshopOptions = {}, sync: syncOptions = {}, chatgpt: chatgptOptions = {}, background: backgroundOptions = {}, compactMs = COMPACT_MS } = {}) {
+export function createApp({ dataRoot, chatForm = 1, compressViews = true, compressStatic, proxy, onShutdown, boot = null, idleExitMs = 0, edition = 'personal', accessToken = null, update = {}, contentUpdates = null, toolGuard = null, workshop: workshopOptions = {}, sync: syncOptions = {}, chatgpt: chatgptOptions = {}, addons: addonOptions = {}, background: backgroundOptions = {}, compactMs = COMPACT_MS, onReplyActivity = null } = {}) {
   const features = { ...featuresOf(edition), direct: true }
   const viewMode = req => {
     const requested = req.headers[SHARED_STATES_HEADER]
@@ -442,10 +449,13 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
   if (!subscriptionBackend) features.subscription = false
   // This install's own model backends (beside the subscription, in its folder): their providers join the saved ones.
   let localBackends = []
+  // 官方附加包 (addons.mjs): backends installed from a signed file, beside those.
+  let addons = null
+  const backendsNow = () => [...localBackends, ...(addons?.backends() ?? [])]
   const desktopChats = ['personal', 'desktop', 'release'].includes(edition) && ['win32', 'darwin', 'linux'].includes(process.platform)
   const store = createStore(dataRoot ?? defaultDataRoot(features.dataDir), {
     chatForm, summarizeChat: chatSummary, reuseOpening: typeof WeakRef === 'function', nativeChatReads: desktopChats,
-    subscription: features.subscription, lan: features.lan, localProviders: () => localBackends.flatMap(backend => backend.providers()),
+    subscription: features.subscription, lan: features.lan, localProviders: () => backendsNow().flatMap(backend => backend.providers()),
   })
   if (features.subscription && subscriptionBackend?.createLocalBackends) localBackends = subscriptionBackend.createLocalBackends({ store })
   // 设置 → 更多 → 错误日志.
@@ -569,6 +579,8 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
   const cardCgs = createCardCgs(store)
   // 界面图 (card-images.mjs): the card's own pictures by name, for its interface and the 游戏菜单's items.
   const cardImages = createCardImages(store)
+  // 附带文件 (card-files.mjs): what the card's scripts read by name, a model or a sound.
+  const cardFiles = createCardFiles(store)
   const views = {
     images: remoteMedia.images(cardImages.list), game: remoteMedia.game(rulebooks.read),
     cgs: remoteMedia.cgs(cardCgs.list), scenes: remoteMedia.scenes(scenes.list), sprites: remoteMedia.sprites(scenes.sprites),
@@ -594,7 +606,7 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
     await deleteChat(id)
     await turnKeep.forget(id)
     await background.forgetChat(id)
-    for (const backend of localBackends) await backend.forgetChat?.(id)
+    for (const backend of backendsNow()) await backend.forgetChat?.(id)
     for (const plugin of pluginsOf(await store.getGlobalScripts())) {
       await frameStorage.plugin(plugin.id, id, { op: 'forgetChat' }, { admin: true }).catch(error => {
         if (error.status !== 410) console.warn('Plugin storage cleanup failed', error.code ?? error.status)
@@ -734,7 +746,7 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
   let galleryExport = null
   // 导出角色卡 → 带上图片和设置 (card-pack.mjs): the zip built for a card, kept to be fetched; and a zip sent to be
   // imported, kept until the import that names it (one of each at a time, let go of when too old).
-  const cardPacks = createCardPacks(store, { rulebooks, simbooks, regex, look: lookPictures, cgs: cardCgs, images: cardImages, artStyles })
+  const cardPacks = createCardPacks(store, { rulebooks, simbooks, regex, look: lookPictures, cgs: cardCgs, images: cardImages, files: cardFiles, artStyles })
   let packExport = null
   let packUpload = null
   // 备份与换设备 (backup.mjs): the export ticked (fetched from GET /api/backup/exports/:token, written as it is sent),
@@ -915,12 +927,24 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
     ...backgroundOptions,
   })
   const writing = () => writingNow() || background.busy()
+  if (features.addons) {
+    addons = createAddons({
+      root: store.dirs.root, busy: writing, taken: async id => (await store.getProviders()).some(p => p.id === id && !p.local), changed: () => store.notify({ kind: 'models' }),
+      problem: (name, error) => diagnostics.record({ source: 'process', what: msg`附加包「${name}」`, message: String(error?.message ?? error), stack: error?.stack }).catch(() => {}),
+      give: () => ({
+        language: currentLanguage, createTag, httpError, estimateTokens, promptRules,
+        chatExists: id => store.getChat(id).then(() => true, error => error.status !== 404),
+        learnContext: heard => store.learnModelContext(heard),
+      }),
+      ...addonOptions,
+    })
+  }
   // 设置 → 更多 → 更新. A restart after an update starts the server the way this one was started.
   let listenArg
   const updater = createUpdater({
     features,
     proxy: () => isolation.proxy,
-    busy: writing,
+    busy: () => writing() || (addons?.busy() && 'addons'),
     onShutdown,
     dataRoot: store.dirs.root,
     // A server started from a console (no idle exit) comes back hidden, so it should still quit on its own.
@@ -1211,13 +1235,14 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
       views.game(card.id).catch(() => null),
       artStyles.read(card.id).catch(() => null),
     ])
-    const cached = await assetCache.index(card)
+    const [cached, files] = await Promise.all([assetCache.index(card), cardFiles.list(card.id)])
     const index = assetIndexOf({ roster: card.media?.roster ?? [], sprites: drawn.sprites, expressions: drawn.expressions, outfits: drawn.outfits, closet: drawn.closet, scenes: places.scenes ?? [], groups: cgs.groups ?? [], images, game, art })
-    return cached.length ? { ...index, cached } : index
+    return { ...index, ...(files.length ? { files } : {}), ...(cached.length ? { cached } : {}) }
   }
 
   // SillyTavern's request events, to the scripts on the page that sent the turn (page-request.mjs).
   const pageAsks = createPageAsks({ newId: () => randomUUID() })
+  const receipts = replyReceipts()
 
   /**
    * The plugin that writes the archive of a turn's automatic compaction, on the page that sent the turn
@@ -1235,13 +1260,18 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
     return { id: plugin.id, name: plugin.name, memory: plugin.uses.includes('memoryWrite'), ask: nodeId => ask({ nodeId }) }
   }
 
-  async function streamTurn(res, chatId, args, { shared = false, pageScripts = false, compactor = '' } = {}) {
+  async function streamTurn(res, chatId, args, { shared = false, pageScripts = false, compactor = '', replyTicket } = {}) {
+    let activity, finishReceipt
     const book = httpError(409, msg`这是读小说的对话，不能在这里写；想接着这个故事玩，可以照这部小说做一张卡`)
     const begin = chat => {
       if (isBookChat(chat)) throw book
+      if (chat && onReplyActivity) activity = replyActivity(onReplyActivity, chatId)
+      if (chat) finishReceipt = receipts.start(chatId, replyTicket)
       res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' })
     }
     const send = event => {
+      activity?.hear(event)
+      if (event.type === 'done') finishReceipt?.(event)
       // Other pages showing this chat say it is being written (and show the turn once it is saved).
       if (event.type === 'start') tellPages({ kind: 'chat', id: chatId, running: true })
       if (event.type === 'done' && shared === '2') {
@@ -1291,6 +1321,9 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
         await diagnostics.record({ source: 'turn', status: error.status ?? 500, message: localize(error.message), stack: error.status ? '' : error.stack, model: await turnModel(chatId), detail: error.detail }).catch(() => {})
       }
       await diagnostics.note({ what, detail: error.status === 499 ? msg`已停止` : msg`出错 ${error.status ?? 500}` }).catch(() => {})
+    } finally {
+      activity?.close()
+      finishReceipt?.()
     }
     res.end()
   }
@@ -1448,6 +1481,7 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
    */
   async function importCard(body, pack = null, { workshop = false } = {}) {
     const { card, avatar, raw = null, game = null, sim = null, coverArt = null } = readCardUpload(body, pack?.card)
+    await pack?.checkFiles?.()
     // The file it came from, by SHA-256, and the card as it was then: 工坊 says when that is a version it reviewed
     // (and stops saying so once the card is changed here). Not for a card out of a zip.
     const fileSha256 = !pack && typeof body.data === 'string' ? createHash('sha256').update(Buffer.from(body.data, 'base64')).digest('hex') : null
@@ -1509,6 +1543,7 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
       await scenes.inherit(previous.id, card.id)
       await cardCgs.inherit(previous.id, card.id)
       await cardImages.inherit(previous.id, card.id)
+      await cardFiles.inherit(previous.id, card.id)
       await artStyles.inherit(previous.id, card.id)
       await rulebooks.inherit(previous.id, card.id)
       await simbooks.inherit(previous.id, card.id)
@@ -1884,7 +1919,7 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
     // A workshop 文件包: its names must be read as written (strict), as its files.json was checked by them.
     const pack = await cardPacks.read(isDiskFile(data) ? data : Buffer.from(data), { strict: true })
     try {
-      const saved = await importCard({ filename: pack.card.filename, ...(replace ? { replace } : {}) }, { card: pack.card }, { workshop })
+      const saved = await importCard({ filename: pack.card.filename, ...(replace ? { replace } : {}) }, pack, { workshop })
       // Its 正则集 are the workshop file's (第七次复核 U3).
       await cardPacks.restore(saved.id, pack, { workshopPrint })
       return saved
@@ -1954,6 +1989,8 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
       return { name: 'mod.cicamod', data: draft.bytes, raw: modAsCard(cleanMod(draft.mod)), draft }
     }
     if (type === 'card') {
+      // The workshop's review looks at a card's code and pictures: nobody there would have seen what these hold.
+      if (parts.includes('files')) throw httpError(400, msg`附带文件暂时不能投到工坊：去掉这一项再发，或者把文件包直接发给对方`)
       if (parts.length) {
         const built = await cardPacks.build(id, parts, withRules => packedCardFile(id, withRules))
         const zip = await toCicapack(Buffer.concat(built.parts))
@@ -2358,12 +2395,19 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
     // (`plugin` null) or a plugin's. Held here again to what the plugin declared.
     // `check(chat)`: a background task's own look at the chat before it is written, in its lock (it throws, or not).
     ['POST', /^\/api\/chats\/([\w-]+)\/frame-api$/, frameApi = async ([id], body, _url, { check = null } = {}) => {
-      const need = { models: 'model', info: 'system', messages: 'history', addVersion: 'messages', showVersion: 'messages', memory: 'memoryWrite' }[body?.what]
+      const need = { models: 'model', budget: 'model', queueTarget: 'model', info: 'system', messages: 'history', injections: 'inject', addVersion: 'messages', showVersion: 'messages', memory: 'memoryWrite' }[body?.what]
       if (!need) throw refusal(400, 'Unknown request', 'invalid')
       const plugin = typeof body.plugin === 'string' ? await apiPlugin(body.plugin, need) : null
       const args = body.args && typeof body.args === 'object' ? body.args : {}
-      if (['models', 'info', 'messages'].includes(body.what)) {
+      if (body.what === 'queueTarget') {
+        return { value: await engine.queueTarget(id, { model:args.model, maxTokens:args.maxTokens, plugin:plugin?.id ?? null, waitingFor:{ tip:args.tip } }) }
+      }
+      if (body.what === 'budget') {
+        return { value: await engine.modelBudget(id, { model:args.model, maxTokens:args.maxTokens, plugin:plugin?.id ?? null }) }
+      }
+      if (['models', 'info', 'messages', 'injections'].includes(body.what)) {
         const chat = await store.getChat(id)
+        if (body.what === 'injections') return { value: injectionsOf(chat, activePath(chat), plugin ? `plugin:${plugin.id}` : String(args.from ?? '')) }
         if (body.what === 'messages') return { value: chatMessages(chat, { ...(args.from === undefined ? {} : { from: args.from }), ...(args.limit === undefined ? {} : { limit: args.limit }) }) }
         const [settings, providers, meta] = await Promise.all([store.getSettings(), store.getProviders(), store.getGlobalScripts()])
         const places = modelPlaces(chat, { settings, providers, own: plugin ? pluginModels(meta)[plugin.id] ?? null : null })
@@ -2632,7 +2676,7 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
       if (saved.proxy !== before) await network.apply(saved.proxy)
       return withStamp(saved, stamp)
     }],
-    ...cardPictureRoutes({ views, scenes, gallery, cardImages, cardCgs, stickers, media, drawHistory, store, lookPictures, oneAtATime, rulebooks }),
+    ...cardPictureRoutes({ views, scenes, gallery, cardImages, cardFiles, cardCgs, stickers, media, drawHistory, store, lookPictures, oneAtATime, rulebooks }),
     ...cardPlayRoutes({ views, rulebooks, simbooks, store, engine, music, saves, novelVn, notice, chatView, regex, picks, media, scenes, oneAtATime, pageScripts, KIND_OF }),
     ...chatRoutes({
       chatView, asAsked: (...args) => asAsked(...args), engine, store, rulebooks, media, artStyles, prompts, gallery, cardCgs, forge, writersOf,
@@ -2785,6 +2829,7 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
       }
     }],
     ...(extensions ? extensionRoutes(extensions) : []),
+    ...(addons ? addonRoutes(addons) : []),
     ['GET', /^\/api\/backup$/, () => backup.survey()],
     ['POST', /^\/api\/backup\/export$/, async (_, body) => {
       const token = randomBytes(12).toString('hex')
@@ -2911,6 +2956,9 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
 
     // `frameInfo=1`: what its card's frames read too (frame-info), from the same reading of a long chat's file.
     ['GET', /^\/api\/chats\/([\w-]+)$/, async ([id], _, url) => {
+      // Snapshot before the read: a save racing this request needs one more
+      // poll, not a completion paired with the previous view.
+      const receipt = receipts.forRead(id, url.searchParams.get('replyTicket'))
       const chat = await store.getChat(id, { preview: true })
       const viewing = span('chat.view')
       const view = chatView(chat)
@@ -2923,7 +2971,7 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
       const pluginWriters = (await store.getSettings()).pluginWriters ?? {}
       // A turn under way: the tags its start said, so a page coming back to it folds its thinking by them.
       const runningTags = engine.runningTags(id)
-      return { ...view, ...(chat.noticeEdited ? { noticeEdited: true } : {}), running: engine.isRunning(id), ...(runningTags.length ? { runningTags } : {}), ...tidyState(id), ...frameInfo, pluginWriters, pluginWritersStamp }
+      return { ...view, ...(chat.noticeEdited ? { noticeEdited: true } : {}), running: engine.isRunning(id), ...receipt, ...(runningTags.length ? { runningTags } : {}), ...tidyState(id), ...frameInfo, pluginWriters, pluginWritersStamp }
     }],
     // 导出文本 in the Android app: the page writes the file; the app fetches it from here into Downloads (saveDownload),
     // since its own saveFile marks every file as JSON. Kept a few minutes.
@@ -2992,13 +3040,13 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
   }
 
   // What a card frame reads its card's pictures with: its requests carry no cookie (an opaque origin).
-  // A key per card that opens that card's avatar, 立绘 and 表情, 场景, CG, 界面图 and the pictures of its 游戏规则 (foes, skills)
+  // A key per card that opens that card's avatar, 立绘 and 表情, 场景, CG, 界面图, 附带文件 and the pictures of its 游戏规则 (foes, skills)
   // (CicaTavern.assetUrl, web/shared/frame-assets.js),
   // and its 卡片界面代码 (frame-ui.js)
   // and nothing else; the access token never goes into a frame.
   const frameSecret = randomBytes(16)
   const avatarKey = cardId => createHmac('sha256', frameSecret).update(String(cardId)).digest('hex').slice(0, 32)
-  const FRAME_PICTURES = [/^\/api\/cards\/([\w-]+)\/(?:avatar|frame-ui\.js)$/, /^\/api\/(?:sprites|scenes|cgs|images|foes|skills|cached-assets)\/([\w-]+)\/[\w.-]+$/]
+  const FRAME_PICTURES = [/^\/api\/cards\/([\w-]+)\/(?:avatar|frame-ui\.js)$/, /^\/api\/(?:sprites|scenes|cgs|images|foes|skills|cached-assets|card-files)\/([\w-]+)\/[\w.-]+$/]
   const framePictureOf = pathname => FRAME_PICTURES.map(pattern => pattern.exec(pathname)?.[1]).find(Boolean) ?? null
 
   async function allow(req, res, url) {
@@ -3066,7 +3114,7 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
 
   const files = createFiles({
     exportedCard, store, sendJson, changes, assetCache, remoteMedia, sendPiece, NO_FRAMES, frameUiOf, avatarThumbs,
-    access: () => access, accessToken, features, scenes, cardCgs, lookPictures, cardImages, rulebooks, music, WEB_ROOT, readBody,
+    access: () => access, accessToken, features, scenes, cardCgs, lookPictures, cardImages, cardFiles, rulebooks, music, WEB_ROOT, readBody,
     saves, stickers, drawHistory, looks, palettes, themes, appearance, userAvatars, forge, media,
   })
   const drawing = createDrawing({ readBody, media, sendJson, asAsked, scenes, store, rulebooks, prompts, sendChatAnswer, viewMode, chatView, engine })
@@ -3130,10 +3178,25 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
       res.writeHead(200, { 'content-type': type, 'cache-control': type.startsWith('font/') ? 'max-age=2592000' : 'no-cache' })
       return res.end(body)
     }
+    // A card's own picture asked for with its card's key may be read by that card's frame, not only shown: a texture, a
+    // canvas's pixels (crossOrigin = 'anonymous'; the frame's origin is opaque). Not its code, nor the card's whole file.
+    if (req.method === 'GET' && url.searchParams.has('fk') && !url.searchParams.has('whole') && !url.pathname.endsWith('/frame-ui.js')) {
+      const owner = framePictureOf(url.pathname)
+      if (owner && tokensEqual(url.searchParams.get('fk'), avatarKey(owner))) res.setHeader('access-control-allow-origin', '*')
+    }
     // Pictures, sounds and other files, by their addresses (routes/files.mjs).
     const filesSaid = await files(url, req, res)
     if (filesSaid !== NOT_HERE) return filesSaid
 
+    // 附带文件 put in from the card's window, its bytes as they are: PUT /api/cards/:id/files?name=…&ext=glb.
+    const cardFile = /^\/api\/cards\/([\w-]+)\/files$/.exec(url.pathname)
+    if (req.method === 'PUT' && cardFile) {
+      if (req.headers['x-agent-tavern'] !== '1') {
+        res.logFailures = false
+        return sendJson(res, 403, { error: msg`缺少请求头` })
+      }
+      return sendJson(res, 200, { files: await cardFiles.put(cardFile[1], url.searchParams.get('name') ?? '', url.searchParams.get('ext') ?? '', req, Number(req.headers['content-length']) || 0) })
+    }
     // A zip to import, sent as it is (not as JSON: half a gigabyte would not fit a string). → what /api/cards/inspect
     // says of its card, and the token to import it by ({ pack } to /api/cards/import).
     if (req.method === 'POST' && url.pathname === '/api/card-packs') {
@@ -3190,7 +3253,15 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
       const { card } = readCardUpload({}, pack.card)
       keep(pack)
       const brings = kind === 'charx' ? { faces: Object.keys(pack.charx.faces).length, scenes: pack.charx.backgrounds.length, left: pack.charx.left } : null
-      return sendJson(res, 200, { pack: token, kind, name: card.name, previous: previousOf(card), parts: pack.manifest?.parts ?? [], ...(brings ? { brings } : {}) })
+      const previous = previousOf(card)
+      const replaces = []
+      if (previous && kind === 'cica') {
+        const parts = cleanParts(pack.manifest.parts)
+        if (parts.includes('files') && (await cardFiles.list(previous.id)).length) replaces.push('files')
+        const images = pack.manifest.images
+        if (parts.includes('images') && images && typeof images === 'object' && !Array.isArray(images) && Object.keys(await cardImages.list(previous.id)).length) replaces.push('images')
+      }
+      return sendJson(res, 200, { pack: token, kind, name: card.name, previous, parts: pack.manifest?.parts ?? [], replaces, ...(brings ? { brings } : {}) })
     }
 
     // 从文件装 mod (plans/35 第三节 1): a .cicamod sent as it is, put on the card it names (workshop/index.mjs
@@ -3629,7 +3700,7 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
         if (body.ask && typeof body.ask === 'object') {
           const plugin = typeof body.plugin === 'string' ? await apiPlugin(body.plugin, 'model') : null
           const { prompt, system, context, model, maxTokens } = body.ask
-          const answer = await engine.hostGenerate(framed[1], { prompt, system, context, model, maxTokens, plugin: plugin?.id ?? null, again: body.again === true }, signal, delta => send({ type: 'delta', text: delta }))
+          const answer = await engine.hostGenerate(framed[1], { queue:body.queue === true, waitingFor:body.waitingFor, prompt, system, context, model, maxTokens, plugin: plugin?.id ?? null, again: body.again === true }, signal, delta => send({ type: 'delta', text: delta }))
           send({ type: 'done', ...answer })
           return res.end()
         }
@@ -3668,9 +3739,9 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
     if (req.method === 'POST' && turn) {
       const body = await readBody(req)
       const args = turn[2] === 'turn'
-        ? { parentId: String(body.parentId), input: body.input, marks: turnMarks(body.marks), game: body.game ?? null, sim: body.sim ?? null, files: body.files, pictures: body.pictures, by: await turnWriters(body.by) }
+        ? { parentId: String(body.parentId), preparation: body.preparation, input: body.input, ...(typeof body.resends === 'string' ? { resends: body.resends, without: Array.isArray(body.without) ? body.without.map(String) : [] } : {}), marks: turnMarks(body.marks), game: body.game ?? null, sim: body.sim ?? null, files: body.files, pictures: body.pictures, by: await turnWriters(body.by) }
         : turn[2] === 'continue' ? { continueId: String(body.nodeId) } : { userNodeId: String(body.userNodeId) }
-      return streamTurn(res, turn[1], args, { shared: viewMode(req), pageScripts: body.pageScripts === true, compactor: typeof body.compactor === 'string' ? body.compactor : '' })
+      return streamTurn(res, turn[1], args, { shared: viewMode(req), pageScripts: body.pageScripts === true, compactor: typeof body.compactor === 'string' ? body.compactor : '', replyTicket: body.replyTicket })
     }
 
     for (const [method, pattern, handler] of routes) {
@@ -3678,7 +3749,7 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
       const match = pattern.exec(url.pathname)
       if (!match) continue
       const body = method === 'GET' ? {} : await readBody(req, UPLOADS.test(url.pathname) ? MAX_UPLOAD : MAX_BODY)
-      const value = await handler(match.slice(1), body, url)
+      const value = await handler(match.slice(1), body, url, { local: isLoopback(req.socket.remoteAddress) })
       // A chat view's states each once, for a page that puts them back (web/shared/vars.js unshareStates).
       return sendChatAnswer(viewMode(req), res, value)
     }
@@ -3718,6 +3789,7 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
       await initTemplates()
       const settings = await store.getSettings()
       await network.apply(settings.proxy)
+      await addons?.start().catch(error => diagnostics.record({ source: 'process', what: msg`启动附加包`, message: error.message, stack: error.stack }).catch(() => {}))
       if (listen === 'lan' || listen === 'local') listenArg = listen
       const wanted = listen === 'lan' || listen === 'local' ? listen : settings.listen === 'lan' ? 'lan' : 'local'
       const mode = features.lan ? wanted : 'local'
@@ -3779,6 +3851,7 @@ export function createApp({ dataRoot, chatForm = 1, compressViews = true, compre
       if (features.edition !== 'ios') server.on('close', () => background.close())
       server.on('close', () => {
         for (const backend of localBackends) if (backend !== chatgpt?.plan) backend.close?.()
+        addons?.close()
       })
       if (chatgpt) {
         server.on('close', () => {

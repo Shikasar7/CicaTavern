@@ -13,6 +13,7 @@ export const PART_TEXT = () => ({
   cover: [t`开场页的图`, t`开场页自己选的那张背景图`],
   look: [t`外观的图`, t`定制外观用的装饰图，和它用到的场景、立绘的小图`],
   images: [t`界面图`, t`卡自己的界面按名字取用的图，比如状态栏里物品的图标。对方导入后会替换那张卡原有的界面图`],
+  files: [t`附带文件`, t`卡的脚本要读的文件，比如三维模型、动作和声音。对方要用 4.1.0 或更新的版本，旧版导入时会跳过它们`],
   rules: [t`游戏规则设置`, t`这张卡的游戏规则：档位、属性、技能、物品、敌人、成长和战斗设置，还有模拟经营。不勾的话，导出的卡里不带规则`],
   foes: [t`敌人图`, t`游戏规则里敌人的立绘。它们跟着规则里的敌人走，所以规则会一起带上`],
   skills: [t`技能图`, t`游戏规则里技能的配图，战斗里放技能时全屏特写用。它们跟着规则里的技能走，所以规则会一起带上`],
@@ -64,7 +65,7 @@ export async function openCardPack({ api, el, toast, guard, download }, card) {
       settle()
     } })
     boxes.set(part.key, box)
-    const amount = part.key === 'roster' ? t`${part.count} 个角色` : part.key === 'regex' ? t`${part.count} 个` : part.key === 'settings' || part.key === 'rules' || !part.count ? '' : t`${part.count} 张`
+    const amount = part.key === 'roster' ? t`${part.count} 个角色` : part.key === 'regex' || part.key === 'files' ? t`${part.count} 个` : part.key === 'settings' || part.key === 'rules' || !part.count ? '' : t`${part.count} 张`
     return el('label', { class: 'card-pack-row' }, [
       box,
       el('span', { class: 'card-pack-name' }, [el('b', { text: label }), el('small', { class: 'hint', text: hint })]),
@@ -100,7 +101,7 @@ export async function openCardPack({ api, el, toast, guard, download }, card) {
 /**
  * A zip picked in 导入角色卡: sent as it is, then imported as a card file is. One that is no card pack of this app's
  * nor a CharX (an 整合包 someone put together) comes back as `{ bundle }` instead, for openBundle.
- * @param ask - async (previous { id, name }) → the id to update in place, '' for a new card, or null for none at all.
+ * @param ask - async (previous { id, name }, replaces) → the id to update in place, '' for a new card, or null for none at all.
  * → the imported card ({ name, updated?, inherited?, arrived }), { bundle: what the server found in it }, or { skipped: true }.
  */
 export async function importCardPack({ api }, file, ask) {
@@ -108,7 +109,7 @@ export async function importCardPack({ api }, file, ask) {
   const sent = await res.json().catch(() => ({}))
   if (!res.ok) throw Object.assign(new Error(sent.error || t`请求失败（${res.status}）`), { status: res.status })
   if (sent.kind === 'bundle') return { bundle: sent }
-  const replace = sent.previous ? await ask(sent.previous) : ''
+  const replace = sent.previous ? await ask(sent.previous, sent.replaces ?? []) : ''
   if (replace === null) return { skipped: true }
   return api('/api/cards/import', { method: 'POST', body: { pack: sent.pack, ...(replace ? { replace } : {}) } })
 }
@@ -273,6 +274,7 @@ export function arrivedText(arrived) {
     arrived.cover ? t`开场页的图` : '',
     arrived.look ? t`外观的图 ${arrived.look} 张` : '',
     arrived.images ? t`界面图 ${arrived.images} 张` : '',
+    arrived.files ? t`附带文件 ${arrived.files} 个` : '',
     arrived.rules ? t`游戏规则设置` : '',
     arrived.foes ? t`敌人图 ${arrived.foes} 张` : '',
     arrived.skills ? t`技能图 ${arrived.skills} 张` : '',

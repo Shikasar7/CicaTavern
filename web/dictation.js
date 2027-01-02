@@ -3,7 +3,7 @@
 // on the first press, so a server started before it existed still serves the
 // page. What is said goes into the box at the cursor and is never sent by
 // itself: the player reads it first. Where the audio goes is picked in
-// 配图与朗读 → 语音输入 (media.js); nothing is recorded before that.
+// 配图与声音 → 语音输入 (media.js); nothing is recorded before that.
 //   provider / local: the microphone (MediaRecorder) → a 16 kHz mono WAV →
 //     POST /api/media/transcribe → the provider or the whisper server
 //   browser: the browser's own recognition (Web Speech API), from the page to
@@ -13,6 +13,7 @@
 // Where the page may not use the microphone (a phone on the LAN over plain
 // http), the phone's own recorder is asked for a recording instead.
 import { locale, t } from '/i18n.js'
+import { inputQuery } from '/finger.js'
 
 /** @import { MediaSettings } from '../types/settings.d.ts' */
 
@@ -305,7 +306,7 @@ export function createDictation({ el, toast, input, button, composer, settings, 
 
   // { stage: 'starting' | 'listening' | 'writing', stop(), cancel() } while one is on.
   let take = null
-  const touch = matchMedia('(hover: none) and (pointer: coarse)')
+  const touch = inputQuery('(hover: none) and (pointer: coarse)')
 
   function show(stage, text = '') {
     if (take) take.stage = stage

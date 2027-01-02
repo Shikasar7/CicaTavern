@@ -11,7 +11,7 @@ const KIND_TEXT = () => ({
   books: [t`世界书`, t`导入的独立世界书，和哪些是全局世界书`],
   presets: [t`预设和酒馆助手脚本`, t`导入的预设、预设带的脚本、全局的酒馆助手脚本，和内置预设的改动；新对话默认用哪个预设`],
   lists: [t`正则、人设、文风、提示词库`, t`全局正则和正则集、你的角色和头像、文风、屏蔽词，和配图的提示词库`],
-  settings: [t`外观和其余设置`, t`外观和背景图、界面语言、写作语言、快捷回复、阅读、上下文与压缩、长期记忆等。网络代理和手机访问是这台设备自己的，不带`],
+  settings: [t`外观和其余设置`, t`外观和背景图、所有卡通用的音乐、界面语言、写作语言、快捷回复、阅读、上下文与压缩、长期记忆等。网络代理和手机访问是这台设备自己的，不带`],
   providers: [t`供应商、配图和朗读设置`, t`供应商的地址、模型和参数，默认模型，配图和朗读的设置，ComfyUI 工作流。本机的 ComfyUI、SD、语音桥接地址不带`],
   keys: [t`密钥`, t`供应商的 API Key，自己填的请求头和额外请求参数里的密钥，朗读和 NovelAI 的密钥`],
   usage: [t`用量记录`, t`每轮用了多少 token、花了多少钱的记录`],
@@ -44,7 +44,7 @@ const KIND_NAME = () => ({
   cards: t`角色卡`, drafts: t`创作中的卡`, chats: t`对话`, books: t`世界书`, presets: t`预设`, providers: t`供应商`, keys: t`密钥`,
   regex: t`正则`, regexSets: t`正则集`, personas: t`你的角色`, styles: t`文风`, blockwords: t`屏蔽词`, prompts: t`提示词库条目`,
   settings: t`项设置`, usage: t`条用量记录`, history: t`抽图历史`, lists: t`列表`, extensions: t`个扩展`,
-  frameStorage: t`份卡界面存档`, palettes: t`套配色`, themes: t`套主题`, looks: t`套状态栏外观`, genrePacks: t`个题材包`,
+  frameStorage: t`份卡界面存档`, palettes: t`套配色`, themes: t`套主题`, sharedMusic: t`首通用音乐`, looks: t`套状态栏外观`, genrePacks: t`个题材包`,
 })
 
 const KEY_WARNING = () => t`勾上后，备份里会有你的 API Key 和其他密钥：拿到这个文件的人能用你的额度。只在自己的设备之间用，导入后把文件删掉，不要发给别人。`

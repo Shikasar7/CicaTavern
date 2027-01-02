@@ -112,7 +112,8 @@ export const isPlanRef = ref => String(ref ?? '').startsWith(`${CHATGPT_PLAN}/`)
 
 /** @param {string} base @param {ReadonlySet<string>} taken */
 function uniqueId(base, taken) {
-  if (!taken.has(base) && base !== CHATGPT_PLAN) return base
+  // Nor the name of one the app adds, there now or not (a 官方附加包 switched off): a chat set to it would go to this one.
+  if (!taken.has(base) && base !== CHATGPT_PLAN && !ADDED_APIS.has(base)) return base
   for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`
 }
 
@@ -620,6 +621,9 @@ export function resolveRef(ref, providers) {
   const provider = providers.find(p => p.id === providerId)
   // One of the app's own that is not there now says why (ChatGPT 会员 signed out): it was not deleted.
   if (!provider) throw ADDED_APIS.get(providerId)?.missing?.() ?? httpError(400, isPlanRef(ref) ? msg`这个对话选的是电脑上登录的 ChatGPT 会员，这里不能用，换一个模型再试` : msg`供应商「${providerId}」已经删除，换一个模型再试`)
+  // Sync may have brought in a saved provider with the same id since the add-on started.
+  const addon = ADDED_APIS.get(providerId)?.addonName?.()
+  if (addon && (!provider.local || provider.api !== providerId)) throw httpError(400, msg`附加包「${addon}」和供应商「${provider.name}」用了同一个编号「${providerId}」，请在「模型供应商」里给供应商换个名字重新添加，再删除原来的供应商`)
   return { provider, modelId, ref }
 }
 
@@ -984,7 +988,7 @@ export function memoryReasoning(provider, modelId, settings, choice, mode) {
 // Provider extra fields are applied last by the protocol writers. Resolve their output caps
 // here as well so they cannot silently undo a lower request cap or the model's known limit.
 /** @param {Provider} provider @param {string} modelId @param {number} requested */
-function boundHelperOutput(provider, modelId, requested) {
+export function boundHelperOutput(provider, modelId, requested) {
   /** @type {Record<string, any>} */
   const extra = { ...provider.extraBody }
   const keys = provider.api === 'openai-completions' ? ['max_tokens', 'max_completion_tokens']
@@ -1200,11 +1204,11 @@ const PROTOCOL = {
 // reply before this turn, as it was given: result.session; null: none to go on from), at (which of `messages` is the turn's
 // first), throwaway? (nothing goes on from this one), words (the 屏蔽词 as they are) }, and a request without it is not a chat's.
 /** @typedef {(provider: Provider, modelId: string, request: ModelRequest, options: { proxy?: string | null, singleAttempt?: boolean }) => Promise<any>} AddedApi */
-/** @type {Map<string, { fn: AddedApi, pictures: boolean, missing: (() => Error | undefined) | null }>} */
+/** @type {Map<string, { fn: AddedApi, pictures: boolean, missing: (() => Error | undefined) | null, addonName?: () => string | undefined }>} */
 const ADDED_APIS = new Map()
-/** @param {string} api @param {AddedApi} fn @param {{ pictures?: boolean, missing?: (() => Error | undefined) | null }} [options] */
-export function addApi(api, fn, { pictures = false, missing = null } = {}) {
-  ADDED_APIS.set(api, { fn, pictures, missing })
+/** @param {string} api @param {AddedApi} fn @param {{ pictures?: boolean, missing?: (() => Error | undefined) | null, addonName?: () => string | undefined }} [options] */
+export function addApi(api, fn, { pictures = false, missing = null, addonName } = {}) {
+  ADDED_APIS.set(api, { fn, pictures, missing, addonName })
 }
 
 /** Whether replies come as a stream (传输方式, the provider's `stream`; on unless turned off). @param {{ stream?: boolean } | null | undefined} provider */

@@ -1,6 +1,7 @@
 // @ts-check
 // The top bar's pills in the player's order: held and dragged along the bar, kept in this browser.
 import { t } from '/i18n.js'
+import { inputQuery } from '/finger.js'
 
 export function createPillOrder({ el, toast }) {
   // Right-click the row (a long press on a phone) and the pills can be dragged; 完成, Esc or a click elsewhere keeps the
@@ -204,7 +205,7 @@ export function createPillOrder({ el, toast }) {
       }
       if (!shown().length) return void setTimeout(tell, 30_000)
       told()
-      const how = matchMedia('(pointer: coarse)').matches ? t`长按` : t`右键`
+      const how = inputQuery('(pointer: coarse)').matches ? t`长按` : t`右键`
       toast(t`顶栏的这排按钮可以调顺序：${how}其中一个，拖到想要的位置。`, 9000, { action: { text: t`现在排`, run: () => enter() } })
     }, 20_000)
     document.addEventListener('keydown', event => {

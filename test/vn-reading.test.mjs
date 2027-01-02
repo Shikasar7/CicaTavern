@@ -111,7 +111,7 @@ const CARD = { spec: 'chara_card_v2', spec_version: '2.0', data: {
 const PATHS = CARD.data.extensions.cicatavern.status_bar.fields.map(field => field.path)
 
 /** The app with that card, its two faces and one round written by a model of our own; the page on it, in the visual novel. */
-async function reading(t, { prefs = {}, hud = null, level = 'off', width = 1280, height = 860, look = 'glass', paced = null, story = STORY } = {}) {
+async function reading(t, { prefs = {}, hud = null, level = 'off', width = 1280, height = 860, look = 'glass', paced = null, story = STORY, regex = [] } = {}) {
   const fake = createServer(async (req, res) => {
     let raw = ''
     for await (const part of req) raw += part
@@ -126,7 +126,11 @@ async function reading(t, { prefs = {}, hud = null, level = 'off', width = 1280,
       say(story.slice(0, 190))
       await paced.hold
     }
-    say(paced ? story.slice(190) : story)
+    // A few characters at a time, as a model writes.
+    if (paced?.pieces) for (let i = 190; i < story.length; i += 6) {
+      say(story.slice(i, i + 6))
+      await new Promise(resolve => setTimeout(resolve, 12))
+    } else say(paced ? story.slice(190) : story)
     say('', 'stop')
     res.end('data: [DONE]\n\n')
   })
@@ -152,7 +156,7 @@ async function reading(t, { prefs = {}, hud = null, level = 'off', width = 1280,
   const provider = normalizeProvider({ name: '本机', api: 'openai-completions', baseURL: `http://127.0.0.1:${fake.address().port}/v1`, apiKey: 'sk-local', models: ['writer'] })
   await app.store.saveProviders([provider])
   await app.store.saveSettings({ privacyNotice: 1, model: `${provider.id}/writer`, webFonts: false, media: cleanMedia({ ttsProvider: provider.id, ttsVoices: 'nova', defaultVoice: `openai:${provider.id}:nova` }) })
-  const card = await call('/api/cards/import', { method: 'POST', body: { filename: 'x.json', data: Buffer.from(JSON.stringify(CARD)).toString('base64') } })
+  const card = await call('/api/cards/import', { method: 'POST', body: { filename: 'x.json', data: Buffer.from(JSON.stringify(regex.length ? { ...CARD, data: { ...CARD.data, extensions: { ...CARD.data.extensions, regex_scripts: regex } } } : CARD)).toString('base64') } })
   await call(`/api/cards/${card.id}/media`, { method: 'PUT', body: { roster: [{ id: 'jiangli01', name: '江离', kind: 'girl', looks: 'black hair' }] } })
   const who = (await call(`/api/cards/${card.id}/media`)).roster[0].id
   await call(`/api/cards/${card.id}/sprites/${who}`, { method: 'PUT', body: { image: figure([40, 90, 200]) } })
@@ -393,6 +397,39 @@ test('全文: the reply as the transcript draws it, its page not run twice, back
   assert.equal((await alive()).length, 1)
 })
 
+// A card's or a preset's self-check before the story: hidden by a regex that needs its closing tag, or in a comment.
+const SELF_CHECK = Array.from({ length: 9 }, (_, i) => `0${i + 1}: 通过。本轮为正常的探查行动，没有替玩家说话，也没有多写。`).join('\n\n')
+for (const [what, open, close, regex] of [
+  ['a tag a regex hides', '<审查>', '</审查>', [{ id: 'c', scriptName: '隐藏审查', findRegex: '/<审查>[\\s\\S]*?<\\/审查>/g', replaceString: '', trimStrings: [], placement: [2], disabled: false, markdownOnly: true, promptOnly: false, runOnEdit: true, substituteRegex: 0, minDepth: null, maxDepth: null }]],
+  ['an HTML comment', '<!--', '-->', []],
+]) {
+  test(`a self-check that is hidden never shows, the reply half written or whole: ${what}`, { skip: NO_BROWSER, timeout: 180000 }, async t => {
+    let go = () => {}
+    const paced = { hold: new Promise(resolve => { go = resolve }), pieces: true }
+    const { page, key, write, line } = await reading(t, { paced, regex, story: `${open}\n${SELF_CHECK}\n${close}\n\n${STORY}` })
+    await page.evaluate(`(() => {
+      window.__shown = new Set()
+      const box = document.querySelector('.vn-text:not(.vn-ruler)')
+      new MutationObserver(() => __shown.add(box.textContent)).observe(box, { childList: true, subtree: true, characterData: true })
+    })()`)
+    await write('把信递过去。')
+    // Five of its lines are in, and the reply stands still there.
+    await page.until(`document.querySelector('#transcript .msg.streaming')`)
+    await new Promise(resolve => setTimeout(resolve, 900))
+    for (let i = 0; i < 3; i++) await key('ArrowRight')
+    assert.equal(await line(), '把信递过去。', 'still waiting')
+    go()
+    // The story is read as it comes, before the reply is whole.
+    await page.until(`[...__shown].some(text => text.includes('她接过信'))`)
+    assert.ok(await page.evaluate(`Boolean(document.querySelector('#transcript .msg.streaming'))`), 'while it is written')
+    await page.until(`!document.querySelector('#transcript .msg.streaming')`)
+    for (let i = 0; i < 30; i++) await key('ArrowLeft')
+    assert.match(await line(), /^她接过信/)
+    for (let i = 0; i < 12; i++) await key('ArrowRight')
+    assert.deepEqual(await page.evaluate(`[...__shown].filter(text => /通过|审查|<!--|-->/.test(text))`), [])
+  })
+}
+
 test('全文 while the reply is written: it grows, and stays where the player looks once they have scrolled', { skip: NO_BROWSER, timeout: 180000 }, async t => {
   let go = () => {}
   const paced = { hold: new Promise(resolve => { go = resolve }) }
@@ -630,6 +667,30 @@ test('Ctrl+K switches from 全文 to 回看 without leaving a sheet over it', as
   const document = { addEventListener: (_, handler) => handler({ key: 'k', ctrlKey: true, preventDefault() {}, stopImmediatePropagation() {} }) }
   new Function('document', 'page', 'logBox', 'openLog', 'const state = { on: true }, root = {}; ' + listener)(document, page, logBox, () => { logBox.hidden = false })
   assert.deepEqual([open, logBox.hidden], [false, false])
+})
+
+test('with an unanswered message, the novel writes that one again and leaves the earlier choices alone', async () => {
+  const show = (await readerSource()).match(/function showEnd\(\) \{[^]*?\n  }/)[0]
+  const node = { id: 'a', parent: 'u', role: 'assistant' }
+  const chat = { asksChoices: true, path: [{ id: 'u', role: 'user' }, node] }
+  const buttons = new Function('chat', 'state', `
+    const menuNote = {}, deps = { pendingGate() {}, queueChips: () => [] }
+    const getChat = () => chat, setSkipping = () => {}, drawFast = setSkipping, isGenerating = setSkipping, showMenu = setSkipping
+    const el = setSkipping, t = String.raw, endPage = el, pencil = el, plotWays = () => [], regenerate = id => id
+    const display = () => ({ raw: '<choices>' }), currentChoices = () => []
+    const endRow = { replaceChildren() {} }, tools = {}
+    const control = (label, hint, run) => tools[label] = { run }
+    ${show}
+    showEnd()
+    return tools
+  `)
+  const before = buttons(chat, { node })
+  assert.equal(before['重新生成'].run(), 'u')
+  assert.ok(before['换一组选项'])
+  chat.path.push({ id: 'waiting', role: 'user', parent: 'a' })
+  const after = buttons(chat, { node })
+  assert.equal(after['重新生成'].run(), 'waiting')
+  assert.ok(!after['换一组选项'] && !after['补写选项'])
 })
 
 test('a turn without a menu leaves no previous menu note', async () => {

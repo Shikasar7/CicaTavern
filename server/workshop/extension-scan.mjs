@@ -404,6 +404,11 @@ export function scanExtension({ manifest = {}, files }) {
     const uses = (use, at) => { if (!library) put(out.uses[use], use, at) }
     for (const found of code.matchAll(LOOK)) uses('look', found.index)
     for (const found of code.matchAll(CHATS)) uses('chats', found.index)
+    for (const found of code.matchAll(/\bsendPipeline\b/g)) {
+      uses('send', found.index)
+      uses('chats', found.index)
+    }
+    for (const found of code.matchAll(/\bmodel\s*(?:\?\.|\.)\s*generate\s*\(/g)) uses('model', found.index)
     for (const found of code.matchAll(SEND)) uses('send', found.index)
     for (const one of strings) {
       const route = /^\s*(?:\u0001)?\/api\/([^?#\s]*)/.exec(one.value)?.[1]

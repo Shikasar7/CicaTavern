@@ -1,4 +1,4 @@
-// 配图与朗读's 保存 (PUT /api/media/settings with `partial`): one setting written wrong is said and left as it was, and
+// 配图与声音's 保存 (PUT /api/media/settings with `partial`): one setting written wrong is said and left as it was, and
 // the rest is saved. Before, a user name the browser had put in 配图's address box, out of sight, kept 朗读's settings
 // from being saved (2026-12-16). And the window: it goes to the wrong one, says why under it, and takes it once right.
 import { test } from 'node:test'

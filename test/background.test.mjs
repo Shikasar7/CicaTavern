@@ -15,7 +15,7 @@ import { currentOrigin, runWithOrigin } from '../server/origin.mjs'
 import { normalizeProvider } from '../server/providers.mjs'
 import { checkItemFile } from '../server/workshop/checks.mjs'
 import { scanPieces } from '../server/workshop/scan.mjs'
-import { SINCE_4_0_1 } from '../web/shared/plugin-api.js'
+import { API_VERSION, SINCE_4_0_1 } from '../web/shared/plugin-api.js'
 
 const later = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function until(what, ms = 15000) {
@@ -366,7 +366,7 @@ test('what a task may do is what its plugin may: each thing as a page has it, wh
   await it.still()
   const said = async () => JSON.parse((await it.call(`/api/plugins/${id}/storage`, 'POST', { chat: it.chatId, op: 'read', scope: 'plugin' })).entries[0][1])
   assert.deepEqual(await said(), {
-    setting: ['冷', null], has: [true, false, 2], info: 1, messages: '答1。', usage: true, archive: null, add: '伞', list: ['伞'], models: '大模型', generate: 'not-allowed',
+    setting: ['冷', null], has: [true, false, API_VERSION], info: 1, messages: '答1。', usage: true, archive: null, add: '伞', list: ['伞'], models: '大模型', generate: 'not-allowed',
     fetch: [true, true, '雨'], elsewhere: 'undeclared', here: 'private-address', body: 'too-large', timer: true, version: 2, update: '还了。',
   })
   assert.match(heard, new RegExp(`data: ${JSON.stringify({ type: 'plugin', plugin: id, chatId: it.chatId, data: { done: 1 } }).replace(/[{}[\]]/g, '\\$&')}\n\n`))
@@ -569,6 +569,8 @@ test('unplugged, switched off, updated, stopped or its chat deleted while it run
 test('model calls: two at once, ten a minute, each on the bill', async t => {
   const it = await start(t)
   const id = await it.install('爱问', task('everyTurns: 1', `
+    const queue = await CicaTavern.model.generate({ prompt:'不应发送', queue:true }).then(() => 'sent', e => e.code)
+    if (queue !== 'unavailable' || CicaTavern.model.quota) throw Error('unexpected queue support')
     const ask = () => CicaTavern.model.generate({ prompt: '总结', context: 'none' }).then(() => 'ok', error => error.code)
     const out = (await Promise.all([ask(), ask(), ask()])).sort().reverse()
     for (let i = 0; i < 9; i++) out.push(await ask())

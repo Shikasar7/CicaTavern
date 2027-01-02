@@ -1,11 +1,14 @@
 import { decodeAnswer, recoverAnswer } from '/shared/chat-view.js'
 import { gameplayViews, frameBoards, turnActions } from '/gameplay-view.js'
+import { inputQuery } from '/finger.js'
 // Agent Tavern web UI. Plain DOM, no build step.
-import { markdownHtml, pictureHtml, regexTrust, takePictures, blockShown, displayOf, fillFrameSlots, frameSlot, frameText, htmlFrame, listenForFrameHeights, perf, perfHeaders, slotText, readableText, nameMacros, segments, streamingText, useBlockWords, usesStatusPlaceholder, withoutOwnStatus, useGameMarks } from '/render.js'
+import { markdownHtml, pictureHtml, regexTrust, takePictures, blockShown, displayOf, liveDisplayOf, hiddenHead, pastHead, fillFrameSlots, frameSlot, frameText, htmlFrame, listenForFrameHeights, perf, perfHeaders, slotText, readableText, nameMacros, segments, streamingText, useBlockWords, usesStatusPlaceholder, withoutOwnStatus, useGameMarks } from '/render.js'
 import { choiceList, statusBar, timeBox } from '/status.js'
 import { cardRows, orderedGroups, recentStamp } from '/shared/card-sorting.js'
 import { renderCardList } from '/cards-view.js'
 import { createNavigation, createViewOrder } from '/navigation.js'
+import { createReplyAlerts, replyBridge } from '/reply-notifications.js'
+import { completeReply } from '/shared/reply-completion.js'
 import { BASIC_ID, DIRECT_CARD, VN_ID, builtinBase, builtinKey, builtinOptions, cleanBuiltinOptions, isBuiltinCopy, choiceLetter, choicesByName, choicesOf, isBuiltinPreset, otherChoices, firstFrameFloor, quietMentions, timeBoxOf, foldReasoning, openReasoning, reasoningRegex, reasoningSpans } from '/shared/basic.js'
 import { autoStatusSpec, withNewcomers } from '/shared/status.js'
 import { SHARED_STATES_HEADER, unshareStates } from '/shared/vars.js'
@@ -19,7 +22,7 @@ import { KIT } from '/shared/kit-links.js'
 import { cleanNotice, hearsNotice } from '/shared/plugin-notices.js'
 import { fileKind, IMPORTED_HERE, notHere } from '/shared/file-kind.js'
 import { basicField, fieldsOf } from '/basic-options.js'
-import { askPage, notePress, takePress, setExtensionsHear, setOverlaysHear, setWritingNow, tellFrames, tellRegexes, useFrameRegexes, tellNotice, tellStream, broadcastEventWhere, allowLibraries, broadcastBusy, broadcastChat, broadcastChatVars, broadcastEvent, broadcastInput, cardAudio, broadcastNames, broadcastRelay, broadcastSheet, broadcastSim, broadcastState, stopAudioOf, floorsWithState, forgetScriptVariables, frameListens, frameStorageRoom, installFrameBridge, moveOldFrameStorage, storedFrameStorage, storedVariables, pressedFor } from '/compat.js'
+import { askPage, notePress, takePress, setExtensionsHear, setOverlaysHear, setWritingNow, tellFrames, tellRegexes, useFrameRegexes, tellNotice, tellStream, broadcastEventWhere, allowLibraries, broadcastBusy, broadcastChat, broadcastChatVars, broadcastEvent, broadcastInput, cardAudio, watchCardMusic, broadcastNames, broadcastRelay, broadcastSheet, broadcastSim, broadcastState, stopAudioOf, floorsWithState, forgetScriptVariables, frameListens, frameStorageRoom, installFrameBridge, moveOldFrameStorage, storedFrameStorage, storedVariables, pressedFor } from '/compat.js'
 import { forgetFrameData } from '/frame-idb.js'
 import { initFrameUi } from '/frame-ui.js'
 import { askBackground } from '/plugin-background.js'
@@ -54,9 +57,11 @@ import { initDrawChoice } from '/draw-choice.js'
 import { initCardPermissions } from '/card-permissions.js'
 import { createRequestScripts } from '/request-scripts.js'
 import { initAvatars } from '/avatar.js'
+import { connectPreparations, historyForSend } from '/send-pipeline.js'
 import { initFrameApi } from '/frame-api.js'
 import { cleanEntry, createFramePermissions, decideEntry, entryDecision } from '/shared/frame-permissions.js'
 import { hoverPlay, isVideoCg, playCg, videoThumb } from '/game-look.js'
+import { initPageSound } from '/page-sound.js'
 import { initVn } from '/vn.js'
 import { chapterWindow, initNovelReader } from '/novel-reader.js'
 import { initNovelVn } from '/novel-vn.js'
@@ -65,13 +70,16 @@ import { initChatPictures, turnPictures } from '/chat-pictures.js'
 import { itemPictureOf } from '/shared/card-images.js'
 import { faceNames } from '/shared/sim/look.js'
 import { seasonOfDay } from '/shared/sim/effects.js'
-import { FIGHT_GROUP, FOLD_TAG, MOMENT_GROUP, backdropFor, fightCgsFor, heldGroup, holdCgFor, markSpeakers, matchScene, momentGroup, saidSex } from '/shared/vn.js'
+import { FIGHT_GROUP, FOLD_TAG, MOMENT_GROUP, backdropFor, fightCgsFor, heldGroup, holdCgFor, markSpeakers, matchScene, momentGroup, saidSex, visitedPlaces } from '/shared/vn.js'
 import { stylesOn } from '/shared/art-styles.js'
 import { PLACEMENT, chatScriptList, depthWindow, scriptsByScope, scriptsInFile } from '/shared/regex.js'
 import { lang, locale, t, zh } from '/i18n.js'
 import { catalog, loadCatalog, watchModels } from '/model-catalog.js'
 import { pickLanguage } from '/shared/i18n.js'
 import { MANUAL_PLACE } from '/shared/manual.js'
+// With the page itself, as all a start always needs: a script fetched later and lost on its way is never asked for again.
+import { browserShelf, deviceReading, phoneShelf } from '/device-reading.js'
+import { createStart, isStartRead } from '/start-reads.js'
 import { startSteps } from '/start.js'
 import { connectManual, fixLink, guideMark } from '/manual-links.js'
 import { createPillOrder } from '/pill-order.js'
@@ -140,7 +148,7 @@ const ui = {
   get generating() {
     return Boolean(this.chat && this.busy.has(this.chat.id))
   },
-  branchFrom: null, // { parentId, label } — send from this node instead of the tip
+  branchFrom: null, // { parentId, label, resends?, without? } — send from this node instead of the tip (branchFrom)
   cardDetails: new Map(), // cardId → card detail incl. regexScriptList
   presetDetails: new Map(), // presetId → preset detail incl. regexScriptList
   get models() { return catalog.choices },
@@ -349,6 +357,8 @@ const { openUsage, loadUsage } = createUsageWindow({ ui, guard, api, $, labelOf 
 
 // ─── API ────────────────────────────────────────────────────────────────
 const viewOrder = createViewOrder()
+// How the start goes, until the chat or the page without one shows (ui.placed).
+const startUp = createStart({ placed: () => Boolean(ui.placed), slow: () => { if (!ui.chat) showEmpty() } })
 
 // CicaTavern.events (shared/frame-events.js): what the open chat became since the frames were last told, whoever
 // changed it. Asked after each view shown, and as a turn begins and is over.
@@ -399,17 +409,27 @@ async function receiveView(answer, ticket) {
     }).catch(() => { throw viewFailure() })
   }
 }
-async function api(path, { method = 'GET', body } = {}) {
+/** An answer and what it carries. `whole`: one cut off on its way is no answer, rather than an empty one. */
+async function answerOf(asked, whole = false) {
+  const res = await asked
+  const encoded = res.headers.get(SHARED_STATES_HEADER) === '2'
+  const payload = encoded ? await res.json().catch(() => { throw viewFailure() }) : await res.json().catch(error => { if (whole && res.ok) throw error; return {} })
+  return { res, encoded, payload }
+}
+/** `again`: a write the server takes once however often it comes, so that as the page starts it may be sent again like a read. */
+async function api(path, { method = 'GET', body, signal = undefined, again = method === 'GET' && isStartRead(path) } = {}) {
   const ticket = viewOrder.begin(path, method, ui.chat)
   const timing = perf.start('fetch')
-  const res = await fetch(path, {
-    method,
+  const ask = (signal, more = {}) => fetch(path, {
+    method, signal, ...more,
     // A chat view's states each once (web/shared/vars.js shareStates), put back here for everything that reads it.
     headers: { ...(method === 'GET' ? {} : { 'content-type': 'application/json', 'x-agent-tavern': '1' }), [SHARED_STATES_HEADER]: '2', ...perfHeaders() },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  const encoded = res.headers.get(SHARED_STATES_HEADER) === '2'
-  const payload = encoded ? await res.json().catch(() => { throw viewFailure() }) : await res.json().catch(() => ({}))
+  // What the page waits for as it starts is asked again when no answer comes (start-reads.js).
+  const { res, encoded, payload } = !ui.placed && again && !signal
+    ? await startUp.read((own, more) => answerOf(ask(own, more), true), answer => answer.res.ok)
+    : await answerOf(ask(signal))
   const data = encoded ? await receiveView(payload, ticket) : unshareStates(payload)
   if (perf.on) {
     timing()
@@ -475,7 +495,7 @@ const toastBox = $('toast')
 // its 错误日志 could not be clicked. Inside the dialog it can (and back in the page once none is open).
 // An old WebView (Android phones whose system WebView is before Chrome 105) throws on `:modal`: any open dialog there.
 const modalDialog = CSS.supports('selector(:modal)') ? 'dialog:modal' : 'dialog[open]'
-// The one opened last is on top: only it takes clicks (配图与朗读 over 设置). The page order says nothing of
+// The one opened last is on top: only it takes clicks (配图与声音 over 设置). The page order says nothing of
 // which opened when, so they are kept in the order they opened.
 let openedDialogs = [...document.querySelectorAll('dialog[open]')]
 const topDialog = () => {
@@ -505,10 +525,19 @@ new MutationObserver(records => {
 
 // Above the input, not over what is being written and 发送 for as long as it shows (on a phone it is as wide as the input,
 // on a computer one of two lines reaches it), also as the keyboard comes or goes and the input grows meanwhile.
+// Nor over the menu or the sheet that is open: on a phone it lay over the sheet's last entry (删除这一条), which took no taps.
 function placeToast() {
   if (toastBox.hidden) return
+  const over = bottom => { toastBox.style.bottom = `${Math.round(bottom)}px` }
+  // Its height, not where it is: it may still be sliding up.
+  if (toastBox.parentElement.matches('.select-sheet')) return over(toastBox.parentElement.offsetHeight + 8)
   const input = toastBox.parentElement === document.body ? $('composer').getBoundingClientRect() : null
   toastBox.style.bottom = input?.height && input.top > innerHeight / 3 && input.top < innerHeight ? `${Math.round((innerHeight - input.top) / pageZoom()) + 8}px` : ''
+  const menu = openMenu?.getBoundingClientRect()
+  if (!menu) return
+  const box = toastBox.getBoundingClientRect()
+  const covers = box.left < menu.right && box.right > menu.left && box.top < menu.bottom && box.bottom > menu.top
+  if (covers && menu.top > box.height + 16) over((innerHeight - menu.top) / pageZoom() + 8)
 }
 // Its padding changes too (the phone's home bar, kept clear of only without the keyboard).
 new ResizeObserver(placeToast).observe($('composer'), { box: 'border-box' })
@@ -840,10 +869,30 @@ function noteSync(event) {
   const open = document.querySelector('dialog.sync')?.open
   if (grew && !open) toast(t`多端同步：有 ${event.pending} 处两边不一样，等你决定`, 8000, { action: { text: t`去处理`, run: () => openSync() } })
 }
-/** A chat about to open: what the other devices have newer of it first (at most 1.5 s; nothing when none is paired). */
+/**
+ * A chat about to open: what the other devices have newer of it first (at most 1.5 s; nothing when none is paired).
+ * An answer that got lost is not waited for either.
+ */
 function syncBeforeOpen(chatId) {
   if (syncPaired === false) return Promise.resolve()
-  return api('/api/sync/chat-opened', { method: 'POST', body: { chatId } }).catch(() => {})
+  const asked = api('/api/sync/chat-opened', { method: 'POST', body: { chatId } }).catch(() => null)
+  return new Promise(resolve => {
+    const timer = setTimeout(() => {
+      resolve(null)
+      // It came after all, with something newer: the chat, open by now or a moment later, is read again.
+      asked.then(done => {
+        const again = () => {
+          if (ui.chat?.id === chatId) noteChange({ kind: 'chat', id: chatId })
+          else if (navigation.pending?.chatId === chatId) setTimeout(again, 300)
+        }
+        if (done?.updated) again()
+      })
+    }, 5000)
+    asked.then(done => {
+      clearTimeout(timer)
+      resolve(done)
+    })
+  })
 }
 let syncPaired // unknown: the server checks eligibility, including at first open
 let syncEpoch = 0
@@ -1294,7 +1343,8 @@ addEventListener('agentTavernTrustChanged', () => {
  */
 let trustMarksText = null
 function enableDeviceTrust() {
-  regexTrust.useDevice(body => api('/api/workshop/plugin-trust', { method: 'PUT', body }),
+  // What the browser kept moves over once (server/workshop/device-trust.mjs).
+  regexTrust.useDevice(body => api('/api/workshop/plugin-trust', { method: 'PUT', body, again: 'migrate' in body }),
     () => toast(t`没能保存插件信任设置，请重新打开插件设置核对后再试。`, 8000))
 }
 
@@ -1943,7 +1993,7 @@ function renderDirect() {
  * and the steps flashed before the last chat at every start (a player, 2026-12-25).
  */
 function showEmpty() {
-  if (!ui.placed && !ui.chat) return $('transcript').replaceChildren()
+  if (!ui.placed && !ui.chat) return $('transcript').replaceChildren(...(startUp.late ? [startWait()] : []))
   EMPTY.hidden = false
   const direct = canDirect()
   const steps = ui.chat && ui.models.length ? null : startSteps(el, { // Not read yet: no step is asked for that may be done.
@@ -1964,6 +2014,17 @@ function showEmpty() {
   EMPTY.classList.toggle('under-steps', Boolean(steps))
   $('transcript').replaceChildren(...[steps, !steps || (direct && ui.models.length) ? EMPTY : null].filter(Boolean))
 }
+
+/** In place of the blank page, when the start takes far longer than usual: most likely something it waits for got lost. */
+const startWait = () => el('div', { class: 'empty start-wait' }, [
+  el('p', { class: 'empty-title', text: t`还在读取角色卡和对话，比平时久` }),
+  el('p', { class: 'muted', text: t`再等一会儿，或者重新载入。对话和设置都不会丢。` }),
+  el('button', { type: 'button', class: 'btn', text: t`重新载入`, onclick: () => {
+    // What is still being waited for holds the page's few connections: a reload would wait behind it.
+    window.stop()
+    location.reload()
+  } }),
+])
 
 /** 目前还没有角色卡: while the first words of a chat are written, for someone with no card at all. */
 function renderDirectTip() {
@@ -2096,6 +2157,8 @@ function setPendingNavigation(intent) {
   const waiting = Boolean(intent)
   markPendingRows(intent)
   for (const id of ['transcript', 'state-editor', 'edit-state', 'new-chat']) $(id).inert = waiting
+  // As the page starts there is no story there to hold still, only, if it takes long, the way to load it again (startWait).
+  if (!ui.placed) $('transcript').inert = false
   $('transcript').setAttribute('aria-busy', String(waiting))
   $('send').disabled = waiting || (!ui.chat && !canDirect()) || ui.generating || ui.turnNeedsRefresh || Boolean(ui.chat?.book || ui.chat?.noticeEdited)
 }
@@ -2262,7 +2325,7 @@ function runEntry(entry) {
   if (entry.busy && ui.generating) return toast(t`正在生成，稍后再试`)
   entry.onClick()
 }
-const FINGER = matchMedia('(hover: none) and (pointer: coarse)')
+const FINGER = inputQuery('(hover: none) and (pointer: coarse)')
 /**
  * @param options.sheet - on a touch screen, a sheet from the bottom instead (actionSheet), with `tiles` over its list.
  * @param options.left - the menu starts at the button's left edge, rather than ending at its right one.
@@ -2285,6 +2348,7 @@ function popMenu(anchor, entries, { sheet = false, tiles = [], title = '', left:
   menu.style.left = `${left}px`
   menu.style.top = `${below ? bottom + 4 : Math.max(8, top - menu.offsetHeight - 4)}px`
   openMenu = menu
+  placeToast()
   menuAnchor = anchor
   anchor.setAttribute('aria-expanded', 'true')
   // The bar of an older message stays while its menu is open, wherever the pointer goes.
@@ -2547,7 +2611,7 @@ function openCardMenu(card, anchor) {
     // Loaded when asked for: a page already open from before an update goes on working without this file.
     { label: t`游戏规则…`, hint: t`给这张卡加上由程序计算的检定和物品，模型只按结果写故事；铺面排班、种田造物的「模拟经营」也在里面`, onClick: () => openCardRules(card) },
     '-',
-    { header: t`配图与朗读` },
+    { header: t`配图与声音` },
     card.hasAssetPack && !card.workshopHeld && card.assetVideo ? { label: t`下载或更新素材包（含动态 CG）…`, onClick: guard(() => manageAssetPack(card, false, true)) } : null,
     card.hasAssetPack && !card.workshopHeld ? { label: card.assetVideo ? t`只用静图（移除缓存的视频）…` : t`下载或更新素材包…`, onClick: guard(() => manageAssetPack(card, false)) } : null,
     card.hasAssetPack ? { label: t`素材下载`, onClick: workshopUi.openAssets } : null,
@@ -2556,6 +2620,10 @@ function openCardMenu(card, anchor) {
     { label: t`角色名册`, hint: t`这张卡每个角色的长相、衣着、人设图和 LoRA`, onClick: () => mediaUi.openSettings('roster', { card }) },
     { label: t`音色设置`, hint: t`这张卡的对白音色、旁白音色和每个角色的音色`, onClick: () => mediaUi.openSettings('card-voice', { card }) },
     { label: t`表情包…`, hint: t`群聊显示里每个角色自己的表情包：每个情绪一张图`, onClick: () => openStickerPanel(card) },
+    { label: t`卡的文件…`, hint: t`自己做卡时用：界面和脚本按名字取的图、模型、动作和声音`, onClick: guard(async () => {
+      const { openCardFiles } = await import('/card-files.js')
+      await openCardFiles({ api, el, toast, guard, copyText, changed: () => ui.chat?.cardId === card.id && toast(t`重新打开这段对话后，卡里就能用上`) }, card)
+    }) },
     '-',
     { header: t`导出角色卡` },
     // The Android WebView ignores <a download>: the app saves it itself (saveDownload), in an app that can.
@@ -2656,6 +2724,7 @@ async function saveChatTitle(id, title) {
 const deleteChat = guard(async chat => {
   if (!confirm(t`删除对话「${chat.title}」？`)) return
   await api(`/api/chats/${chat.id}`, { method: 'DELETE' })
+  replyAlerts.forget(chat.id)
   if (navigation.pending?.chatId === chat.id) cancelNavigation()
   if (ui.chat?.id === chat.id) {
     ui.frameInfo = {}
@@ -2721,6 +2790,12 @@ const importFiles = guard(async files => {
       await (await loadExtensionsWindow()).installFile(file)
       return
     }
+    // 官方附加包: its window says what comes with using it before anything is installed.
+    if (/\.cicaaddon$/i.test(file.name)) {
+      if (!ui.features?.addons) throw notImported(t`「${file.name}」是官方附加包，只有电脑上的 CicaTavern 能装`)
+      await (await loadAddonsWindow()).installFile(file)
+      return
+    }
     if (/\.cicasubmit$/i.test(file.name)) throw notImported(notHere({ t, kind: 'submission', name: file.name }))
     // A SillyTavern chat: under the selected card (opens it and says so itself).
     if (/\.jsonl$/i.test(file.name)) {
@@ -2732,7 +2807,11 @@ const importFiles = guard(async files => {
     // imported as ticked): sent as it is. A .cicapack comes in as a card of the player's own, as a .zip does.
     if (/\.(zip|cicapack|charx)$/i.test(file.name)) {
       const pack = await cardPackModule()
-      const card = await pack.importCardPack({ api }, file, previous => askReplace(previous, t`对话都保留，压缩包里带的图片和设置会盖到这张卡上。`, t`另存为一张新卡。`))
+      const card = await pack.importCardPack({ api }, file, (previous, replaces) => {
+        const sets = replaces.map(part => part === 'files' ? t`附带文件` : t`界面图`).join(t`、`)
+        const note = t`对话都保留，压缩包里带的图片和设置会盖到这张卡上。`
+        return askReplace(previous, sets ? note + t`${sets}会整套换成包里的，你在「卡的文件…」里自己加的也会去掉。` : note, t`另存为一张新卡。`)
+      })
       if (card.skipped) return
       if (card.bundle) {
         const got = await pack.openBundle({ api, el, guard }, card.bundle, { cards: ui.cards.map(item => ({ id: item.id, name: item.name })), current: ui.cardId })
@@ -2815,7 +2894,7 @@ const importFiles = guard(async files => {
     } else {
       // A newer version of a card already here: update that one in place, or keep both.
       const { previous } = await api('/api/cards/inspect', { method: 'POST', body: { filename: file.name, data } })
-      const replace = previous ? await askReplace(previous, t`对话、配图与朗读设置、角色名册和人设图都保留。`, t`另存为一张新卡，也会带上它的配图设置和人设图。`) : ''
+      const replace = previous ? await askReplace(previous, t`对话、配图与声音设置、角色名册和人设图都保留。`, t`另存为一张新卡，也会带上它的配图设置和人设图。`) : ''
       if (replace === null) return
       const card = await api('/api/cards/import', { method: 'POST', body: { filename: file.name, data, ...(replace ? { replace } : {}) } })
       done.push(card.updated ? t`角色卡「${card.updated}」更新为「${card.name}」` : t`角色卡「${card.name}」${card.inherited ? t`（沿用了「${card.inherited}」的配图设置和人设图）` : ''}`)
@@ -2956,6 +3035,7 @@ $('lore-behind-close').addEventListener('click', () => {
 function publishView(view, apply, select = false) {
   const result = viewOrder.publish(view, () => ui.chat, id => api('/api/chats/' + id), fresh => {
     apply(fresh)
+    frameApi.recheck()
     lookAtChat()
     tellFramesRegexes()
   }, select)
@@ -2982,6 +3062,7 @@ function displayChat(chat) {
   carryDisplayRenders(ui.chat, chat)
   if (switched && chat.noticeEdited) toast(t`旧版改动过提示页，原对话只读。请先保留原文件再恢复。`)
   ui.chat = chat
+  if (switched || !chat) replyAlerts.viewed()
   ui.turnNeedsRefresh = false
   // The plugins from the workshop that wrote into chats (第九次复核 X2), as the chat was opened: kept over later views.
   if (chat?.pluginWriters) takeWriters(chat.pluginWriters, chat.pluginWritersStamp)
@@ -3021,8 +3102,10 @@ function displayChat(chat) {
   // 编辑重发 / 从这里分支 stays through a redraw of the same chat (memory tidied, the server's news, back to the page):
   // only another chat, or a path without the place it sends from, ends it.
   const from = ui.branchFrom?.parentId
-  if (switched || !chat || (from && !chat.path.some(node => node.id === from))) ui.branchFrom = null
+  if (switched || !chat || (from && !parentOnPath(chat, from))) ui.branchFrom = null
   renderChat()
+  pageSound.followChat()
+  renderSoundPill()
   renderChats()
   renderSide()
   showScriptButtons(chat)
@@ -3170,6 +3253,7 @@ const GONE_FORGOTTEN = 'agent-tavern:gone-plugins-forgotten'
 /** The global scripts changed (酒馆助手脚本): the open chat starts them anew, and its scripts' events are asked again. */
 function globalScriptsChanged(view) {
   ui.globalScripts = view
+  frameApi.recheck()
   forgetGonePlugins(view)
   // A plugin put in or taken out: the line above the input box names it as it is now (针对性复核 G3).
   renderDraftWriters()
@@ -3277,6 +3361,7 @@ async function loadExtensions() {
     },
     menusChanged: showFrameMenu,
     registerCommand: slashCommands.register,
+    sendPipeline: preparations.extension,
     // From here on a page that is held is noted as the extensions' start (安全模式), not as the chat's just opened.
     aboutToRun() {
       try {
@@ -3299,6 +3384,13 @@ async function loadExtensionsWindow() {
     openWorkshop: () => workshopUi.open({ type: 'extension' }), openItem: id => workshopUi.openItem(id), changed: () => workshopUi.installedElsewhere(),
   })
   return extensionsWindow
+}
+
+// 官方附加包 (web/addons-window.js): loaded when its window is opened or a .cicaaddon comes in.
+let addonsWindow = null
+async function loadAddonsWindow() {
+  addonsWindow = addonsWindow ?? (await import('/addons-window.js')).initAddonsWindow({ api, el, toast, guard, modelsChanged: () => loadModels(true) })
+  return addonsWindow
 }
 
 let pluginsUi = null
@@ -3865,7 +3957,7 @@ async function recoverHeldChat(id, title, fresh, intent) {
     return
   }
   if (ui.cardId !== view.cardId || ui.chat) return
-  toast(t`之前打开「${name}」时页面没有反应，这次没有自动打开它。可能是这张卡的界面脚本卡住了：可以先导出或删掉这段对话，或者再试一次。`, 30_000, { action: { text: t`仍然打开`, run: () => openChat(id) } })
+  toast(t`之前打开「${name}」时页面没有反应，可能是这张卡的界面脚本卡住了。这次没有自动打开它，其他卡和对话照常能用。`, 30_000, { action: { text: t`仍然打开`, run: () => openChat(id) } })
 }
 
 /**
@@ -3909,9 +4001,37 @@ function markPicked() {
   for (const item of document.querySelectorAll('#transcript .choice-item')) item.classList.toggle('picked', lines.has(item.querySelector('.choice-text')?.textContent ?? ''))
 }
 
+// ─── 音乐与音效 (设置 → 配图与声音) ──────────────────────────────────────
+const pageSound = initPageSound({ api, getChat: () => ui.chat, rulesRunning: () => Boolean(rulesRunning()), onPhone: () => onPhone(), onChange: () => renderSoundPill() })
+document.addEventListener('cicatavern:reading', event => pageSound.chatReads(event.detail.state))
+watchCardMusic(on => pageSound.cardMusic(on))
+
+/** The top bar's way to stop the music of a plain chat; the visual novel has its own 声音. */
+function renderSoundPill() {
+  const pill = $('chat-sound')
+  const playing = pageSound.player()?.playing()
+  pill.hidden = !pageSound.shown()
+  pill.classList.toggle('unset', !playing?.on)
+  pill.title = playing?.on ? t`正在放：${playing.name}。点开可以换歌、调音量或关掉` : t`音乐与音效：换歌、调音量或关掉`
+}
+
+const openSound = guard(async () => {
+  const [sound, { openSoundWindow }] = await Promise.all([pageSound.make(), import('/sound-window.js')])
+  const chat = ui.chat
+  const card = chat && chat.cardId !== DIRECT_CARD ? ui.cards.find(one => one.id === chat.cardId) : null
+  openSoundWindow({
+    el, api, toast, sound,
+    card: card ? { id: card.id, name: card.name } : null,
+    places: card ? visitedPlaces(chat.path, []).places.map(place => place.name) : [],
+    where: () => pageSound.where(),
+    hasTracks: pageSound.hasTracks, onTracks: pageSound.reload,
+  })
+})
+
 // ─── 游戏规则 ───────────────────────────────────────────────────────────
 // The open card's rule book, and the page's side of the rules (web/game-play.js) when there is any use for it.
-const rules = { cardId: null, book: null, play: null, sound: null }
+// `sound`: the page's player (音乐与音效 below), null until there is something for it to play.
+const rules = { cardId: null, book: null, play: null, get sound() { return pageSound.player() } }
 const rulesRunning = () => rules.play && rules.book && rules.book.level !== 'off'
 // The turn's operations (used a thing, put one right): per chat, for the reply they were made on. { chatId: { tip, ops } }
 const QUEUE_KEY = 'cicatavern.gameQueue'
@@ -4088,7 +4208,7 @@ const openBag = guard(async tab => {
     // 入队: on a card with a venue, only its staff (shared/sim/house.js partyBar).
     partyBar: () => partyBarFor(chat),
     venue: simRunning() && sim.cardId === chat.cardId ? sim.book.words?.venue ?? '' : '',
-    onMusic: () => loadMusic(chat.cardId),
+    openSound: () => openSound(),
     queue: () => queueOf(chat),
     addOp: op => setQueue(chat, [...queueOf(chat), op]),
     fill: text => { fillInput(text); vnUi.compose() },
@@ -4148,9 +4268,7 @@ async function loadRules(chat, force = false) {
 function installRules(cardId, { book = null, play = null } = {}) {
   rulesRequest++
   Object.assign(rules, { cardId, book, play })
-  if (play && !rules.sound) rules.sound = play.createSound()
-  if (rulesRunning()) loadMusic(cardId, rulesRequest)
-  else rules.sound?.quiet()
+  pageSound.followCard(cardId)
   useGameMarks(play ? { strip: play.withoutGameMarks, cut: text => (book && book.level !== 'off' ? play.cutAtGate(text, play.gateKinds(book)).text : text) } : null)
 }
 
@@ -4279,9 +4397,7 @@ async function loadSim(chat, force = false) {
   const mod = wanted ? (sim.mod ?? await import('/sim-board.js').catch(() => null)) : sim.mod
   if (sim.request !== request || (wanted && !mod) || ui.chat?.cardId !== chat.cardId) return
   Object.assign(sim, { cardId: chat.cardId, book, mod })
-  if (wanted && !rules.sound) {
-    import('/game-play.js').then(gp => { if (!rules.sound) rules.sound = gp.createSound() }).catch(() => {})
-  }
+  if (wanted) pageSound.make().then(sound => sound.useEffects()).catch(() => {})
   // The initial drawing already has an inactive board. A card with no
   // venue and no sim history needn't redraw every floor a second time.
   if (force || wanted) {
@@ -4492,14 +4608,6 @@ function sheetShown(reply, next) {
   if (next) return rules.play.turnSheet(rules.book, chat.path.slice(0, chat.path.findIndex(node => node.id === next.id)))
   if (reply.id !== chat.path.at(-1)?.id) return sheetAt(reply)
   return ui.busy.get(chat.id)?.sheet ?? rules.play.sheetFor(chat, rules.book, queueOf(chat))
-}
-
-/** The player's tracks for this card, for the sound to pick from. */
-async function loadMusic(cardId, request = rulesRequest) {
-  const view = await api(`/api/cards/${cardId}/music`).catch(() => null)
-  if (request !== rulesRequest || rules.cardId !== cardId || !rules.sound) return
-  const same = (a, b) => rules.play.normalizePlace(a) === rules.play.normalizePlace(b)
-  rules.sound.setTracks((view?.tracks ?? []).map(track => ({ ...track, url: `/api/music/${cardId}/${track.file}` })), same)
 }
 
 // Fights among the choices have their chance worked out once: { key: chance }, for the reply at the tip.
@@ -5832,14 +5940,14 @@ function liveNodes(chat, { animate = false } = {}) {
 }
 
 /** Opened a chat the server is still writing (started from an earlier page or another device): wait for it. */
-function followServerTurn(view, tags = view.runningTags, notice = null) {
+function followServerTurn(view, tags = view.runningTags, notice = null, read = () => api(`/api/chats/${view.id}`)) {
   if (!view.running || ui.busy.has(view.id)) return
   if (notice) notice.following = true
   // This turn's thinking tags (the server's, or the dropped connection's start): what of it is drawn folds by them.
   ui.busy.set(view.id, { kind: 'server', text: '', reasoningTags: Array.isArray(tags) ? tags : [], note: t`正在生成（另一个页面或设备发起的，写完会自动显示）` })
   lookAtChat()
   const poll = async () => {
-    const fresh = await api(`/api/chats/${view.id}`).catch(() => null)
+    const fresh = await read().catch(() => null)
     if (fresh?.running) return setTimeout(poll, 2000)
     ui.busy.delete(view.id)
     if (fresh) readingDevice?.arrived(fresh)
@@ -5886,6 +5994,12 @@ function noteChange(change) {
     libraryTimer = setTimeout(applyLibrary, 300)
     return
   }
+  // A backend the app was given (官方附加包) came, went, or has other models now.
+  if (change.kind === 'models') {
+    loadModels(true)
+    addonsWindow?.follow()
+    return
+  }
   // An extension named malicious, or from where was closed since: what runs here is stopped at once.
   if (change.kind === 'extensions') {
     extensionsUi?.follow()
@@ -5902,6 +6016,7 @@ function noteChange(change) {
     reloadWriters()
     return
   }
+  if (change.kind === 'chat' && change.deleted) replyAlerts.forget(change.id)
   if (change.deleted && navigation.pending && (
     (change.kind === 'card' && change.id === navigation.pending.cardId) ||
     (change.kind === 'chat' && change.id === navigation.pending.chatId)
@@ -6154,7 +6269,7 @@ function factsButton(facts) {
   return el('button', { type: 'button', class: `msg-facts${first.warn ? ' warn' : ''}`, title: facts.map(fact => [fact.text, fact.detail].filter(Boolean).join('\n')).join('\n\n'), 'aria-haspopup': 'menu', onclick: event => popMenu(event.currentTarget, entries, { sheet: true }) }, [el('span', { class: 'act-icon', html: ACTION_ICONS.facts }), el('span', { class: 'msg-facts-text', text })])
 }
 
-/** What the latest reply needs a hand with, each with the button that does it: [{ text, detail, quiet, icon, act: { label, onClick, attrs } }]. */
+/** What the latest reply needs a hand with, each with the button that does it: [{ text, detail, quiet, icon, act: { label, onClick, attrs } }]; `acts`, several. */
 function fixRows(rows) {
   if (!rows.length) return null
   return el('div', { class: `msg-fixes${rows.every(row => row.quiet) ? ' calm' : ''}`, role: 'group' }, rows.map(row => {
@@ -6162,7 +6277,7 @@ function fixRows(rows) {
     return el('div', { class: `fix-row${row.quiet ? ' quiet' : ''}` }, [
       el('span', { class: 'act-icon', html: ACTION_ICONS[row.icon ?? (row.quiet ? 'facts' : 'warn')] }),
       el('span', { class: 'fix-text' }, [el('span', { text: row.text.replace(/^⚠\s*/, '') }), detail]),
-      row.act ? el('button', { type: 'button', class: 'btn small', text: row.act.label, ...(row.act.attrs ?? {}), onclick: row.act.onClick }) : null,
+      ...(row.acts ?? (row.act ? [row.act] : [])).map(act => el('button', { type: 'button', class: 'btn small', text: act.label, ...(act.attrs ?? {}), onclick: act.onClick })),
     ])
   }))
 }
@@ -6211,8 +6326,10 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
   const whole = node.id !== 'root' && !pending && !node.compaction // a round's own message, not the opening or a compaction
   const own = whole && !node.auto
   // With the player's message deleted there is nothing to write it from again. A book's chapters (读小说) are read, not written.
-  const again = latest && node.id !== 'root' && !chat.book && chat.path.some(other => other.id === node.parent)
   const at = index ?? chat.path.findIndex(n => n.id === node.id)
+  // Nor with a message of the player's after it (its reply deleted): written again, it would take that one out of sight.
+  const last = at === chat.path.length - 1
+  const again = latest && last && node.id !== 'root' && !chat.book && chat.path.some(other => other.id === node.parent)
   const lastCompaction = pass ? pass.lastCompaction : chat.path.findLastIndex(n => n.compaction)
   const articleOf = event => event.currentTarget.closest('.msg')
   const article = () => document.querySelector(`#transcript .msg[data-id="${CSS.escape(node.id)}"]`)
@@ -6221,6 +6338,13 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
   const facts = []
   const fixes = []
   const onward = again ? { label: t`继续生成`, attrs: busyOff(), onClick: () => continueReply(node.id) } : null
+  // The player's message with its reply deleted: what it is for, in words, where the reply was.
+  if (own && isUser && last && !chat.book && ui.busy.get(chat.id)?.kind !== 'turn') {
+    fixes.push({ text: t`这句还没有回复`, quiet: true, acts: [
+      { label: t`重新生成`, attrs: busyOff(), onClick: () => regenerate(node.id) },
+      { label: t`编辑重发`, attrs: busyOff(), onClick: () => resendThis() },
+    ] })
+  }
   const say = (text, detail = '', { act = null, warn = false, quiet = !warn, icon } = {}) =>
     (latest && (act || warn) ? fixes.push({ text, detail, quiet, icon, act }) : facts.push({ text, detail, warn }))
   if (!isUser && node.stateChanges?.length) {
@@ -6228,6 +6352,7 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
     const inline = changes.join(t`、`)
     facts.push({ text: changes.length <= 3 && inline.length <= 24 ? t`状态：${inline}` : t`状态更新 ${changes.length} 项`, detail: changes.join('\n') })
   }
+  if (isUser && node.acts?.length) facts.push({ text: t`画面里做了 ${node.acts.length} 件事`, detail: node.acts.map(act => act.label).join('\n') })
   if (isUser && node.injected?.length) facts.push({ text: t`世界书 ${node.injected.length} 条`, detail: [t`本轮注入的世界书`, ...node.injected].join('\n') })
   if (!isUser && node.globalWriteFailed) say(t`全局变量未保存`, saveWarningText(), { warn: true })
   const endedBy = isUser ? null : upstreamEnd(node)
@@ -6310,7 +6435,7 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
   const resendThis = guard(async () => {
     // A message a plugin wrote goes back as its (第十二次复核 AA4).
     putDraft(node.text, { by: floorWriters(node), focus: false })
-    branchFrom(node.parent, t`编辑重发：将作为这一轮的新版本`)
+    branchFrom(node.parent, t`编辑重发：将作为这一轮的新版本`, node.id)
     chatPictures.bring(chatId, node)
     // 直连对话: the message's files come back with it, to send again or take off.
     if (node.files) {
@@ -6502,12 +6627,39 @@ function recallLine(nodeId, titles, by) {
   ])
 }
 
+// The reply being written as the visual novel takes it (liveShown): whose, what came of it, when, how long it took.
+let liveKept = { job: null, out: '', at: 0, took: 0, head: null }
+let liveAgain = 0
+/**
+ * A reply still coming in, for the visual novel: what its display regex will hide is not there on the way either
+ * (render.js liveDisplayOf). Worked out anew at most every 120 ms, and seldom enough to take a tenth of the time on a
+ * slow phone; in between, what there was (never text that was not looked at).
+ */
+function liveShown(chat, job) {
+  const scripts = scriptsFor(chat).filter(script => !script.disabled)
+  if (!scripts.length) return streamingText(job.text)
+  const now = performance.now()
+  const same = liveKept.job === job
+  const wait = same ? liveKept.at + Math.max(120, liveKept.took * 10) - now : 0
+  clearTimeout(liveAgain)
+  if (wait > 0) {
+    liveAgain = setTimeout(() => vnUi.streamed(), wait)
+    return liveKept.out
+  }
+  const options = { scripts, names: chat.names, variables: displayVariables(chat) }
+  const head = same ? liveKept.head : hiddenHead(chat.path.findLast(item => item.role === 'assistant'), options)
+  const out = pastHead(job.text, head) ? liveDisplayOf(job.text, { ...options, state: chat.state }) : ''
+  liveKept = { job, out, at: now, took: performance.now() - now, head }
+  return out
+}
+const displayVariables = chat => ({ local: chat.frameVars ?? {}, global: ui.frameInfo?.chatId === chat.id ? ui.frameInfo.globalVars ?? {} : {} })
+
 /** What a reply shows (the transcript and the visual novel view): text after the card's regex, its time box, its choices. */
 function replyDisplay(chat, node, isLastAssistant, depth = 0, pass = null) {
   const isUser = node.role === 'user'
   const scripts = pass ? pass.scripts : scriptsFor(chat)
   const cardStatus = usesStatusPlaceholder(scripts)
-  const variables = { local: chat.frameVars ?? {}, global: ui.frameInfo?.chatId === chat.id ? ui.frameInfo.globalVars ?? {} : {} }
+  const variables = displayVariables(chat)
   const regexTiming = perf.start('regex')
   let shown = renderedDisplay(chat, node, displayOf(node, { scripts, names: chat.names, depth, withStatus: isLastAssistant && cardStatus, variables }))
   // Regex from the workshop (a 正则集 on the card, the chat's preset): the pages it built or changed run with their
@@ -7032,7 +7184,7 @@ let lastFrameSend = 0
  * @param context - who asked (compat.js installFrameBridge): { card, clicked }.
  */
 async function frameSend(context = {}) {
-  if (!ui.chat || ui.generating) throw new Error(t`正在生成，稍后再试`)
+  if (!ui.chat || ui.generating || submitting.has(ui.chat.id)) throw new Error(t`正在生成，稍后再试`)
   const draft = $('input').value.trim()
   if (draft.startsWith('/') && !saidInBox()) {
     // A command in the box runs only when everyone who wrote into the box is trusted, and then as all of theirs too
@@ -7056,7 +7208,7 @@ async function frameSend(context = {}) {
   const own = saidNow() && !saidInBox() ? { text: $('input').value, by: draftWritersNow() } : null
   if (own) putDraft(waitingSaid.text, { focus: false, keep: true })
   try {
-    await send()
+    await send(true)
   } finally {
     nextSendBy = null
     if (own && !$('input').value) putDraft(own.text, { by: own.by, focus: false, keep: true })
@@ -7225,6 +7377,8 @@ async function runFrameSlash(command, context = {}) {
           staged = text
           return ''
         case 'trigger':
+          // While plugins prepare, the box holds the words being sent. Once the reply is being written it is free: what this one sends waits there.
+          if (submitting.has(ui.chat?.id) && !ui.generating) throw new Error(t`正在生成，稍后再试`)
           // Put in the box as the frame's (its abilities asked, its name kept), before /trigger may be refused (AA1).
           if (staged !== null) putDraft(staged, { context, focus: false, turn: true })
           staged = null
@@ -7682,6 +7836,9 @@ function keptAnswers(owner) {
   const id = presetOwnerId(owner)
   return id ? { url: `/api/presets/${id}/script-permissions`, entry: presetAnswersOf(id), keep: saved => presetAnswers.set(id, cleanEntry(saved)) } : null
 }
+// A first grant is visible locally before its PUT finishes. Waiting model calls
+// must not race that write, or resurrect a grant that the player revoked.
+const modelGrants = new Map()
 const scriptPermissions = {
   decision(owner, kind, origin) {
     const kept = keptAnswers(owner)
@@ -7689,13 +7846,29 @@ const scriptPermissions = {
   },
   decide(owner, kind, decision, origin) {
     const kept = keptAnswers(owner)
+    if (kind === 'generate' && decision !== 'allow') {
+      modelGrants.delete(owner)
+      frameApi.stopAll(owner)
+    }
     if (!kept) return framePermissions.decide(owner, kind, decision, origin)
     // A plugin no longer here: nothing to keep.
     if (kept.gone) return
     kept.keep(decideEntry(kept.entry, kind, decision, origin))
-    return api(kept.url, { method: 'PUT', body: { ...(kept.body ?? {}), kind, decision, origin } })
-      .then(saved => kept.keep(cleanEntry(saved)))
-      .catch(error => toast(error.message, 6000))
+    const granting = kind === 'generate' && decision === 'allow'
+    const saving = api(kept.url, { method: 'PUT', body: { ...(kept.body ?? {}), kind, decision, origin } })
+      .then(saved => {
+        if (!granting || modelGrants.get(owner) === saving) kept.keep(cleanEntry(saved))
+      })
+      .catch(error => {
+        if (granting && modelGrants.get(owner) === saving) {
+          kept.keep(kept.entry)
+          frameApi.stopAll(owner)
+        }
+        toast(error.message, 6000)
+      })
+      .finally(() => { if (modelGrants.get(owner) === saving) modelGrants.delete(owner) })
+    if (granting) modelGrants.set(owner, saving)
+    return saving
   },
   allowedOrigins(owner, kind = 'relay') {
     const kept = keptAnswers(owner)
@@ -7832,6 +8005,8 @@ const callFrames = new WeakMap() // AbortController → frame id
 function watchCallFrames() {
   const gone = id => !document.querySelector(`iframe[data-frame="${CSS.escape(id)}"]`)
   new MutationObserver(() => {
+    preparations.prune()
+    frameApi.recheck()
     const asked = frameApi.controllers()
     if (!frameGenerations.size && !frameFetches.size && !asked.length) return
     for (const controller of [...frameGenerations.values(), ...frameFetches.values(), ...asked]) {
@@ -8054,10 +8229,28 @@ async function sendScriptEvent(type, args = [], { redraw = false, owner = null }
 const VOICE_SERVICE_NAMES = () => ({ openai: t`供应商的朗读接口`, fish: 'Fish Audio', minimax: 'MiniMax', moss: 'MOSS', qwen: t`通义千问朗读`, gemini: t`Gemini 朗读` })
 // What CicaTavern.help() lists of the CicaTavern object, read once (frameHandlers.help).
 let frameHelpApis = null
+/** Whose what a frame injects is, from the frame's owner (server/injections.mjs). */
+function injectsAs(context) {
+  const owner = String(context?.card ?? '')
+  const card = owner || context?.cardId || ui.chat?.cardId
+  return /^(plugin|preset|global):/.test(owner) ? owner : card ? `card:${card}` : null
+}
+// On their way to the server: a turn waits for them (a press on a card's stage and 发送 right after, from a phone).
+const injecting = new Set()
+
 const frameApi = initFrameApi({
-  api, el, toast,
+  api, el, toast, injectsAs,
   chat: () => ui.chat,
   plugin: owner => pluginOfOwner(owner),
+  savingGrant: owner => modelGrants.get(owner),
+  allowed: owner => {
+    const answer = scriptPermissions.decision(owner, 'generate')
+    return answer === 'allow' || (!answer && modelGrants.has(owner))
+  },
+  listens: (frame, source) => {
+    const element = document.querySelector(`iframe[data-frame="${CSS.escape(frame)}"]`)
+    return frameListens(element) && element.contentWindow === source
+  },
   mayCall: mayGenerate, notAllowed: notGenerating,
   nameOf: owner => {
     const plugin = pluginOfOwner(owner)
@@ -8084,6 +8277,12 @@ const frameApi = initFrameApi({
   },
 })
 // CicaTavern.compaction: the plugins that write the story archive in the app's place.
+addEventListener('pagehide', () => frameApi.stopAll(undefined, true))
+const preparations = connectPreparations({
+  t, el, $, toast, frameListens, pluginOfOwner, pluginRunnable, api:frameApi,
+  canSend: () => !navigation.pending && !ui.generating && !ui.turnNeedsRefresh && !ui.chat?.book && !ui.chat?.noticeEdited && Boolean(ui.chat || canDirect()),
+})
+
 const pluginCompaction = initPluginCompaction({
   api, plugins: pluginsList, needs: pluginNeeds, mayCall: mayGenerate, notAllowed: notGenerating,
   chat: () => ui.chat,
@@ -8213,12 +8412,21 @@ const frameHandlers = {
   // injectPrompts / uninjectPrompts in a frame: kept on the chat for its next turns (server/injections.mjs).
   // Each kept with whose it is, from the frame's owner (never what its script says): a plugin turned off or uninstalled
   // takes its own out of every chat (server/injections.mjs dropInjections).
-  async inject({ prompts, once, uninject }, context = {}) {
+  async inject({ prompts, once, withMessage, uninject }, context = {}) {
     if (!ui.chat) throw new Error(t`没有打开的对话`)
-    const owner = String(context?.card ?? '')
-    const card = owner || context?.cardId || ui.chat.cardId
-    const from = /^(plugin|preset|global):/.test(owner) ? owner : card ? `card:${card}` : null
-    await api(`/api/chats/${ui.chat.id}/injections`, { method: 'POST', body: Array.isArray(uninject) ? { uninject } : { prompts, once: once === true, ...(from ? { from } : {}) } })
+    const from = injectsAs(context)
+    const saved = api(`/api/chats/${ui.chat.id}/injections`, { method: 'POST', body: Array.isArray(uninject) ? { uninject } : { prompts, once: once === true, ...(withMessage === true ? { withMessage: true } : {}), ...(from ? { from } : {}) } })
+    injecting.add(saved)
+    const chat = ui.chat
+    try {
+      const { acts } = await saved
+      if (ui.chat?.id === chat.id) {
+        ui.chat.acts = acts
+        renderActs()
+      }
+    } finally {
+      injecting.delete(saved)
+    }
   },
   // A script frame of 脚本按钮 has something to show, or nothing more (web/card-scripts.js).
   scriptView: (view, context) => cardScriptsUi?.scriptView(view, context),
@@ -8544,21 +8752,22 @@ const frameHandlers = {
     return vnUi.stateOf(ui.chat)
   },
   pluginPanel: ({ action, text }, { card, clicked }) => pluginsUi?.panel(pluginOfOwner(card)?.id, action, text, clicked === true),
-  // CicaTavern.scriptWindow (web/card-scripts.js pluginWindow): the plugin's own script window.
-  async pluginWindow({ action, size }, { card, frame, clicked }) {
-    const plugin = pluginOfOwner(card)
-    if (!pluginRunnable(plugin)) return { ok: false, mode: 'away', reason: 'no-script' }
+  // CicaTavern.scriptWindow (web/card-scripts.js scriptWindow): a script's own window; a plugin's, from its other frames too.
+  async scriptWindow({ action, size }, { card, frame, clicked }) {
+    const owner = String(card ?? '')
+    const plugin = owner.startsWith('plugin:') ? pluginOfOwner(card) : null
+    if (owner.startsWith('plugin:') && !pluginRunnable(plugin)) return { ok: false, mode: 'away', reason: 'no-script' }
     const windows = action === 'mode' ? cardScriptsUi : await scriptWindows()
     if (!windows) return action === 'open' ? { ok: false, mode: 'away', reason: 'no-script' } : { ok: true, mode: 'away' }
-    const answer = await windows.pluginWindow(plugin.id, { action: ['open', 'close'].includes(action) ? action : 'mode', size }, { frame, clicked })
+    const answer = await windows.scriptWindow(owner, { action: ['open', 'close'].includes(action) ? action : 'mode', size }, { frame, clicked })
     // The plugin's own page is over the whole app, its window under it.
-    if (action === 'open' && answer.ok) pluginsUi?.closeWhole(plugin.id, 'plugin')
+    if (plugin && action === 'open' && answer.ok) pluginsUi?.closeWhole(plugin.id, 'plugin')
     return answer
   },
   // CicaTavern.plugins (web/plugin-interop.js): what a plugin tells the others, asks one of them, and answers.
   ...initInterop({ plugins: () => pluginsList().filter(plugin => pluginRunnable(plugin)), tellOverlay: (id, news) => overlays?.tell(id, 'plugins', news) }),
   // CicaTavern.model, .chat, .memory.add… (web/frame-api.js): its refusals are codes.
-  appApi: (args, context) => frameApi.answer(args, context),
+  appApi: preparations.answer,
   // CicaTavern.navigation, .library, .ui.open (web/plugin-library.js): its refusals are codes.
   async pluginReach({ method, args }, { card, frame, window, clicked }) {
     const refuseReach = code => Object.assign(new Error(code), { code })
@@ -8637,13 +8846,55 @@ async function streamFrameGeneration(chatId, body, signal, onDelta, whole = fals
   return text
 }
 
-function branchFrom(parentId, label) {
-  ui.branchFrom = { parentId, label }
+/** @param resends - 编辑重发: the message that is sent anew. */
+function branchFrom(parentId, label, resends = '') {
+  ui.branchFrom = { parentId, label, resends }
   renderBranchNote()
   $('input').focus()
 }
 
+/**
+ * What the player did in a card's picture that goes with the message now in the box (server/injections.mjs): each to be
+ * seen, and taken off before it is sent. Sent anew (编辑重发), those the message had; from an earlier place, none.
+ */
+function actsToSend() {
+  const from = ui.branchFrom
+  if (!ui.chat) return []
+  if (from?.resends) return (ui.chat.path.find(node => node.id === from.resends)?.acts ?? []).filter(act => !from.without?.includes(act.id))
+  if (from && from.parentId !== tipId()) return []
+  return (ui.chat.acts ?? []).filter(act => !actsSent.get(ui.chat.id)?.has(act.id))
+}
+// Gone with the message whose reply is being written: in the chat with it once that is there. By chat: two of one card's
+// may be written at once, and their acts have the same ids.
+const actsSent = new Map() // chatId → Set of ids
+function renderActs() {
+  const note = $('acts-note')
+  if (!note) return
+  const acts = actsToSend()
+  note.hidden = !acts.length
+  note.setAttribute('aria-label', t`会随下一句带上的动作`)
+  note.replaceChildren(...(acts.length ? [
+    el('span', { text: t`会一起带上`, title: t`你在画面里做的事，随你的下一句告诉模型。点 × 就不带` }),
+    ...acts.map(act => el('button', { type: 'button', class: 'act-chip', title: t`${act.text}\n点一下就不带上`, 'aria-label': t`不带上「${act.label}」`, onclick: guard(() => dropAct(act)) }, [el('span', { text: act.label }), el('b', { text: '×', 'aria-hidden': 'true' })])),
+  ] : []))
+}
+/** One taken off: not sent, and the picture it was done in told, to put itself back. */
+async function dropAct(act) {
+  const from = ui.branchFrom
+  if (from?.resends) {
+    from.without = [...(from.without ?? []), act.id]
+    return renderActs()
+  }
+  const chatId = ui.chat.id
+  const { acts } = await api(`/api/chats/${chatId}/injections`, { method: 'POST', body: { uninject: [act.id] } })
+  if (ui.chat?.id !== chatId) return
+  ui.chat.acts = acts
+  renderActs()
+  if (act.from) tellFrames('injection.removed', { chatId, ids: [act.id] }, act.from.replace(/^card:/, ''))
+}
+
 function renderBranchNote() {
+  renderActs()
   // 剧本: the bar shows the story where the turn is sent from.
   if (ui.chat?.plot) renderPlot()
   const note = $('branch-note')
@@ -8675,6 +8926,7 @@ const rollbackTo = guard(async nodeId => {
 const deleteMessage = guard(async nodeId => {
   const chatId = ui.chat.id
   const back = rememberPlace()
+  const gone = ui.chat.path.find(node => node.id === nodeId)
   const view = await api(`/api/chats/${chatId}/delete-message`, { method: 'POST', body: { nodeId } }).catch(error => {
     // Not a fault: why this one stays, and what to do instead.
     if (error.status !== 400) throw error
@@ -8685,7 +8937,9 @@ const deleteMessage = guard(async nodeId => {
   broadcastEvent(TAVERN_EVENTS.MESSAGE_DELETED, ui.chat?.path.findIndex(node => node.id === nodeId) ?? -1)
   setChat(view)
   back()
-  toast(t`已删除，模型之后不再看到这一条`, 8000, { action: { text: t`撤销`, run: guard(async () => {
+  // One with versions: another of them is in its place now, which looked as if nothing had been deleted.
+  const other = gone && view.path.find(node => node.parent === gone.parent && node.role === gone.role && node.id !== nodeId)
+  toast(other ? t`已删除这一版，换成了另一版（还有 ${other.siblingCount} 版）` : t`已删除，模型之后不再看到这一条`, 8000, { action: { text: t`撤销`, run: guard(async () => {
     const view = await api(`/api/chats/${chatId}/delete-message`, { method: 'POST', body: { nodeId, deleted: false } })
     if (ui.chat?.id === chatId) setChat(view)
   }) } })
@@ -8743,6 +8997,7 @@ const android = (() => {
         openBatterySettings: native.openBatterySettings ? () => native.openBatterySettings(key) : null,
         batteryFree: native.batteryFree ? () => native.batteryFree(key) : null,
         keepAwake: native.keepAwake ? on => native.keepAwake(key, on) : null,
+        replies: replyBridge(native, key),
         // The screen kept on while devices sync. null in an app from before it.
         keepScreen: native.keepScreen ? on => native.keepScreen(key, on) : null,
         installUpdate: (url, sha256) => native.installUpdate(key, url, sha256),
@@ -8763,10 +9018,28 @@ const android = (() => {
 
 window.addEventListener('barcolor', event => android?.setBars?.(event.detail))
 
+const editingReplyTarget = () => !!topDialog() || !!document.querySelector('#transcript .msg.editing') || !!navigation.pending
+const replyAlerts = createReplyAlerts({
+  $, android, toast, current: () => ui.chat?.id, refresh: () => settingsMenu?.refresh(),
+  blocked: editingReplyTarget,
+  go: guard(async (id, stillWanted) => {
+    // A notification may outlive its chat. Don't select another one in its place.
+    const version = navigation.version
+    const target = (await api('/api/chats')).find(chat => chat.id === id)
+    if (!stillWanted() || version !== navigation.version) return
+    if (!target) {
+      toast(t`这段对话已经不在了`)
+      return 'gone'
+    }
+    if (editingReplyTarget()) return 'busy'
+    await navigate(target.cardId, id, intent => showCard(target.cardId, false, null, intent, true))
+  }),
+})
+
 // ─── 手机后台 ─────────────────────────────────────────────────────────
 // Many phones stop an app or its network once it is out of sight, and a reply is cut off. A turn that fails that way
 // after the page went away says where to change it (设置 → 更多 → 后台运行).
-const onPhone = () => document.documentElement.dataset.edition === 'android' || matchMedia('(hover: none) and (pointer: coarse)').matches
+const onPhone = () => document.documentElement.dataset.edition === 'android' || inputQuery('(hover: none) and (pointer: coarse)').matches
 const CUT_OFF = /连不上|连接|断开|断了|中断|超时|网络|timed? ?out|network|socket|terminated|ECONN|fetch failed|failed to fetch|load failed/i
 const TURN_MARK = 'turnInProgress'
 const backgroundHelp = () => ({ text: t`怎么设置`, run: guard(async () => {
@@ -8774,27 +9047,35 @@ const backgroundHelp = () => ({ text: t`怎么设置`, run: guard(async () => {
   settingsMenu.show('background')
 }) })
 
-/** In the phone app, the server lives and dies with the page: a turn still marked at the start was stopped with them. */
-function markTurn(on) {
+/** Android may discard the page while the app's server finishes the reply. */
+function markTurn(on, chatId = null) {
   if (!android) return
   android.keepAwake?.(on)
   try {
-    if (on) localStorage.setItem(TURN_MARK, '1')
+    if (on) localStorage.setItem(TURN_MARK, JSON.stringify({ chatId, at: new Date().toISOString() }))
     else localStorage.removeItem(TURN_MARK)
   } catch {
     // Private storage: nothing to say next time.
   }
 }
 
-function sayTurnStopped() {
-  let marked = false
+async function sayTurnStopped() {
   try {
-    marked = Boolean(android && localStorage.getItem(TURN_MARK))
+    const mark = android && localStorage.getItem(TURN_MARK)
     localStorage.removeItem(TURN_MARK)
+    if (!mark) return
+    if (mark === '1') {
+      if (ui.chat?.running) return
+    } else {
+      const { chatId, at } = JSON.parse(mark)
+      const chat = ui.chat?.id === chatId ? ui.chat : await api(`/api/chats/${chatId}`)
+      const reply = chat.path.findLast(node => node.role === 'assistant')
+      if (chat.running || (reply?.createdAt > at && !reply.closed && !reply.truncated)) return
+    }
   } catch {
     return
   }
-  if (marked && !ui.chat?.running) toast(t`上一轮没写完，应用可能在后台被系统停掉了`, 15000, { action: backgroundHelp() })
+  toast(t`上一轮没写完，应用可能在后台被系统停掉了`, 15000, { action: backgroundHelp() })
 }
 
 function renderBattery() {
@@ -8877,6 +9158,9 @@ const { chatMenu, chatExportMenu, importSillyTavernFile, importStory, importPack
   loadPresetDetail, speakerName, pluginById, pluginCompaction, labelOf, runCompaction, downloadStory, openCreatedChat, toast,
   navigation, selectCard, fillInput, fmt, stillOpen, jsonOf, STORY_FORMAT,
 })
+
+// A deleted reply is still the parent of the message edited and sent again.
+const parentOnPath = (chat, id) => chat.path.some(node => node.id === id || node.parent === id)
 
 function tipId() {
   const path = ui.chat.path
@@ -8967,7 +9251,8 @@ function generationNotice() {
 async function generate(endpoint, body, echoUserText, outcome = null, options = {}) {
   const chat = ui.chat
   if (navigation.pending || ui.turnNeedsRefresh || !chat || chat.cardId !== ui.cardId) return false
-  const nodeId = body.parentId ?? body.nodeId ?? body.userNodeId
+  if (body.parentId && body.parentId !== chat.replyTip && !parentOnPath(chat, body.parentId)) return false
+  const nodeId = body.nodeId ?? body.userNodeId
   if (nodeId && nodeId !== chat.replyTip && !chat.path.some(node => node.id === nodeId)) return false
   // 插件请求钩子: a plugin that changes requests and replies is asked about on each device, before its first turn there.
   if (!(await askTransport()) || ui.chat?.id !== chat.id) return false
@@ -8978,15 +9263,21 @@ async function generate(endpoint, body, echoUserText, outcome = null, options = 
   const pageScripts = await requestScripts.ask()
   if (ui.chat?.id !== chat.id) return false
   if (pageScripts) body = { ...body, pageScripts: true }
+  if (endpoint === 'turn' && injecting.size) await Promise.allSettled([...injecting])
+  if (ui.chat?.id !== chat.id) return false
   // A new turn may be compacted before (自动压缩): who writes the archive then.
   const compactor = endpoint === 'turn' ? pluginCompaction.preferred() : ''
   if (compactor) body = { ...body, compactor }
   const recorded = perf.begin('reply', chat.title)
   const notice = generationNotice()
+  if (endpoint === 'turn') actsSent.set(chat.id, new Set((chat.acts ?? []).map(act => act.id)))
+  renderActs()
   try {
     return await writeTurn(chat, endpoint, body, echoUserText, outcome, options, notice)
   } finally {
     if (!notice.following) notice.end()
+    actsSent.delete(chat.id)
+    renderActs()
     turnsClosing.delete(chat.id)
     lookAtChat()
     recorded({ messages: ui.chat?.path.length })
@@ -9002,7 +9293,7 @@ async function writeTurn(chat, endpoint, body, echoUserText, outcome, { prefix =
   follow.on = true
   const due = replyDue = { chatId, view: chat, known: new Set(chat.path.map(node => node.id)) }
   ui.busy.set(chatId, job)
-  markTurn(true)
+  markTurn(true, chatId)
   renderChat()
   lookAtChat()
   renderChats()
@@ -9042,6 +9333,8 @@ async function writeTurn(chat, endpoint, body, echoUserText, outcome, { prefix =
   let failure = null
   // The connection went before the turn's end was heard (a phone's screen locked): the server writes on.
   let dropped = false
+  const replyTicket = replyAlerts.ticket()
+  if (replyTicket) body = { ...body, replyTicket }
   // 已等 / 已写: the time under way, on the reply being written, every second.
   const ticking = setInterval(() => {
     const time = live()?.querySelector('.live-time')
@@ -9196,6 +9489,7 @@ async function writeTurn(chat, endpoint, body, echoUserText, outcome, { prefix =
         finishedNode = event.nodeId
         globalWriteFailed = event.warnings?.some(warning => warning.code === 'GLOBAL_WRITE_FAILED' && warning.turnId === finishedNode) ?? false
         cutShort = event.cut ?? null
+        replyAlerts.finished(finished, finishedNode, cutShort)
       } else if (event.type === 'error') {
         failure = event
       }
@@ -9226,7 +9520,7 @@ async function writeTurn(chat, endpoint, body, echoUserText, outcome, { prefix =
   })
   turnsClosing.add(chatId)
   ui.busy.delete(chatId)
-  markTurn(false)
+  if (![...ui.busy.values()].some(other => other.kind === 'turn')) markTurn(false)
   function savedWithoutView() {
     if (viewing() || navigation.pending?.chatId === chatId) viewOrder.invalidate(chatId)
     if (viewing()) {
@@ -9245,12 +9539,20 @@ async function writeTurn(chat, endpoint, body, echoUserText, outcome, { prefix =
   if (!dropped) notDue()
   if (dropped) {
     // What the server has: still writing, or written already. Followed from here, so sending again is not a second turn.
-    const fresh = await api(`/api/chats/${chatId}`).catch(() => null)
+    const read = async () => {
+      const fresh = await api(`/api/chats/${chatId}` + (replyTicket ? '?replyTicket=' + replyTicket : ''))
+      if (replyTicket && fresh.replyReady) {
+        replyAlerts.finished(fresh, fresh.replyReady)
+        delete fresh.replyReady
+      }
+      return fresh
+    }
+    const fresh = await read().catch(() => null)
     if (fresh && (fresh.running || fresh.path.at(-1)?.id !== tipBefore)) {
       // How it ends is seen from the chat then, not from the stream that broke off.
       chatEvents.ending(chatId, null)
       if (!fresh.running) turnsClosing.delete(chatId)
-      followServerTurn(fresh, fresh.runningTags ?? job.reasoningTags, notice)
+      followServerTurn(fresh, fresh.runningTags ?? job.reasoningTags, notice, read)
       if (viewing()) setChat(fresh)
       else renderChats()
       if (fresh.running) toast(viewing() ? t`连接断开了：这一轮还在后台写，写完会显示出来` : t`「${title}」：连接断开了，这一轮还在后台写`, 6000)
@@ -9295,7 +9597,7 @@ async function writeTurn(chat, endpoint, body, echoUserText, outcome, { prefix =
       if (!published && viewing()) return savedWithoutView()
     } else {
       if (navigation.pending?.chatId === chatId) viewOrder.invalidate(chatId)
-      if (!globalWriteFailed) {
+      if (!globalWriteFailed && (brokeOff || completeReply(finished, finishedNode, cutShort))) {
         toast(brokeOff ? t`「${title}」：${brokeOff}` : t`「${title}」这一轮写好了`, brokeOff ? 12000 : 5000, brokeOff ? { log: true } : undefined)
       }
     }
@@ -9303,7 +9605,9 @@ async function writeTurn(chat, endpoint, body, echoUserText, outcome, { prefix =
       const message = saveWarningText()
       toast(viewing() ? message : t`「${title}」：${message}`, 15000, { log: true })
     }
-    await refreshChats()
+    // The reply is committed and the composer is ready. Let send() release
+    // its double-click lock now. refreshChats discards stale list responses.
+    void guard(refreshChats)()
     return true
   }
   if (viewing()) renderChat()
@@ -9329,7 +9633,17 @@ async function writeTurn(chat, endpoint, body, echoUserText, outcome, { prefix =
 // Typed in the input box alone, as in SillyTavern: 继续生成 instead of a message.
 const CONTINUE_COMMAND = /^\/(?:continue|继续)$/i // i18n-ignore: a command
 
-const send = guard(async () => {
+// Lock before even the older extension hook: two clicks must not start two paid calls.
+// Leave the composer and its pictures/queued actions in place until the await succeeds.
+const submitting = new Map()
+const send = guard(async (automatic = false) => {
+  const key = ui.chat?.id
+  if (submitting.has(key)) return extensionsUi?.remindBeforeSend()
+  const letGo = () => { if (submitting.get(key) === letGo) submitting.delete(key) }
+  submitting.set(key, letGo)
+  try { await submitDraft(automatic, letGo) } finally { letGo() }
+})
+async function submitDraft(automatic, letGo) {
   if (navigation.pending || ui.turnNeedsRefresh || (ui.chat && ui.chat.cardId !== ui.cardId)) return
   const by = [...new Set([nextSendBy, ...draftWritersNow()].flat().filter(Boolean))]
   nextSendBy = null
@@ -9356,12 +9670,41 @@ const send = guard(async () => {
   // An extension may change an ordinary message, or hold it back; what it makes of one is never taken for a command.
   const command = Boolean(ui.chat && (CONTINUE_COMMAND.test(text) || playerCommand(text)))
   const typed = text
+  const originalChat = ui.chat
+  const originalBranch = ui.branchFrom
+  const originalPath = ui.chat?.path
+  const draftWas = input.value
+  const picturesWere = chatPictures.draft()
+  const filesWere = ui.directFiles.slice()
+  const sameDraft = () => input.value === draftWas && chatPictures.draft() === picturesWere &&
+    ui.directFiles.length === filesWere.length && filesWere.every((file, i) => file === ui.directFiles[i])
+  const valid = () => ui.chat === originalChat && ui.chat?.path === originalPath && ui.branchFrom === originalBranch &&
+    !navigation.pending && !ui.generating && !ui.turnNeedsRefresh && sameDraft()
   if (!command && extensionsUi?.asksBeforeSend) {
-    const [chatWas, boxWas] = [ui.chat?.id, input.value]
     const changed = await extensionsUi.beforeSend(text)
-    if (changed === null || navigation.pending || ui.generating || ui.chat?.id !== chatWas || input.value !== boxWas) return
+    if (changed === null || navigation.pending || ui.generating || ui.chat?.id !== originalChat?.id) return
+    if (!sameDraft()) return toast(t`已取消发送，请核对草稿`)
     if (!changed.trim() && !pendingSimOps.length && !chatPictures.count()) return
     text = changed.trim()
+  }
+  let preparation
+  if (!automatic && !command && originalChat && text && preparations.has()) {
+    if (!valid()) return
+    const model = originalChat.model || ui.defaultModel
+    const tip = tipId()
+    const parent = originalBranch?.parentId ?? tip
+    const picked = choiceWords(typed, parent)
+    const words = text === typed ? picked : picked === typed ? text : rules.play.withoutGameMarks(text).trim() || text
+    const messages = historyForSend(originalChat, parent, 50)
+    if (!messages) return toast(t`分支已变化，请核对后再发送`)
+    if (!model?.includes('/') || ui.models.find(m => m.id === model)?.storyOnly) {
+      toast(t`当前模型可能保留会话，已跳过发送前准备`, 6000)
+    } else if (!fightOfChoice(picked, parent)) {
+      const current = () => valid() && tipId() === tip && (ui.chat.model || ui.defaultModel) === model
+      const contexts = await preparations.run({ chatId:originalChat.id, messages, input:words }, current)
+      if (!contexts || !current()) return toast(t`已取消发送，请核对草稿`)
+      if (contexts.length) preparation = { tip, model, contexts }
+    }
   }
   // Sent: who wrote it goes with it, and the box starts over (AA6). Back in the box if it fails, still theirs.
   const draftText = input.value
@@ -9374,23 +9717,28 @@ const send = guard(async () => {
     for (const one of by) draftWriters.add(one)
     renderDraftWriters()
   }
-  if (command && CONTINUE_COMMAND.test(text)) {
-    input.value = ''
+  // The frames hear what the box holds, here too: one that puts a choice after it added it to words already sent.
+  const fillBox = words => {
+    input.value = words
+    broadcastInput(words)
     fitInput()
+  }
+  if (command && CONTINUE_COMMAND.test(text)) {
+    fillBox('')
     if (await continueLatest()) readingDevice?.sent(draftChat, draftText)
     return
   }
   if (command && playerCommand(text)) {
-    input.value = ''
-    fitInput()
+    fillBox('')
+    // A command may send itself (/send … | /trigger): that is no second click on the words just taken.
+    letGo()
     try {
       await runPlayerSlash(text, by)
       readingDevice?.sent(draftChat, draftText)
     } catch (error) {
       // Kept to fix and try again; not in another chat's box, nor one whose frame went while it ran (it may be done).
       if (error.code !== 'gone' && stillOpen(draftChat) && !input.value.trim()) {
-        input.value = text
-        fitInput()
+        fillBox(text)
         keepWriters()
       }
       throw error
@@ -9415,8 +9763,7 @@ const send = guard(async () => {
   const after = branch && parentId !== tipId() ? parentId : null
   ui.branchFrom = null
   renderBranchNote()
-  input.value = ''
-  fitInput()
+  fillBox('')
   const chatId = ui.chat.id
   // What the player picked says what is rolled or fought, whatever an extension made of its words.
   const picked = choiceWords(typed, parentId)
@@ -9439,17 +9786,16 @@ const send = guard(async () => {
   const displaySaid = said || (simOps.some(o => o.op === 'open_day') ? t`（开张营业）` : simOps.length ? t`（打理铺面）` : '')
   // The pictures go with it, and are back above the box if it fails (plans/73 §5).
   const pictures = chatPictures.take()
-  const ok = await generate('turn', { parentId, input: said, marks: vnUi.marks(ui.chat), ...actions, ...(files.length ? { files } : {}), ...(pictures.length ? { pictures: turnPictures(pictures) } : {}), ...(by.length ? { by } : {}) }, displaySaid, roll ? rules.play.rollOutcome(roll, rules.book) : null, { after, pictures })
+  const ok = await generate('turn', { parentId, input: said, ...(branch?.resends ? { resends: branch.resends, ...(branch.without ? { without: branch.without } : {}) } : {}), ...(preparation ? { preparation } : {}), marks: vnUi.marks(ui.chat), ...actions, ...(files.length ? { files } : {}), ...(pictures.length ? { pictures: turnPictures(pictures) } : {}), ...(by.length ? { by } : {}) }, displaySaid, roll ? rules.play.rollOutcome(roll, rules.book) : null, { after, pictures })
   // 模拟经营: what was queued on the board is done with once the turn is taken; a turn refused keeps it for the next try.
   if (ok && !ui.busy.has(chatId)) readingDevice?.sent(chatId, draftText)
   if (ok && simOps.length) markSimQueueSent(chatId)
   if (ok && after && !ui.turnNeedsRefresh) toast(t`原来那一版收在这条消息的 ‹ › 里，点一下就能切回`)
   // Keep the draft so nothing is lost, unless you have moved on to another chat or typed anew.
   if (!ok && ui.chat?.id === chatId && !input.value.trim()) {
-    input.value = typed
-    fitInput()
+    fillBox(typed)
     keepWriters()
-    if (branch && !ui.branchFrom && ui.chat.path.some(node => node.id === branch.parentId)) {
+    if (branch && !ui.branchFrom && parentOnPath(ui.chat, branch.parentId)) {
       ui.branchFrom = branch
       renderBranchNote()
     }
@@ -9459,9 +9805,9 @@ const send = guard(async () => {
     ui.directFiles = files
     renderDirectFiles()
   }
-})
+}
 
-const { renderQuickReplies, openQuickReplies } = createQuickRepliesBar({ guard, api, el, toast, ui, settingsMenu: () => settingsMenu, $, atBottom, openHideFloors, runPlayerSlash, draftWriters, setDraft, send })
+const { renderQuickReplies, openQuickReplies } = createQuickRepliesBar({ guard, api, el, toast, ui, submitting, settingsMenu: () => settingsMenu, $, atBottom, openHideFloors, runPlayerSlash, draftWriters, setDraft, send })
 
 /** What a turn already came to, for the wait while it is written again. */
 function outcomeOf(node) {
@@ -9497,6 +9843,7 @@ function continueLatest() {
 }
 
 const stop = guard(async () => {
+  preparations.cancel()
   if (!ui.chat) return
   // A plugin writing the archive of a compaction by itself: nothing is under way on the server. In a turn that waits for
   // it the turn is stopped, and the plugin as the turn ends: told first, the server would have the app write it.
@@ -9535,6 +9882,7 @@ const openSettings = guard(async () => {
   fillMemory(form)
   renderAccess(await access)
   renderBattery()
+  replyAlerts.render()
   fillProxy(form, ui.settings.proxy, await network)
   form.showReasoning.checked = ui.settings.showReasoning === true
   form.autoFillUpdate.checked = ui.settings.autoFillUpdate !== false
@@ -9561,7 +9909,7 @@ const openSettings = guard(async () => {
   layOutSettings({ form, card, providers: settingsProviders, presets: await presets })
   $('settings-dialog').showModal()
   // It opens on the search box: a phone's keyboard stays down until that is tapped.
-  if (matchMedia('(pointer: coarse)').matches) document.activeElement?.blur()
+  if (inputQuery('(pointer: coarse)').matches) document.activeElement?.blur()
 })
 
 /**
@@ -10213,6 +10561,7 @@ const vnUi = initVn({
   isGenerating: () => ui.generating,
   live: () => (ui.chat ? ui.busy.get(ui.chat.id) ?? null : null),
   display: (chat, node, latest = true) => replyDisplay(chat, node, latest),
+  liveShown,
   statusFor: (chat, node) => (usesStatusPlaceholder(scriptsFor(chat)) ? null : statusFor(chat, node)),
   // The HUD reads any card's variables: its own status bar layout, else one laid out from the state (whatever the preset).
   hudSpec: (chat, node) => {
@@ -10241,7 +10590,9 @@ const vnUi = initVn({
   changeWords: node => (rulesRunning() ? rules.play.changeWords(node.raw ?? node.text) : null),
   sheetNotes: (before, after) => (rules.play ? [...rules.play.sheetNotes(before?.game, after?.game, rules.book, after?.raw ?? after?.text), ...rules.play.achievementNotes(ui.chat?.path ?? [], after?.id)] : []),
   noteSound: name => rules.sound?.play(name),
-  sound: () => (rulesRunning() ? rules.sound : null),
+  sound: () => pageSound.player(),
+  loadSound: () => pageSound.make(),
+  openSound: () => openSound(),
   voiceVolume: () => mediaUi.voiceVolume(),
   setVoiceVolume: value => mediaUi.setVoiceVolume(value),
   rulesRunning: () => Boolean(rulesRunning()),
@@ -10311,13 +10662,9 @@ const vnUi = initVn({
   rollGate: () => rollGate(),
   startFight: () => startFight(),
   quickFight: () => quickFight(),
-  sceneSound: (weather, place) => {
-    if (!rulesRunning()) return
-    rules.sound?.setWeather(weather)
-    rules.sound?.setPlace(place)
-  },
-  readingSound: on => rules.sound?.setReading(on),
-  quietSound: () => rules.sound?.quiet(),
+  sceneSound: (weather, place) => pageSound.setStage(weather, place),
+  readingSound: on => pageSound.setReading(on),
+  quietSound: () => pageSound.leaveStage(),
   leaveFight: () => leaveFight(),
   choiceNote: (chat, node) => choiceNoteOf(chat, replyDisplay(chat, node, true)),
   fitInput,
@@ -10488,7 +10835,7 @@ const talkUi = initTalkDialog({ api, el, guard, openProviders: () => providersUi
 const regexUi = initRegex({ api, el, toast, guard, saveFile, context: regexContext, getCards: () => ui.cards, onChanged: regexChanged, openTalk: talkUi.open })
 // 手机上的下拉框 (web/select-sheet.js): on a touch screen a select opens a sheet in the page's look, not the system list.
 // Loaded apart, so a server from before the file only keeps the system's.
-if (matchMedia('(hover: none) and (pointer: coarse)').matches) import('/select-sheet.js').then(m => m.installSelectSheet()).catch(() => {})
+if (inputQuery('(hover: none) and (pointer: coarse)').matches) import('/select-sheet.js').then(m => m.installSelectSheet()).catch(() => {})
 const themeUi = initTheme({ api, el, toast, guard, getSettings: () => ui.settings, setSettings: settings => { ui.settings = settings }, onReading: () => fitInput(), openTalk: talkUi.open,
   // 我的配色 (plans/19 第八节 4.1): a file out, the workshop's 配色, publishing one.
   saveFile: (name, text, message) => saveFile(name, text, message),
@@ -10747,8 +11094,8 @@ const { goSetting, layOutSettings } = createSettingsLayout({
   guard, api, el, toast, ui, selectCard, openChat, saveFile, downloadPath, android, globalScriptsChanged,
   settingsMenu: () => settingsMenu, cardPermissions, GLOBAL_OWNER, showBlockWords, renderChat, renderChats, $, openSettings,
   pickLabel, personas: () => personas, presetsUi, mediaUi, openGallery, openCardRules, openUsage, providersUi, openPersonas, regexUi,
-  openToolPrompts, openQuickReplies, openBookManager, updateUi, onPhone, OTHER_LANGUAGE_NAME, workshopUi, openManual, loadPlugins,
-  pluginsList, loadExtensionsWindow, openChanges, openSync, syncWaiting: () => syncWaiting, openErrorLog, saveSettings, setChat,
+  openToolPrompts, openQuickReplies, openBookManager, updateUi, onPhone, replyAlerts, OTHER_LANGUAGE_NAME, workshopUi, openManual, loadPlugins,
+  pluginsList, loadExtensionsWindow, loadAddonsWindow, openChanges, openSync, openSound, syncWaiting: () => syncWaiting, openErrorLog, saveSettings, setChat,
   presence: () => presence, fmt, requestScripts, tokensText, contextUsed,
 })
 
@@ -11415,6 +11762,7 @@ function bind() {
     for (const file of files.filter(file => !tavern.includes(file) && !packages.includes(file))) await importStoryFile(file)
   })
   $('recap-export').addEventListener('click', exportRecap)
+  $('input').addEventListener('input', () => preparations.cancel())
   $('composer').addEventListener('submit', event => { event.preventDefault(); send() })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) for (const job of ui.busy.values()) job.wentAway = true
@@ -11438,7 +11786,7 @@ function bind() {
   })
   // A phone's keyboard has no Shift+Enter: there its Enter key starts a new line and the send button
   // sends. Ctrl+Enter sends everywhere (a tablet with a keyboard).
-  const touchKeyboard = matchMedia('(hover: none) and (pointer: coarse)')
+  const touchKeyboard = inputQuery('(hover: none) and (pointer: coarse)')
   $('input').addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.isComposing) return
     if (event.ctrlKey || event.metaKey || (!event.shiftKey && !touchKeyboard.matches)) {
@@ -11507,7 +11855,7 @@ function bind() {
     // On a touch screen, typing means a keyboard is up, whether or not the viewport says so: an iPhone does not
     // shrink the page, it slides all of it up until its bottom meets the keyboard (--kb stays 0), and the input box
     // sat over the home bar's inset as well (.keyboard-up in style.css).
-    const touch = matchMedia('(hover: none) and (pointer: coarse)')
+    const touch = inputQuery('(hover: none) and (pointer: coarse)')
     const syncKeyboard = () => {
       const viewport = window.visualViewport
       const typed = typing()
@@ -11560,6 +11908,7 @@ function bind() {
   $('guide-open').addEventListener('click', openGuide)
   $('chat-plot').addEventListener('click', usePlot)
   $('chat-group').addEventListener('click', toggleGroupChat)
+  $('chat-sound').addEventListener('click', openSound)
   // 群聊显示: a face opens that one's 表情包; a sticker sent with no picture, at its mood.
   $('transcript').addEventListener('click', event => {
     const target = event.target.closest?.('.say-sticker.missing, .say .say-face')
@@ -11656,7 +12005,6 @@ async function boot() {
   if (status?.edition) document.documentElement.dataset.edition = status.edition
   frameWorld.about({ version: status?.version ?? '', android: Boolean(android) || status?.edition === 'android' })
   // A phone's app keeps the place in the story and what was typed: the page can go at any moment. A browser keeps what was typed.
-  const { browserShelf, deviceReading, phoneShelf } = await import('/device-reading.js')
   const app = android?.shelf || (status?.edition === 'ios' && window.webkit?.messageHandlers?.reading)
   const keeper = app || browserShelf(() => localStorage)
   if (keeper) {
@@ -11699,7 +12047,7 @@ async function boot() {
   if (ui.features.privacyNotice && ui.settings && ui.settings.privacyNotice < (status?.privacyNoticeVersion ?? 1)) {
     allowLibraries(false)
     const update = await api('/api/update').catch(() => ({}))
-    await showPrivacyNotice({
+    await startUp.ask(() => showPrivacyNotice({
       el,
       features: ui.features,
       settings: ui.settings,
@@ -11710,7 +12058,7 @@ async function boot() {
         if (choice.autoCheck !== undefined) await api('/api/update/settings', { method: 'PUT', body: { autoCheck: choice.autoCheck } })
         ui.settings = await api('/api/settings', { method: 'PUT', body: { cdnLibraries: choice.cdnLibraries, privacyNotice: status.privacyNoticeVersion } })
       },
-    })
+    }))
   }
   allowLibraries(ui.settings?.cdnLibraries !== false)
   if (ui.features.subscription) {
@@ -11764,6 +12112,7 @@ async function boot() {
     renderChat()
   }
   sayTurnStopped()
+  replyAlerts.ready()
   // After an update: what is new, once (someone with cards already has updated; a new player has not).
   ui.appVersion = status?.version ?? ''
   whatsNewUi.boot({ version: status?.version, returning: ui.cards.length > 0, recovered, device: readingDevice })

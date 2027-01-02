@@ -9,7 +9,7 @@ import { createServer } from 'node:http'
 import { appHelp } from '../server/help.mjs'
 import { translationsOf, withLanguage } from '../server/i18n.mjs'
 import { lettersOf, manualChapter, manualContents, manualError, manualSection, searchManual } from '../server/manual.mjs'
-import { SETTINGS_PANELS, SETTINGS_PATH, settingsPlace } from '../web/shared/manual.js'
+import { DISCORD, SETTINGS_PANELS, SETTINGS_PATH, settingsPlace } from '../web/shared/manual.js'
 import { settingsMenu } from '../scripts/guide-check.mjs'
 import { writeHantGuide } from '../scripts/i18n-zh-hant.mjs'
 import { browserPath, openPage } from './browser-page.mjs'
@@ -57,6 +57,9 @@ test('every path into the settings the help writes leads to a row that is there'
   assert.deepEqual([...new Set(lost)], [])
   assert.deepEqual(settingsPlace('设置 → 更多 → 多端同步的最上面', rows).row.title, '多端同步')
   assert.deepEqual(settingsPlace('设置 → 模型 → 模型供应商 → 添加', rows).rest, ['添加'])
+  // A category by the name it had: notes of that time still lead there.
+  assert.equal(settingsPlace('设置 → 配图与朗读 → 朗读', rows).row.panel, '配图与声音')
+  assert.match('设置 → 配图与朗读 → 朗读', new RegExp(`^${SETTINGS_PATH}$`))
   // On an English page the rows are English, the path as the docs write it.
   const english = { 连接: 'Connection', 网络代理: 'Proxy' }
   assert.ok(settingsPlace('设置 → 连接 → 网络代理', [{ panel: 'Connection', title: 'Proxy' }], text => english[text] ?? text))
@@ -114,6 +117,12 @@ test('in the page: the three steps, the guide searched, and a path followed into
   await page.until(`document.querySelector('.manual-page h2 + .manual-hit')?.dataset.section?.startsWith('err-')`)
   await page.click('.manual-home')
   await page.until(`document.querySelector('.manual-star a')?.href === 'https://github.com/Shikasar7/CicaTavern'`)
+  assert.equal(await page.evaluate(`document.querySelector('.manual-star .manual-discord a').href`), DISCORD)
+  // And where a problem is sent from.
+  await page.evaluate(`document.querySelector('dialog.manual').close()`)
+  await page.click('#open-settings')
+  await page.clickWhen(`[...document.querySelectorAll('#settings-dialog[open] button')].find(one => one.textContent.trim().startsWith('错误日志'))`)
+  await page.until(`document.querySelector('dialog.diagnostics[open] .diag-discord a')?.href === '${DISCORD}'`)
 })
 
 test('on a phone: the contents scroll to the last chapter, and the back key goes one level up before it closes a window', { skip: !browserPath() && 'no browser' }, async t => {

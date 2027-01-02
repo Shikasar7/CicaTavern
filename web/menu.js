@@ -1,5 +1,5 @@
 // @ts-check
-// The settings windows' layout (设置, 配图与朗读): a menu of panels whose rows
+// The settings windows' layout (设置, 配图与声音): a menu of panels whose rows
 // each open one part on its own page, or run an action (another window). The
 // title row and the save row stay in place while the middle scrolls. From a
 // page, 返回 (the close button there), a click outside the window or Esc goes
@@ -7,6 +7,7 @@
 // to, they close it, asking first when something typed is not saved. Everything stays
 // in one form, so one 保存 saves every part.
 import { t } from '/i18n.js'
+import { inputQuery } from '/finger.js'
 import { guideMark } from '/manual-links.js'
 
 // Line icons in the app's stroke style (style.css draws them).
@@ -123,7 +124,7 @@ export function comboBox(el, { input, options, empty = '' }) {
   }
   const names = () => [...offered().keys()]
   // A finger's keyboard would cover the list: only a mouse gets the box focused for it.
-  const focusBox = () => { if (matchMedia('(hover: hover) and (pointer: fine)').matches) input.focus({ preventScroll: true }) }
+  const focusBox = () => { if (inputQuery('(hover: hover) and (pointer: fine)').matches) input.focus({ preventScroll: true }) }
   let rows = []
   let active = -1
   let picking = false

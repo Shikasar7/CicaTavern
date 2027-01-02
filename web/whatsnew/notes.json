@@ -2531,6 +2531,96 @@
           }
         }
       ]
+    },
+    {
+      "version": "4.1.0",
+      "date": "2027-01",
+      "items": [
+        {
+          "image": "4.1.0-stage.webp",
+          "zh": {
+            "title": "卡的画面能和正文并排了",
+            "text": "优化了 3D 表现和画面布局。作者给卡做的三维场景、桌游、地图，可以开在正文旁边：电脑上在左边，手机上在上面，照样读、照样打字。中间的线能拖，能全屏，也能收起；收起后要你再点才会打开。\n在画面里做的事（拆信、点灯）会跟着你的下一句告诉模型。输入框上方看得到会带上什么，不想带的点一下去掉。\n卡的作者做了画面才有。自己做卡的，创作者工具包里有教程和样板，模型和声音在卡的 ⋯ →「卡的文件…」里加。"
+          },
+          "en": {
+            "title": "A card's scene beside the story",
+            "text": "3D scenes and their layout have been improved. A 3D scene, board game or map made for a card can now open beside the story: on the left on a computer, above the text on a phone. You can keep reading and typing. Drag the line between them, go full screen, or collapse it; once collapsed, it opens only when you press it again.\nWhat you do in the scene (open a letter, light a lamp) is told to the model with your next message. The row above the input box shows what goes with it, and a click takes one off.\nOnly cards whose authors made a scene have one. If you make cards, the creator kit has a tutorial and a sample, and models and sounds go in under the card's ⋯ → Card files…."
+          }
+        },
+        {
+          "image": "4.1.0-music.webp",
+          "zh": {
+            "title": "普通聊天也能放音乐了",
+            "text": "不用开游戏规则，也不用进视觉小说。在「设置 → 配图与声音 → 音乐与音效」里上传自己的音乐，再打开「普通聊天也放音乐」（默认关）。放着的时候顶栏有「音乐」按钮，点开就能换歌或关掉。\n可以传所有卡通用的音乐，不用每张卡各传一遍。进出视觉小说、换到别的卡再回来，都从上次停的地方接着放。\n「配图与朗读」改名叫「配图与声音」了，东西都还在。"
+          },
+          "en": {
+            "title": "Music in plain chats",
+            "text": "No game rules or visual novel needed. Upload your own music in Settings → Pictures & sound → Music & effects, then turn on “Music in plain chats too” (off by default). While it plays, a music button in the top bar lets you change tracks or stop it.\nMusic can now be shared by every card, and picks up where it stopped as you enter or leave the visual novel or come back to a card.\n“Pictures & voice” is now called “Pictures & sound”. Everything is still there."
+          }
+        },
+        {
+          "image": "4.1.0-alerts.webp",
+          "not": [
+            "ios"
+          ],
+          "zh": {
+            "title": "回复写好了会叫你",
+            "text": "在「设置 → 更多 → 写完提醒」里打开，默认关。切到别的应用或对话时，写好了会发一条通知，点它回到这段对话。通知里没有角色名和正文。\n安卓还能打开「在后台显示生成进度」，手机支持时在灵动岛或状态栏看用时，别的手机在通知栏里看。电脑上要留着发消息的标签页；浏览器不允许通知时，标签页标题也会提醒。"
+          },
+          "en": {
+            "title": "Get called back when a reply is ready",
+            "text": "Turn it on in Settings → More → Reply alerts (off by default). When you're in another app or chat, you get a notification once the reply is written; tap it to return to that chat. It never shows character names or chat text.\nAndroid can also show progress in the background, with a timer in the status bar on phones that support it and in the notification shade on the rest. On a computer, keep the tab you sent from open. If the browser doesn't allow notifications, the tab's title tells you instead."
+          }
+        },
+        {
+          "icon": "↩️",
+          "zh": {
+            "title": "删掉重来更顺手了",
+            "text": "删掉最新的回复后，你最后那句话下面就有「重新生成」和「编辑重发」，视觉小说里也一样。以前点「重新生成」会重写上一轮，你最后那句也跟着不见。\n手机上连着删消息，不会再被「已删除」的提示挡住。\n有的安卓手机误报自己接着鼠标，找不到「编辑重发」，旧消息下面也没有按钮，现在都有了。"
+          },
+          "en": {
+            "title": "Deleting and trying again is easier",
+            "text": "After you delete the latest reply, Regenerate and Edit & resend appear under your last message, and the visual novel does the same. Before, Regenerate rewrote the turn before and your last message went with it.\nOn phones, the “Deleted” notice no longer covers the button when you delete several messages in a row.\nSome Android phones wrongly report a mouse, which hid Edit & resend and the buttons under older messages. They are there now."
+          }
+        },
+        {
+          "icon": "🧩",
+          "not": [
+            "ios",
+            "android"
+          ],
+          "zh": {
+            "title": "电脑上能装「官方附加包」",
+            "text": "有些功能不是每个人都用得上，会另外发布，要用的人自己下载。在「设置 → 更多 → 官方附加包」里选文件，或者直接拖进窗口，装好马上能用，更新应用后还在。\n只能装官方签过名的文件，装之前会先写清楚用它要注意什么。"
+          },
+          "en": {
+            "title": "Official add-ons on computers",
+            "text": "Some features aren't for everyone, so they are released separately for those who want them. In Settings → More → Official add-ons, pick the file or drag it into the window. It works at once and stays after the app updates.\nOnly files signed by us can be installed, and the window says what to know before you use one."
+          }
+        },
+        {
+          "image": "4.1.0-discord.webp",
+          "zh": {
+            "title": "有 Discord 服务器了，工坊账号能关联",
+            "text": "求助、提意见、找卡、聊做卡都可以来。从左栏「指南」的首页进，或者从创意工坊进：电脑上点工坊顶上的「Discord」，手机上在「我的」里点「加入服务器」。\n工坊账号也能关联 Discord，用邮箱或 GitHub 登录的也可以：在「我的发布 → Discord」里点「关联 Discord…」，照提示授权、填确认码，再加入服务器，就会显示你的工坊等级，升级时喜报频道也会发一条。不想要的，都能在那里关掉。"
+          },
+          "en": {
+            "title": "A Discord server, and accounts that link to it",
+            "text": "Come for help, feedback, finding cards and talking about making them (the server is in Chinese). The way in is on the first page of the Guide in the left sidebar, and in the Workshop: Discord at the top on a computer, or Join the server under My submissions on a phone.\nAny Workshop account can link to Discord, including those that log in by e-mail or GitHub: press Link Discord… in My submissions → Discord, authorize it, type the code and join the server. Your Workshop level then shows there, and the congratulations channel gets a post when you level up. You can turn off either in the same place."
+          }
+        },
+        {
+          "icon": "✨",
+          "zh": {
+            "title": "还有这些",
+            "text": "卡可以带模型、动作、声音这些附带文件，备份、多端同步和导出都会带上；暂时不能投到工坊。\n插件能在你发送前先整理一份参考资料，第一次会问你，准备时能跳过，也能取消发送。它可能另外调用模型，会多花钱。\n没开游戏规则的卡，在视觉小说里也能有雨声、风声和雷声。\n来回切换带大段脚本的卡，内存不再一直涨；打字时卡的界面铺满窗口，光标不再被抢走。\niPhone、iPad 和 Mac 上有些卡的对话打开就卡死，修好了。打开应用不会一直空着只剩输入框。视觉小说的第一句不再露出「01: 通过」这类该藏起来的内容。"
+          },
+          "en": {
+            "title": "And more",
+            "text": "Cards can bring attached files such as models, motions and sounds, which backups, device sync and exports carry along. They can't go to the Workshop yet.\nPlugins can gather reference notes before you send. You're asked the first time, and can skip it or cancel the message while it works. It may call a model separately, which costs extra.\nCards without game rules can have rain, wind and thunder in the visual novel too.\nSwitching between cards with large scripts no longer uses more and more memory, and a card's interface filling the window no longer takes the cursor while you type.\nOn iPhone, iPad and Mac, the chats of some cards no longer freeze the app as they open. The app no longer stays empty with only the input box at start. In the visual novel, hidden self-checks (“01: passed”) no longer show as the first line."
+          }
+        }
+      ]
     }
   ]
 }

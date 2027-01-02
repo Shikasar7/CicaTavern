@@ -68,13 +68,13 @@ If the text arrives quickly but the page itself lags, tick “Record” in **Set
 
 1. Open **Settings → More → Error log**, or click “Error log” after the message.
 2. If the problem is in what the reply says, such as broken formatting or the wrong speaker, open that chat first. Then tick “Include the open chat's last turn (your input and the model's output as written)”.
-3. Click “Copy” or “Save as a file”, and post it in the QQ group or as a GitHub issue. Say which platform you are on, what you did and what you saw.
+3. Click “Copy” or “Save as a file”, and post it on the Discord server (linked in the Error log window), in the QQ group or as a GitHub issue. Say which platform you are on, what you did and what you saw.
 
 The log is never sent by itself. What is in the box is everything you will be sending. Read it before you post:
 
 - Already removed: API keys, tokens, passwords, and your user name on the computer.
 - Still there: provider names and addresses, model names, system and browser versions, the names of scripts or files that failed, and the provider's own error text. If you don't want people to know which relay you use, delete that first.
-- If you ticked “Include …”, what you wrote in that turn, the model's reply, the chat title, and the names of the card and preset are included unchanged. On GitHub, everyone can see them.
+- If you ticked “Include …”, what you wrote in that turn, the model's reply, the chat title, and the names of the card and preset are included unchanged. On Discord and GitHub, everyone can see them.
 
 You can't edit the text in the box. To remove something, paste it somewhere else first.
 

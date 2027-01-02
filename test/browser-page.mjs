@@ -45,6 +45,8 @@ export function browserPath() {
 /**
  * A page of the browser to ask things of: { evaluate(expression), until, clickWhen, click, once, screenshot, media, cdp, close(), requests };
  * `gpu`: for a page that draws with WebGL, which Chrome on a Mac has none of without its graphics card.
+ * `oneProcess`: for a script put into every new document that is to reach a card's frame too: the whole Chrome (a Mac's
+ * tests) has a sandboxed frame in a process of its own, where it does not come.
  * `width`/`height`: the window (a phone's, say). `network`: every request the page makes, from its first, kept in
  * `requests` ({ url, type }). `whatsNew`: let the app show this version's 更新了什么 at start; off, it counts as seen
  * before the page's first script runs (shown a moment after the start, it covered what a test opened and took its
@@ -59,7 +61,7 @@ export function browserPath() {
  * - `once(condition, read)`: `read` (an expression, its value as JSON) in the same go as `condition` holds (drawn again
  *   in between, what was waited for is empty for a moment).
  */
-export async function openPage(url, { width = 1200, height = 900, network = false, whatsNew = false, gpu = false } = {}) {
+export async function openPage(url, { width = 1200, height = 900, network = false, whatsNew = false, gpu = false, oneProcess = false } = {}) {
   // The profile is a folder of the same name inside a new one each time: on Windows Chrome registers its profile's last
   // folder name in a table all programs share and never takes it out. With a new name each start, tests had filled it by
   // 2026-12-26 (15,595 of its 16,384 places), and Windows' own permission window crashed.
@@ -78,7 +80,7 @@ export async function openPage(url, { width = 1200, height = 900, network = fals
   await writeFile(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: downloads, prompt_for_download: false }, savefile: { default_directory: downloads } }))
   // MacAppCodeSignClone off: on a Mac each start of Chrome makes a copy of the whole app in the temporary folder, and
   // one that is killed leaves it there (4,366 of them, 7 GB, on the build Mac by 2026-12-22).
-  const child = spawn(browserPath(), ['--headless=new', '--disable-features=MacAppCodeSignClone', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--disable-default-apps', '--no-default-browser-check', ...(gpu && process.platform === 'darwin' ? [] : ['--disable-gpu']), '--mute-audio', '--lang=zh-CN', '--accept-lang=zh-CN', `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, TEMP: temp, TMP: temp } })
+  const child = spawn(browserPath(), ['--headless=new', `--disable-features=MacAppCodeSignClone${oneProcess ? ',IsolateSandboxedIframes' : ''}`, '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--disable-default-apps', '--no-default-browser-check', ...(gpu && process.platform === 'darwin' ? [] : ['--disable-gpu']), '--mute-audio', '--lang=zh-CN', '--accept-lang=zh-CN', `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, TEMP: temp, TMP: temp } })
   // Once only: a page closed by its test and again by t.after waited for an exit that had come already (killed, the
   // child's exitCode stays null: signalCode says it), so the test hung until its timeout.
   let closing = null

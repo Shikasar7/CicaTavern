@@ -12,6 +12,7 @@ import { cleanPlot, fitProgress, progressOn, sceneOf, SPOILERS, cleanPace, TIGHT
 import { buildChatPrompt, chatTemplates, fixedWorldBooks, replaceMacros, templateText } from './prompt.mjs'
 import { openingInit, greetingState } from './initial-vars.mjs'
 import { constantEntries, entryText, entryTitle, initialState, isInitvar, lateEntries, worldFile } from './worldbook.mjs'
+import { sentActs, waitingActs } from './injections.mjs'
 import { applyStateUpdates, applyWrites, displayText } from './state.mjs'
 import { diffWrites, hasEjs, renderTemplate } from './template.mjs'
 import { GLOBAL_VARS_REV, httpError, newId } from './store.mjs'
@@ -1619,6 +1620,8 @@ export function chatView(chat) {
       recalledBy: node.recalledBy?.length ? node.recalledBy : undefined,
       // The plugins that wrote or changed this message (plugin:<id>): its pages are theirs until trusted (专门复核 W1).
       pluginEdits: node.pluginEdits?.length ? node.pluginEdits : undefined,
+      // What the player did in the card's picture, sent with this message (injections.mjs).
+      acts: node.sentWith?.length ? sentActs(node) : undefined,
       createdAt: node.createdAt,
     }
   })
@@ -1670,6 +1673,8 @@ export function chatView(chat) {
     path,
     // What the next turn follows: the latest reply, even one deleted (it is not in `path` then).
     replyTip: lastAssistant?.id ?? null,
+    // What the player did in a card's picture since, not sent yet: it goes with their next message (injections.mjs).
+    acts: waitingActs(chat, lastAssistant?.id ?? ''),
     folded: foldedTurns(chat, index, active),
     // Turns a manual compaction would fold into a summary; 0 when there is nothing worth it, and why
     // (compactBlock). Folded branches can be summarized without changing the book.

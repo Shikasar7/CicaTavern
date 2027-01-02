@@ -20,7 +20,6 @@ import * as growth from '/game-growth.js'
 import { birthWords, raisesOn, worthChange } from '/game-raise.js'
 import { heroSheet, rosterOf, switchedTo } from '/shared/game/heroes.js'
 
-export { createSound } from '/game-sound.js'
 export { growth, levelUpCard, pendingOf }
 export const fighterShown = growth.fighterShown
 export { ACHIEVEMENTS, tallyOf, reachedBy } from '/shared/game/achievements.js'

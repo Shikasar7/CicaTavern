@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.1 的代码生成（server/workshop/checks.mjs CHECK_CODES），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.1.0 的代码生成（server/workshop/checks.mjs CHECK_CODES），不要手改：改应用代码再生成。 -->
 
 # 检查代码
 
@@ -27,6 +27,8 @@
 | `file-too-big` | error（投不了稿） | 减小文件：压缩图片、去掉用不到的素材；卡的文件包和 mod 的上限比单个文件大。 |
 | `card-unreadable` | error（投不了稿） | 角色卡要是带 chara 或 ccv3 数据的 PNG、角色卡 JSON，或者用 pack 打出来的 .cicapack。 |
 | `pack-manifest` | error（投不了稿） | 文件包里要有 cicatavern-pack.json，format 写 cicatavern-card-pack，card 写 card.json 或 card.png：pack 会补一个最小的。 |
+| `pack-files-wrong` | error（投不了稿） | 清单（cicatavern-pack.json）的 files 里每一行，左边是名字，右边是 files/ 文件夹里的文件名，只用英文字母、数字、点、- 和 _。文件要真的在那里，大小写也要一样。 |
+| `pack-files` | warn（多半有问题） | 带附带文件（清单里的 files）的包暂时不能投到官方工坊：可以把文件包直接发给别人；要投稿就去掉这一项，或者把小的内容写进脚本。 |
 | `card-check-error` | error（投不了稿） | 照这一条的说明改卡；在 CicaTavern 里「检查这张卡」能看到同样的结果和修改建议。 |
 | `card-check-warn` | warn（多半有问题） | 照这一条的说明看看要不要改：不影响投稿；在 CicaTavern 里「检查这张卡」的「可能有问题」是同样的结果，多数能一键修复。 |
 | `remote-code` | error（投不了稿） | 把代码全部写进文件里，不从网上加载脚本（<script src>、import()、fetch 来的代码都不行）。 |
@@ -40,6 +42,7 @@
 | `plugin-requires` | warn（多半有问题） | 在插件文件顶层写 "requires": { "app": "x.y.z" }：比它旧的应用（认得这个字段的）不装这个插件，工坊也照它挡住旧版应用。不写也能装，只是在旧版应用里用到新能力的地方会失败。 |
 | `plugin-provides` | warn（多半有问题） | provides 写成 [{ "type": "contacts.list", "about": "给玩家看的一句话" }]，最多 32 项。写错的那一项会被忽略，别的插件就问不到它。 |
 | `plugin-compaction-mixed` | warn（多半有问题） | 把 CicaTavern.compaction 单独放一段脚本：和 transport.register、memory.provideRecall 或 background.register 写在同一段里，那一段只在服务器上运行，页面找不到它来写剧情存档。 |
+| `plugin-prepare-mixed` | warn（多半有问题） | 把 CicaTavern.sendPipeline.register 单独放在页面常驻脚本里，不能和服务器钩子或后台任务写在同一段里。 |
 | `plugin-background-mixed` | warn（多半有问题） | 把 CicaTavern.background.register 单独放一段脚本：和 transport.register 或 memory.provideRecall 写在同一段里，后台任务不会登记。 |
 | `plugin-code` | info（审核时人会看） | 审核时会读全部脚本和页面，和写的理由对照。 |
 | `json-unreadable` | error（投不了稿） | 这种作品的文件要是 UTF-8 的 JSON。 |

@@ -30,7 +30,7 @@ test('a failing file is tried again alone: a pass then is green and named; one t
     const dir = await mkdtemp(path.join(tmpdir(), 'windows-ci-test-'))
     t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }))
     await mkdir(path.join(dir, 'test'))
-    for (const name of ['windows-ci.mjs', 'windows-ci-files.mjs', 'browser-page.mjs']) await cp(path.join(here, name), path.join(dir, 'test', name))
+    for (const name of ['windows-ci.mjs', 'windows-ci-files.mjs', 'browser-page.mjs', 'temp-run.mjs']) await cp(path.join(here, name), path.join(dir, 'test', name))
     const good = "import test from 'node:test'; test('fine', () => {})"
     for (const [name, code] of Object.entries({ 'update.test.mjs': good, 'workshop-trust-marks.test.mjs': good, 'fine.test.mjs': good, ...files })) await writeFile(path.join(dir, 'test', name), code)
     const env = { ...process.env, GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md') }

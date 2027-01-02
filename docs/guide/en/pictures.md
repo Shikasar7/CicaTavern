@@ -5,7 +5,7 @@ Add illustrations to the story. This chapter covers what to draw with, how to ge
 ## Do this first
 
 1. Choose a way to draw from the table below, and get the account or the software ready.
-2. Open **Settings → Pictures & voice → Illustrate** and click “Image backend”. Choose your way under “Draw with”, fill in the fields below it and click “Save”.
+2. Open **Settings → Pictures & sound → Illustrate** and click “Image backend”. Choose your way under “Draw with”, fill in the fields below it and click “Save”.
 3. Go back to the chat and click the picture icon below a reply.
 4. Wait for the helper model to write the prompt. The “Illustrate” window then opens. Look the prompt over and click “Draw”.
 5. The picture appears in that reply. If you don't like it, click “Redraw” on the picture.

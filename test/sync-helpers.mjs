@@ -72,7 +72,7 @@ export async function legacyHub(t, a) {
     hello: () => hello(at), pair, keyOf,
     async call(me, op, { plugins: _plugins, ...args }, payload) {
       const answer = await call({ address: at, me, peer: deviceId, key: await keyOf(me) }, op, args, payload)
-      if (op === 'manifest') delete answer.result.providerSecrets
+      if (op === 'manifest') for (const name of ['providerSecrets', 'sharedMusic']) delete answer.result[name]
       seen.push({ op, keys: [args.key, ...Object.keys(args.entries ?? {}), ...Object.keys(answer.result?.items ?? {}), ...(answer.result?.gone ?? []), ...Object.keys(answer.result?.skip ?? {})].filter(Boolean), plugins: answer.result?.plugins })
       return answer
     },

@@ -182,8 +182,8 @@ export function createVoices({ root, settings, providers, proxy = () => null, fe
       return { source, ...target, emotion: source.emotion(ctx.media), speaker: `${source.id}|${model}|${value.slice(cut + 1)}` }
     }
     if (hasBridge) return viaBridge(value)
-    if (!value) throw httpError(400, msg`这张卡没选音色，也没有本地语音桥接：在「配图与朗读」里给它选一个浏览器音色或云端音色`)
-    throw httpError(400, msg`认不出音色「${value}」：在「配图与朗读」里给这张卡重新选音色`)
+    if (!value) throw httpError(400, msg`这张卡没选音色，也没有本地语音桥接：在「配图与声音」里给它选一个浏览器音色或云端音色`)
+    throw httpError(400, msg`认不出音色「${value}」：在「配图与声音」里给这张卡重新选音色`)
   }
 
   /** One piece of speech, not cached. */
@@ -286,7 +286,7 @@ export function createVoices({ root, settings, providers, proxy = () => null, fe
     // Up to two voices from each source that is set up.
     const ready = sources.filter(source => source.configured(ctx)).flatMap(source => source.list(ctx).slice(0, 2).map(v => msg`${source.label}「${v.label.split(' · ')[0]}」`))
     const pick = ready.length ? msg`给这张卡选一个音色（可用：${ready.join(msg`、`)}）` : msg`给这张卡选一个音色`
-    return msg`这张卡还没选对白音色，默认用本地语音桥接当前的音色，可是${error.message.replace(/[。.]$/, '')}。在「配图与朗读」里${pick}，就不用本地语音桥接了。`
+    return msg`这张卡还没选对白音色，默认用本地语音桥接当前的音色，可是${error.message.replace(/[。.]$/, '')}。在「配图与声音」里${pick}，就不用本地语音桥接了。`
   }
 
   /**
@@ -343,7 +343,7 @@ export function createVoices({ root, settings, providers, proxy = () => null, fe
     return { models: await source.models({ ...(await context(draft)), signal }) }
   }
 
-  /** Every source with its voices, for 配图与朗读; each says how long a piece it takes (chunkMax). */
+  /** Every source with its voices, for 配图与声音; each says how long a piece it takes (chunkMax). */
   async function list() {
     const ctx = await context()
     const { media } = ctx

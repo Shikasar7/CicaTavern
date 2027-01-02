@@ -31,6 +31,7 @@ test('a picture\'s name is cleaned and the index kept to its limits', () => {
   assert.equal(cleanImageName('剑'.repeat(60)), '剑'.repeat(40))
   assert.equal(cleanImageName('/:*'), '')
   assert.equal(cleanImageName(7), '')
+  assert.equal(cleanImageName(' __proto__ '), '')
 
   const index = cleanImageIndex({
     '本命剑·凡铁': 'img-aaaaaa.webp',

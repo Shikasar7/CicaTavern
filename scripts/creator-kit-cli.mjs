@@ -200,7 +200,21 @@ export async function packFolder(dir) {
   }
   const notes = []
   const all = (await filesOf(dir)).filter(file => file.path !== FILES_LIST)
-  const carried = file => PACKED_TOP.test(file.path) || PACKED_DIRS.some(folder => file.path.startsWith(`${folder}/`))
+  // Only the attachments the card names, never the rest of the author's files/ folder.
+  const manifest = kind === 'card' && all.find(file => file.path === PACK_MANIFEST)
+  const attached = new Set()
+  if (manifest) {
+    let names
+    try {
+      names = JSON.parse(manifest.data.toString('utf8').replace(/^\uFEFF/, ''))?.files
+    } catch {
+      // Leave an unreadable manifest to the pack check as before.
+    }
+    if (names && typeof names === 'object' && !Array.isArray(names)) {
+      for (const name of Object.values(names)) if (typeof name === 'string') attached.add(`files/${name}`)
+    }
+  }
+  const carried = file => PACKED_TOP.test(file.path) || PACKED_DIRS.some(folder => file.path.startsWith(`${folder}/`)) || attached.has(file.path)
   const files = all.filter(carried)
   const left = all.filter(file => !carried(file)).map(file => file.path)
   const used = []

@@ -74,6 +74,11 @@ const BOTH = {
     assert.equal(hide.builtIn, true)
   }],
   // Asked, streamed, swapped and stopped for real in plugin-model-chat.test.mjs; here there is no provider.
+  'model.quota': ['CicaTavern.model.quota()', value => {
+    assert.equal(typeof value.queueSupported, 'boolean')
+    assert.deepEqual([value.limit, value.windowMs, value.concurrency], [10, 60000, 2])
+  }],
+  'model.budget': ["CicaTavern.model.budget().catch(error => error.code)", value => assert.equal(value, 'no-model')],
   'model.list': ['CicaTavern.model.list()', value => {
     assert.deepEqual(value.map(one => one.id).filter(id => id !== 'own'), ['chat', 'helper'])
     assert.ok(value.every(one => one.ready === false && one.label === ''))
@@ -88,6 +93,8 @@ const BOTH = {
     assert.deepEqual([value.total, value.from, value.next], [1, 0, null])
     assert.deepEqual(keys(value.messages[0]), ['hidden', 'messageId', 'nodeId', 'role', 'text', 'version', 'versions'])
   }],
+  // Put in, sent, sent anew and read for real in message-injections.test.mjs.
+  'chat.injections': ['CicaTavern.chat.injections()', value => assert.deepEqual(value, { waiting: [], sent: [] })],
   'chat.addVersion': ["CicaTavern.chat.addVersion('换一版').catch(error => error.code)", value => assert.equal(value, 'no-reply')],
   'chat.showVersion': ["CicaTavern.chat.showVersion('没有').catch(error => error.code)", value => assert.equal(value, 'no-reply')],
   sim: ['CicaTavern.sim()', value => assert.equal(value, null)],
@@ -151,12 +158,27 @@ const LIBRARY = {
   'books.remove': ['CicaTavern.books.remove(bookId)', written()],
 }
 Object.assign(BOTH, LIBRARY)
+// The plugin's window from its panel, and from a page inside a message, which has none (a script's own: script-window-split.test.mjs).
+const WINDOW = {
+  'scriptWindow.onChange': ['CicaTavern.scriptWindow.onChange(() => {})', isStop],
+  'scriptWindow.open': ["CicaTavern.scriptWindow.open({ size: 'docked' })", value => assert.deepEqual(value, { ok: true, mode: 'docked' })],
+  'scriptWindow.mode': ['CicaTavern.scriptWindow.mode()', value => assert.equal(value, 'docked')],
+  'scriptWindow.close': ['CicaTavern.scriptWindow.close()', value => assert.deepEqual(value, { ok: true, mode: 'away' })],
+}
+// After its script runs (plugin.onMessage), before its whole page is over the app.
+const fromPlugin = () => Object.fromEntries(Object.entries({ ...BOTH, ...PLUGIN }).flatMap(one => (one[0] === 'page.onChange' ? [...Object.entries(WINDOW), one] : [one])))
+const NO_WINDOW = {
+  ...WINDOW,
+  'scriptWindow.open': [WINDOW['scriptWindow.open'][0], value => assert.deepEqual(value, { ok: false, mode: 'away', reason: 'no-script' })],
+  'scriptWindow.mode': [WINDOW['scriptWindow.mode'][0], value => assert.equal(value, 'away')],
+}
 const CARD = {
   assetUrl: ["CicaTavern.assetUrl({ scene: '没有' })", value => assert.equal(value, '')],
   assetIndex: ['CicaTavern.assetIndex()', value => { for (const key of ['characters', 'scenes', 'cgs', 'images']) assert.ok(Array.isArray(value[key]), key) }],
   frameUi: ['CicaTavern.frameUi', value => assert.equal(value, false)],
 }
 const PLUGIN = {
+  'sendPipeline.register': ["CicaTavern.sendPipeline.register({ id:'contract', prepare:()=>null })", isStop],
   'plugin.storage.write': ["CicaTavern.plugin.storage.write([['a/1', '一'], ['b', '二']])", value => assert.ok(value.used > 0 && value.revision !== undefined)],
   'plugin.storage.read': ["CicaTavern.plugin.storage.read({ prefix: 'a/' })", value => {
     assert.deepEqual(value.entries, [['a/1', '一']])
@@ -199,10 +221,6 @@ const PLUGIN = {
   'voice.speak': ["CicaTavern.voice.speak('字'.repeat(501))", refused(/500/)],
   'voice.stop': ["CicaTavern.voice.stop().then(() => 'done')", value => assert.equal(value, 'done')],
   'voice.onSpeak': ['CicaTavern.voice.onSpeak(() => {})', isStop],
-  'scriptWindow.onChange': ['CicaTavern.scriptWindow.onChange(() => {})', isStop],
-  'scriptWindow.open': ["CicaTavern.scriptWindow.open({ size: 'docked' })", value => assert.deepEqual(value, { ok: true, mode: 'docked' })],
-  'scriptWindow.mode': ['CicaTavern.scriptWindow.mode()', value => assert.equal(value, 'docked')],
-  'scriptWindow.close': ['CicaTavern.scriptWindow.close()', value => assert.deepEqual(value, { ok: true, mode: 'away' })],
   // Seen, kept and closed for real in frame-ui.test.mjs.
   'page.onChange': ['CicaTavern.page.onChange(() => {})', isStop],
   'page.open': ['CicaTavern.page.open()', value => assert.deepEqual(value, { ok: true })],
@@ -315,7 +333,7 @@ test('what a released app has stays: each member by its name, for whom it was, f
 
 test('each @api member has its entry here, run where its line says it may be', () => {
   const named = who => API.filter(one => one.who === who).map(one => one.name).sort()
-  assert.deepEqual(keys(BOTH), named('都可以'))
+  assert.deepEqual(keys({ ...BOTH, ...WINDOW }), named('都可以'))
   assert.deepEqual(keys(CARD), named('卡'))
   assert.deepEqual(keys(PLUGIN), named('插件'))
 })
@@ -335,7 +353,7 @@ test('the server\'s sandboxes: the same has and apiVersion, of what each of them
   for (const [prelude, members, others] of [
     [SCRIPTS, RELEASED.scripts, ['panel.open', 'transport.register', 'scriptWindow.open', 'events.on', 'ui.theme']],
     [TRANSPORT, RELEASED.transport, ['context.usage', 'panel.open']],
-    [BACKGROUND, ['background.register', 'plugin.storage.write', 'plugin.post', 'chat.addVersion', 'context.archive', 'memory.recalled', 'memory.remove', 'model.generate'], ['panel.open', 'transport.register', 'model.stop', 'plugin.onMessage']],
+    [BACKGROUND, RELEASED.background, ['panel.open', 'transport.register', 'model.stop', 'plugin.onMessage']],
   ]) {
     assert.equal(run(prelude, 'CicaTavern.apiVersion'), API_VERSION)
     const has = names => run(prelude, `${JSON.stringify(names)}.map(name => CicaTavern.has(name))`)
@@ -347,14 +365,14 @@ test('the server\'s sandboxes: the same has and apiVersion, of what each of them
 
 test('every member called for real from a card\'s page and from a plugin\'s', { skip, timeout: 90000 }, async t => {
   const { send, upload, show } = await start(t)
-  const card = await upload('/api/cards/import', { spec: 'chara_card_v2', data: { name: '契约卡', first_mes: '```html\n<!doctype html><html><body><p>卡的界面</p>' + runner('card', { ...BOTH, ...CARD }) + '</body></html>\n```', extensions: {} } })
+  const card = await upload('/api/cards/import', { spec: 'chara_card_v2', data: { name: '契约卡', first_mes: '```html\n<!doctype html><html><body><p>卡的界面</p>' + runner('card', { ...BOTH, ...NO_WINDOW, ...CARD }) + '</body></html>\n```', extensions: {} } })
   await send('/api/chats', { cardId: card.id })
   // Its script draws something (a window to open) and answers the panel, which asks till it runs.
   const script = "document.body.innerHTML = '<div style=\"width:200px;height:80px\">工作台</div>'; CicaTavern.plugin.onMessage(data => { if (data.ask) CicaTavern.plugin.post({ answer: data.ask }) })"
   const plugin = await upload('/api/plugins/import', {
     format: PLUGIN_FORMAT, version: 1, name: '契约插件', about: '', provides: [{ type: 'contract.news', about: '' }, { type: 'contract.ask', about: '' }],
     scripts: [{ type: 'script', enabled: true, name: '工作台', id: 's', content: script, info: '', button: { enabled: true, buttons: [] }, data: {} }],
-    pages: { panel: { title: '面板', html: runner('plugin', { ...BOTH, ...PLUGIN }) }, settings: { title: '设置页', html: '<p>设置</p>' }, page: { title: '整页', html: '<p>整页</p>' } },
+    pages: { panel: { title: '面板', html: runner('plugin', fromPlugin()) }, settings: { title: '设置页', html: '<p>设置</p>' }, page: { title: '整页', html: '<p>整页</p>' } },
   })
   await send(`/api/plugins/${plugin.id}`, { on: true }, 'PUT')
   const page = await show()
@@ -362,8 +380,8 @@ test('every member called for real from a card\'s page and from a plugin\'s', { 
   const last = entries => Object.keys(entries).at(-1)
   await page.until(`contract.card?.[${JSON.stringify(last(CARD))}] && contract.plugin?.[${JSON.stringify(last(PLUGIN))}]`, 40000).catch(() => {})
   const said = await page.evaluate('contract')
-  check('card', { ...BOTH, ...CARD }, said.card)
-  check('plugin', { ...BOTH, ...PLUGIN }, said.plugin)
+  check('card', { ...BOTH, ...NO_WINDOW, ...CARD }, said.card)
+  check('plugin', fromPlugin(), said.plugin)
   // What those calls did to the app's own page.
   assert.equal(await page.evaluate("document.querySelector('.plugin-panel .panel-head span').textContent"), '长'.repeat(30), 'the panel\'s title, cut at 30')
   await page.until("document.querySelector('dialog.plugin-page[open]')", 5000)
@@ -421,6 +439,8 @@ const OVERLAY = {
   'settingsPage.open': ['CicaTavern.settingsPage.open()', refused(/^NO_PAGE$/)],
   'scriptWindow.open': ['CicaTavern.scriptWindow.open()', value => assert.equal(value.ok, false)],
   'scriptWindow.close': ['CicaTavern.scriptWindow.close()', value => assert.equal(typeof value.ok, 'boolean')],
+  '(overlay quota only)': ["CicaTavern.model.quota().then(q => q.queueSupported)", value => assert.equal(value, false)],
+  '(no overlay queue)': ["CicaTavern.model.generate({prompt:'test',queue:true}).catch(e => e.code)", value => assert.equal(value, 'unavailable')],
   '(a regular expression for a keyword)': ["CicaTavern.books.create('正则书', [{ name: '一', content: '二', strategy: { type: 'selective', keys: [/foo/i] } }]).then(made => CicaTavern.books.get(made.id)).then(book => book.entries[0].strategy.keys.map(String))", value => assert.deepEqual(value, ['/foo/i'])],
   // Ends every call still waiting, its own among them.
   'overlay.close': ["CicaTavern.overlay.close().then(() => 'gone', () => 'gone')", value => assert.equal(value, 'gone')],

@@ -12,6 +12,7 @@
 //             upload the avatar, save it as a card and export the PNG.
 // The model works in the background; the window polls the draft while it does.
 import { t, zh } from '/i18n.js'
+import { inputQuery } from '/finger.js'
 import { guideMark, withFix } from '/manual-links.js'
 import { catalog, fillToolModels, loadCatalog, modelPart, watchModels } from '/model-catalog.js'
 import { addsText } from '/game-growth.js'
@@ -27,7 +28,7 @@ import { historyStrip, pngOf } from '/draw-choice.js'
 import { elapsed } from '/forge-watch.js'
 
 // On a phone the keyboard's Enter key starts a new line (it has no Shift+Enter); the button sends.
-const touchKeyboard = matchMedia('(hover: none) and (pointer: coarse)')
+const touchKeyboard = inputQuery('(hover: none) and (pointer: coarse)')
 const sendsOnEnter = event => event.key === 'Enter' && !event.shiftKey && !event.isComposing && !touchKeyboard.matches
 const STEPS = [
   ['discuss', t`聊想法`],
@@ -2166,7 +2167,7 @@ export function initForge({ jobs, api, el, toast, guard, saveDownload = null, ex
       }).catch(() => {})
     }
     return [
-      el('p', { class: 'hint', text: t`开场页显示在开场白上面：卡名、几行字、可以选的开场。图片用这张卡在应用里已有的：卡的头像、角色名册里的立绘和表情（没有立绘时用人设图）、视觉小说的场景图。保存以后在「配图与朗读 → 角色名册」里画，或者点「做成视觉小说」一次备齐。开场页和图片只在 CicaTavern 里显示。` }),
+      el('p', { class: 'hint', text: t`开场页显示在开场白上面：卡名、几行字、可以选的开场。图片用这张卡在应用里已有的：卡的头像、角色名册里的立绘和表情（没有立绘时用人设图）、视觉小说的场景图。保存以后在「配图与声音 → 角色名册」里画，或者点「做成视觉小说」一次备齐。开场页和图片只在 CicaTavern 里显示。` }),
       el('div', { class: 'front-row' }, [
         check(t`开场页`, Boolean(cover), 'cover', t`新对话的开场白上面先显示一页：卡名、简介和开场的选择`),
         hasBar ? check(t`状态栏上放立绘`, bar.portrait === true, 'portrait', t`状态栏顶上显示主要角色的立绘；状态栏里有「心情」这类变量、又画了表情时，立绘跟着换表情`) : null,
@@ -2219,7 +2220,7 @@ export function initForge({ jobs, api, el, toast, guard, saveDownload = null, ex
       forms ? tick('forms', t`形态 ${forms} 张`, t`给游戏规则里写了长相的每个形态画一张，状态栏的形态链和游戏菜单里用；不画表情`) : null,
       map ? tick('map', t`地图 1 张`, t`画一张这个世界的地图，作状态栏「地图」的底图；地点的位置画好后在「修改角色卡 → 状态栏」里拖`) : null,
       options.length ? tick('creation', t`建角页 ${options.length} 张`, t`给建角页上写了长相的选项各画一张小图`) : null,
-      el('small', { class: 'hint', text: t`用「配图与朗读」里设的画图方式，花的是画图那边的额度。头像在「打磨与头像」里画。` }),
+      el('small', { class: 'hint', text: t`用「配图与声音」里设的画图方式，花的是画图那边的额度。头像在「打磨与头像」里画。` }),
     ])
   }
 
@@ -2655,13 +2656,13 @@ export function initForge({ jobs, api, el, toast, guard, saveDownload = null, ex
     return parts
   }
 
-  /** Who goes into 配图与朗读 → 角色名册 when the card is saved, and how they look there. */
+  /** Who goes into 配图与声音 → 角色名册 when the card is saved, and how they look there. */
   function rosterPreview(plan) {
     const cast = plan.characters.filter(c => c.looks_tags)
     if (!cast.length) return null
     return el('section', { class: 'plan-card' }, [
       el('header', {}, [el('h4', { text: t`角色名册` })]),
-      el('p', { class: 'hint', text: t`保存时写进「配图与朗读 → 角色名册」：配图和视觉小说的立绘按这里的长相画。再次保存时，新角色会加进去，名册里已有的人，你在配图里改过的地方不会被覆盖。` }),
+      el('p', { class: 'hint', text: t`保存时写进「配图与声音 → 角色名册」：配图和视觉小说的立绘按这里的长相画。再次保存时，新角色会加进去，名册里已有的人，你在配图里改过的地方不会被覆盖。` }),
       el('dl', { class: 'plan-fields' }, cast.flatMap(c => [el('dt', { text: c.name }), el('dd', { text: [c.looks_tags, c.outfit_tags, ...(c.wardrobe ?? []).map(one => `${one.name}${one.when ? t`（${one.when}）` : ''} ${one.tags}`)].filter(Boolean).join(' · ') })])),
     ])
   }

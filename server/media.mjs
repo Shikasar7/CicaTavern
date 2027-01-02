@@ -1,4 +1,4 @@
-// Pictures and voice for a reply, on demand. Nothing here enters the model's
+// Pictures and sound for a reply, on demand. Nothing here enters the model's
 // context, so prompt caching is unaffected.
 // - Image prompt: a helper model (a provider model, never the subscription)
 //   describes the scene from the reply, the card's looks and the scene variables.
@@ -1045,7 +1045,7 @@ const NO_EDITS = /模型不存在|无可用渠道|no available channel|not suppo
 function imageError(provider, error) {
   const text = String(error?.message ?? '')
   if (REFUSAL.test(text)) {
-    return msg`${provider.name} 拒绝画这张：多半是提示词或参考图没过它的内容审核。改掉敏感的描述再画，或者在「配图与朗读」里关掉参考图试试。（${text.slice(0, 160)}）`
+    return msg`${provider.name} 拒绝画这张：多半是提示词或参考图没过它的内容审核。改掉敏感的描述再画，或者在「配图与声音」里关掉参考图试试。（${text.slice(0, 160)}）`
   }
   return providerError(provider, error)
 }
@@ -1335,7 +1335,7 @@ export function comfyRefusal(text, { simple = false } = {}) {
   const { input_name: input, received_value: value } = first.extra_info ?? {}
   if (first.type === 'value_not_in_list' && input === 'lora_name') return msg`ComfyUI 里没有 LoRA「${value}」：到「画风与 LoRA」或角色名册里重新选一个（选的时候 ComfyUI 要开着）`
   // 简单模式: the file was picked in the settings, not written in a workflow.
-  if (first.type === 'value_not_in_list' && input && simple) return msg`ComfyUI 里没有「${value}」（${input}）：在「配图与朗读」的简单模式里点「读取模型」重新选`
+  if (first.type === 'value_not_in_list' && input && simple) return msg`ComfyUI 里没有「${value}」（${input}）：在「配图与声音」的简单模式里点「读取模型」重新选`
   if (first.type === 'value_not_in_list' && input) return msg`ComfyUI 里没有「${value}」（${node.class_type} 节点 ${id} 的 ${input}）：把工作流里的文件名改成 ComfyUI 里有的，再导入`
   const details = String(first.details ?? '').slice(0, 160)
   return msg`ComfyUI 不接受这个工作流：${node.class_type} 节点 ${id}：${first.message}${details ? msg`（${details}）` : ''}`
@@ -1383,8 +1383,8 @@ export function simpleWorkflow(media) {
   let clipOut
   let vaeOut
   if (unet) {
-    if (!media.comfyClip) throw httpError(400, msg`ComfyUI 简单模式还没选文本编码器：在「配图与朗读」里点「读取模型」选一个`)
-    if (!media.comfyVae) throw httpError(400, msg`ComfyUI 简单模式还没选 VAE：在「配图与朗读」里点「读取模型」选一个`)
+    if (!media.comfyClip) throw httpError(400, msg`ComfyUI 简单模式还没选文本编码器：在「配图与声音」里点「读取模型」选一个`)
+    if (!media.comfyVae) throw httpError(400, msg`ComfyUI 简单模式还没选 VAE：在「配图与声音」里点「读取模型」选一个`)
     const type = media.comfyClipType || clipTypeOf(model)
     if (!type) throw httpError(400, msg`认不出「${model}」要哪种文本编码器：在简单模式里选一下编码器类型`)
     workflow[1] = { class_type: 'UNETLoader', inputs: { unet_name: model, weight_dtype: 'default' } }
@@ -1886,7 +1886,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const fallback = (await store.getSettings()).model
     const providers = await store.getProviders()
     const ref = [media.helperModel, chat.model, fallback].find((one, i) => one && (i === 0 || isProviderRef(one)) && !forStoriesOnly(one, providers))
-    if (!ref) throw httpError(400, msg`还没选写画面提示词的辅助模型：在「配图与朗读」里选一个供应商的模型`)
+    if (!ref) throw httpError(400, msg`还没选写画面提示词的辅助模型：在「配图与声音」里选一个供应商的模型`)
     return resolveRef(ref, providers)
   }
 
@@ -1980,7 +1980,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
 
   async function openaiImage(media, prompt, cardId, signal, cast = null) {
     const provider = media.imageProvider === IMAGE_URL_PROVIDER ? await urlProvider(media) : (await store.getProviders()).find(p => p.id === media.imageProvider)
-    if (!provider) throw httpError(400, msg`还没选生图的供应商：在「配图与朗读」里选`)
+    if (!provider) throw httpError(400, msg`还没选生图的供应商：在「配图与声音」里选`)
     if (provider.api === 'anthropic-messages') throw httpError(400, msg`${provider.name} 是 Anthropic 接口，没有生图接口`)
     if (!media.imageModel) throw httpError(400, msg`还没填生图模型`)
     // Someone else in the picture is never drawn from the card's avatar. A model with no edits endpoint draws without one.
@@ -2024,7 +2024,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
       if (media.mustEdit && (!reference || cannotEdit.has(editKey))) throw httpError(400, msg`${editModel} 不能照着图改，换一个能改图的模型或画图方式`)
       if (reference && cannotEdit.has(editKey)) {
         response = await generate()
-        note = [msg`${editModel} 用不了参考图，这张没带参考图。可以在「配图与朗读」里给参考图单独选一个能改图的模型。`, note].filter(Boolean).join(' ')
+        note = [msg`${editModel} 用不了参考图，这张没带参考图。可以在「配图与声音」里给参考图单独选一个能改图的模型。`, note].filter(Boolean).join(' ')
       } else if (reference) {
         try {
           response = await editWithReference(provider, { model: editModel, prompt, size, reference }, signal)
@@ -2040,7 +2040,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
           if (noEdits) cannotEdit.add(editKey)
           if (media.mustEdit) throw noEdits ? httpError(400, msg`${editModel} 不能照着图改，换一个能改图的模型或画图方式`) : error
           response = await generate()
-          note = [msg`${editModel} 用不了参考图（${String(error.message).slice(0, 80)}），这张没带参考图。可以在「配图与朗读」里给参考图单独选一个能改图的模型（grok2api 的 Web 账号是 grok-imagine-image-edit）。`, note].filter(Boolean).join(' ')
+          note = [msg`${editModel} 用不了参考图（${String(error.message).slice(0, 80)}），这张没带参考图。可以在「配图与声音」里给参考图单独选一个能改图的模型（grok2api 的 Web 账号是 grok-imagine-image-edit）。`, note].filter(Boolean).join(' ')
         }
       } else {
         response = await generate()
@@ -2161,7 +2161,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
    */
   async function geminiImage(media, prompt, cardId, signal, cast = null, { scenery = false } = {}) {
     const provider = (await store.getProviders()).find(p => p.id === media.geminiImageProvider)
-    if (!provider) throw httpError(400, msg`还没选 Gemini 生图用的供应商：在「配图与朗读 → 画图方式」里选用「Gemini API」或「Gemini Agent Platform」模板建的那个`)
+    if (!provider) throw httpError(400, msg`还没选 Gemini 生图用的供应商：在「配图与声音 → 画图方式」里选用「Gemini API」或「Gemini Agent Platform」模板建的那个`)
     if (provider.api === 'anthropic-messages') throw httpError(400, msg`${provider.name} 是 Anthropic 接口，没有生图接口`)
     // A turned-off preview picked for one drawing (or kept in a card's choice) draws with the model in its place.
     const model = liveGeminiImageModel(media.geminiImageModel || DEFAULT_MEDIA.geminiImageModel)
@@ -2262,8 +2262,8 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   async function comfyImage(media, prompt, cardId, signal, cast = null, { scenery = false, negative = '', references = 'all' } = {}) {
     const simple = media.comfyMode === 'simple'
     const imported = await drawingWorkflow(media)
-    if (!imported && simple) throw httpError(400, msg`ComfyUI 简单模式还没选模型：在「配图与朗读」里点「读取模型」选一个`)
-    if (!imported) throw httpError(400, msg`还没导入 ComfyUI 工作流：在「配图与朗读」里导入「导出（API）」的 JSON`)
+    if (!imported && simple) throw httpError(400, msg`ComfyUI 简单模式还没选模型：在「配图与声音」里点「读取模型」选一个`)
+    if (!imported) throw httpError(400, msg`还没导入 ComfyUI 工作流：在「配图与声音」里导入「导出（API）」的 JSON`)
     // No card yet (a card being created): no card LoRA.
     const cardMedia = cardId ? await looksOf(cleanCardMedia((await store.getCard(cardId)).media)) : DEFAULT_CARD_MEDIA
     let loras = lorasFor(cardMedia, cast, { scenery })
@@ -2546,7 +2546,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   /** The images API written in by hand, as a provider the requests take; `typedKey` is one not saved yet (获取). */
   async function urlProvider(media, typedKey = '') {
     const baseURL = cleanImageUrl(media?.imageUrl)
-    if (!baseURL) throw httpError(400, msg`还没填生图接口的地址：在「配图与朗读」里填`)
+    if (!baseURL) throw httpError(400, msg`还没填生图接口的地址：在「配图与声音」里填`)
     const host = new URL(baseURL).hostname
     const apiKey = typedKey ? cleanImageKey(typedKey) : (await imageKeys())[baseURL] ?? ''
     return { id: IMAGE_URL_PROVIDER, name: host, api: 'openai-completions', baseURL, apiKey, apiKeyEnv: '', proxy: DIRECT_HOSTS.test(host) ? 'direct' : 'global', headers: {}, models: [] }
@@ -2558,13 +2558,13 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   function naiError(error, model, relay = false) {
     const status = error?.providerStatus
     const text = String(error?.message ?? error).slice(0, 200)
-    if (relay && status === 401) return msg`中转站不认这个 Key：检查「配图与朗读 → 画图方式」里填的 Key 和接口地址。（${text}）`
+    if (relay && status === 401) return msg`中转站不认这个 Key：检查「配图与声音 → 画图方式」里填的 Key 和接口地址。（${text}）`
     if (relay && status === 402) return msg`中转站要求付费：${text}`
-    if (status === 401) return msg`NovelAI 不认这个令牌：在 NovelAI 网页重新生成持久令牌，再到「配图与朗读」里粘贴。（${text}）`
+    if (status === 401) return msg`NovelAI 不认这个令牌：在 NovelAI 网页重新生成持久令牌，再到「配图与声音」里粘贴。（${text}）`
     if (status === 402) return msg`NovelAI 要求付费：订阅没生效，或者这张超出了 Opus 的免费范围而 Anlas 不够。（${text}）`
     if (status === 429) return msg`NovelAI 一个账号同时只画一张，上一张还没画完，稍等再画。`
     if (/director reference/i.test(text)) return msg`NovelAI 读不了一起发去的人设图或立绘：把那张图重新上传一次（会存成 PNG）再画。（${text}）`
-    if ((status === 400 || status === 404 || status >= 500) && /model/i.test(text)) return msg`NovelAI 不认模型 ${model}：在「配图与朗读」里换成 V4.5 试试。（${text}）`
+    if ((status === 400 || status === 404 || status >= 500) && /model/i.test(text)) return msg`NovelAI 不认模型 ${model}：在「配图与声音」里换成 V4.5 试试。（${text}）`
     return providerError({ name: 'NovelAI' }, error)
   }
 
@@ -2622,7 +2622,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const nai = await naiSaved()
     const token = nai.token
     const naiAt = nai.url || naiImageUrl
-    if (!token) throw httpError(400, msg`还没填 NovelAI 令牌：在「配图与朗读」里把画图用改成 NovelAI，粘贴持久令牌`)
+    if (!token) throw httpError(400, msg`还没填 NovelAI 令牌：在「配图与声音」里把画图用改成 NovelAI，粘贴持久令牌`)
     // NovelAI takes sides in steps of 64.
     const [width, height] = imageSize('novelai', media.imageShape, media).split('x').map(n => Math.max(64, Math.round(Number(n) / 64) * 64))
     // The card's look first on every picture, weighted up ({{ }}) so a long scene doesn't drown it;
@@ -3079,7 +3079,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const { roster, style } = await looksOf(cleanCardMedia((await store.getCard(cardId)).media))
     const entry = roster.find(item => item.id === entryId)
     if (!entry) throw httpError(404, msg`名单里没有这个角色`)
-    if (!entry.looks) throw httpError(400, msg`先在「配图与朗读 → 角色名册」里写${entry.name}的长相，再画立绘`)
+    if (!entry.looks) throw httpError(400, msg`先在「配图与声音 → 角色名册」里写${entry.name}的长相，再画立绘`)
     const media = await settingsFor(choice)
     const tags = media.promptStyle === 'tags'
     const cast = { scene: [style, spriteScene(entry, { tags })].filter(Boolean).join(', '), characters: [{ entry, action: [clothesShown(entry, entry.outfit), tags && !entry.whole ? 'standing' : ''].filter(Boolean).join(', '), position: '' }], solo: entry, lead: entry }
@@ -3297,7 +3297,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const picture = Buffer.from(match[2], 'base64')
     if (picture.length > 12 * 1024 * 1024) throw httpError(400, msg`图片太大了（12 MB 以内）`)
     const media = await settingsFor(choice)
-    if (!(await editsPicture(media))) throw httpError(400, msg`这种画图方式不能照着图改，做不了眨眼；在「配图与朗读」里换一个能改图的（OpenAI 兼容、Gemini、带参考图的 ComfyUI 工作流）`)
+    if (!(await editsPicture(media))) throw httpError(400, msg`这种画图方式不能照着图改，做不了眨眼；在「配图与声音」里换一个能改图的（OpenAI 兼容、Gemini、带参考图的 ComfyUI 工作流）`)
     const lead = { ...entry, looks: '', picture }
     const cast = { scene: prompt, characters: [{ entry: lead, action: '', position: '' }], solo: lead, lead }
     const plain = { ...media, exactPrompt: true, mustEdit: true, comfyPurpose: 'sprite', imageShape: 'square', imageReference: true, geminiReference: true, naiReference: true }
@@ -3402,7 +3402,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
       }
     }
     const looks = String(card.description ?? '').replace(/\{\{char\}\}/gi, card.name).replace(/\s+/g, ' ').trim().slice(0, 400)
-    if (!looks) throw httpError(400, msg`这张卡没有描述，名册里也没有长相：先在「配图与朗读 → 角色名册」里写长相`)
+    if (!looks) throw httpError(400, msg`这张卡没有描述，名册里也没有长相：先在「配图与声音 → 角色名册」里写长相`)
     return { entry: cleanRoster([{ name: card.name, kind: 'other', looks }])[0], from: 'description' }
   }
 
@@ -3464,7 +3464,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
         text = unpeopled(cleanPrompt(answer.prompt, media.promptStyle))
         if (!text) throw httpError(502, unreadReply(provider, result) ?? msg`${provider.name} · ${modelId} 没有写出场景提示词`)
       } else if (passage && !place) {
-        throw httpError(400, msg`按这一轮画场景要辅助模型读回复：在「配图与朗读」里选一个辅助模型`)
+        throw httpError(400, msg`按这一轮画场景要辅助模型读回复：在「配图与声音」里选一个辅助模型`)
       } else {
         text = `A visual novel background of ${place}: the empty place, ${shape === 'portrait' ? 'one tall vertical eye-level view' : 'a wide eye-level view'}, soft natural light.`
       }

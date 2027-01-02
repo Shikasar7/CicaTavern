@@ -1,7 +1,9 @@
 // @ts-check
-// 游戏规则的声音. What happens in a fight is recorded sounds laid over each other (web/sounds/, CC0; the recipes are
-// web/shared/game/sfx.js); what is not recorded yet, and the weather, is made here and now with Web Audio. Every
-// recipe takes a context and where to play, so the same code plays in the page and renders to a file for listening.
+// 音乐与音效: the page's sounds (web/page-sound.js makes this once there is something to play). What happens in a fight is
+// recorded sounds laid over each other (web/sounds/, CC0; the recipes are web/shared/game/sfx.js); what is not recorded
+// yet, and the weather, is made here and now with Web Audio. Every recipe takes a context and where to play, so the
+// same code plays in the page and renders to a file for listening.
+import { keepPrefs, recallPrefs } from '/page-sound.js'
 import { LAYERS, ambienceFor, cleanSound, layerLevel, nextTrack, tracksFor } from '/shared/game/sound.js'
 import { DUCKS, RECIPES, SYNTH_FALLBACK, cleanIndex, layersFor } from '/shared/game/sfx.js'
 
@@ -10,7 +12,6 @@ const SOUNDS = '/sounds/'
 const ROOM = 0.14
 const ROOM_SECONDS = 1.3
 
-const KEY = 'cicatavern.sound'
 const FADE = 0.25
 const LOOP_SECONDS = 8
 const THUNDER_EVERY = [18, 42]
@@ -272,38 +273,79 @@ function decode(ctx, data) {
   })
 }
 
-function recall() {
-  try {
-    return cleanSound(JSON.parse(localStorage.getItem(KEY)))
-  } catch {
-    return cleanSound(null)
-  }
-}
-
 /**
- * The page's sound. Browsers keep audio shut until a tap: it starts on the first one, and everything asked for
- * before that begins then.
+ * The page's sound. Browsers keep audio shut until a tap: it starts on the first one there is something to play for, and
+ * everything asked for before that begins then.
+ * @param {{ phone?: () => boolean }} [options] - phone(): out of sight, this page is to be still (a phone in a pocket).
  */
-export function createSound() {
-  let prefs = recall()
+export function createSound({ phone = () => false } = {}) {
+  let prefs = recallPrefs()
   let ctx = null
   const layers = {}
-  let reading = false
+  // Who is reading aloud now: the visual novel's line, the chat's player.
+  const readers = new Set()
+  const reading = () => readers.size > 0
+  // The 游戏规则 of the open card are on, and whether anything here has effects to play.
+  let ruled = false
+  let effectsWanted = false
+  // The weather the visual novel says there is, and the one heard.
   let weather = null
+  let heard = null
   let stops = []
   let thunderTimer = 0
   let tracks = []
-  let place = ''
   let fighting = false
-  // Music is for the visual novel and for fights: the chat stays quiet.
+  // The visual novel is on, and where its line is; a chat is open beside it, and where its story is.
   let staged = false
+  let stagePlace = ''
+  let chatting = false
+  let chatPlace = ''
   let same = (a, b) => a === b
+  // The track in the player: kept there while nothing may play, to go on from where it was.
   let playing = null
   // The tracks for now, one after another as the settings say.
   let playlist = []
+  // Where the tracks left for others were: { id: seconds }, the last one left last.
+  const left = new Map()
+  let startAt = 0
+  // The card's own scripts play music (web/compat.js): one music at a time, and theirs was made for the scene.
+  let held = false
+  let away = false
+  // Paused by the player: here, with a media key, or by pulling the headphones out.
+  let paused = false
+  // The player has touched the page (before this was made, too: the tap that opened the chat); the browser would still
+  // not let the music play.
+  let touched = navigator.userActivation?.hasBeenActive ?? false
+  let refused = false
+  let misses = 0
+  const watchers = new Set()
+  const tell = () => { for (const watcher of watchers) watcher() }
   const audio = typeof Audio === 'undefined' ? null : new Audio()
   audio?.addEventListener('ended', () => advance())
-  // The recordings: which there are (index.json), and those decoded so far. Loaded once, when audio first opens up.
+  audio?.addEventListener('loadedmetadata', () => {
+    if (startAt && startAt < audio.duration) audio.currentTime = startAt
+    startAt = 0
+  })
+  audio?.addEventListener('playing', () => {
+    misses = 0
+    paused = false
+    settle()
+    tell()
+  })
+  audio?.addEventListener('pause', () => {
+    // Not by this page (settle stops only what may not play), nor at a track's end.
+    if (audio.paused && !audio.ended && mayPlay()) paused = true
+    tell()
+  })
+  // A file that is not here (still on its way from another device) or will not play: the next one, until all were tried.
+  audio?.addEventListener('error', () => {
+    if (!playing || !audio.getAttribute('src')) return
+    misses++
+    if (misses < playlist.length) advance(true)
+  })
+  // The recordings: which there are (index.json), and those decoded so far. Loaded once, when effects or the weather are
+  // first wanted: music alone needs none of them.
+  let recordingsAsked = false
   let recorded = {}
   const buffers = new Map()
   const lastPlayed = {}
@@ -330,7 +372,7 @@ export function createSound() {
       }
       recorded = have
       // The weather was already going, as it is made here: now as it was recorded.
-      if (loopsMade) setWeather(weather, true)
+      if (loopsMade) hearWeather(true)
     } catch {
       // No recordings (an older package, offline): everything is made here.
     }
@@ -365,6 +407,12 @@ export function createSound() {
   /** What of the recordings is ready to play: the files decoded, by group. */
   const ready = () => Object.fromEntries(Object.entries(recorded).map(([group, files]) => [group, files.filter(file => buffers.has(file))]).filter(([, files]) => files.length))
 
+  function needRecordings() {
+    if (!ctx || recordingsAsked) return
+    recordingsAsked = true
+    loadRecordings()
+  }
+
   function start() {
     if (!ctx) {
       const Context = window.AudioContext ?? /** @type {Window & { webkitAudioContext?: typeof AudioContext }} */ (window).webkitAudioContext
@@ -372,7 +420,7 @@ export function createSound() {
       ctx = new Context()
       for (const layer of LAYERS) {
         layers[layer] = ctx.createGain()
-        layers[layer].gain.value = layerLevel(prefs, layer, reading)
+        layers[layer].gain.value = layerLevel(prefs, layer, reading())
         if (layer === 'effects') layers[layer].connect(ctx.destination)
         else {
           ducks[layer] = ctx.createGain()
@@ -381,13 +429,18 @@ export function createSound() {
       }
       effectsIn = effectsBus(ctx, layers.effects)
       if (audio) ctx.createMediaElementSource(audio).connect(layers.music)
-      setWeather(weather)
-      pickTrack()
-      loadRecordings()
+      if (effectsWanted) needRecordings()
+      hearWeather()
+      settle()
     }
-    if (ctx.state === 'suspended') ctx.resume()
+    // An iPhone says 'interrupted' after a call.
+    if (ctx.state !== 'running' && !away) ctx.resume()?.catch?.(() => {})
     return true
   }
+
+  /** Whether there is anything to open the sound for: reading in quiet, this page stays out of the phone's audio. */
+  const wanted = () => prefs.on && (effectsWanted || Boolean(playlist.length && layerLevel(prefs, 'music')) || Boolean(ambienceFor(airNow()).length && layerLevel(prefs, 'ambience')))
+  const wake = () => { if (!ctx && touched && wanted()) start() }
 
   /** A big moment: the weather and the music step back to `down` of themselves, and come back over `seconds`. */
   function duck([down, seconds]) {
@@ -401,19 +454,33 @@ export function createSound() {
   }
 
   const unlock = () => {
+    touched = true
+    if (!wanted() || (ctx?.state === 'running' && !refused)) return
     start()
-    if (ctx?.state === 'running') document.removeEventListener('pointerdown', unlock, true)
+    if (!refused) return
+    refused = false
+    settle()
   }
-  document.addEventListener('pointerdown', unlock, true)
+  // A finger's pointerdown is no leave to play everywhere (an iPhone wants the click).
+  for (const name of ['pointerdown', 'click']) document.addEventListener(name, unlock, true)
+  // Out of sight on a phone everything stops, and goes on when the page is back; on a computer the music plays on.
+  document.addEventListener('visibilitychange', () => {
+    if (!phone() && !away) return
+    away = document.hidden
+    settle()
+    if (away) ctx?.suspend()?.catch?.(() => {})
+    else if (ctx && wanted()) start()
+  })
 
   function applyLevels() {
     if (!ctx) return
-    for (const layer of LAYERS) layers[layer].gain.setTargetAtTime(layerLevel(prefs, layer, reading), ctx.currentTime, FADE / 3)
+    for (const layer of LAYERS) layers[layer].gain.setTargetAtTime(layerLevel(prefs, layer, reading()), ctx.currentTime, FADE / 3)
   }
 
   /** @param rate - how much higher (over 1) or lower a recording is played: a run of the same one climbs. */
   function play(name, rate = 1) {
     if (!layerLevel(prefs, 'effects') || !start()) return
+    needRecordings()
     const at = ctx.currentTime + 0.01
     const parts = RECIPES[name] ? layersFor(name, ready(), lastPlayed) : []
     if (parts.length) playLayers(ctx, effectsIn, at, rate === 1 ? parts : parts.map(part => ({ ...part, rate: (part.rate ?? 1) * rate })), buffers)
@@ -435,15 +502,20 @@ export function createSound() {
     }, (least + Math.random() * (most - least)) * 1000)
   }
 
+  /** The weather to be heard now: the visual novel's, on a card with the 游戏规则 or where the player asked for it on every card. */
+  const airNow = () => (staged && (ruled || prefs.plainAmbience) ? weather : null)
+
   /** @param again - start the weather over though it is the same (the recordings have come in). */
-  function setWeather(next, again = false) {
-    const changed = next !== weather || again
-    weather = next
-    if (!ctx || (!changed && stops.length)) return
+  function hearWeather(again = false) {
+    const next = airNow()
+    if (!ctx) return wake()
+    if (next === heard && !again) return
+    heard = next
     stops.forEach(stop => stop())
     stops = []
     clearTimeout(thunderTimer)
     loopsMade = false
+    if (ambienceFor(next).length) needRecordings()
     for (const kind of ambienceFor(next)) {
       if (kind === 'thunder') {
         nextThunder()
@@ -458,17 +530,31 @@ export function createSound() {
     }
   }
 
-  /** Start the track at `at` of the playlist (-1: none). */
-  function cue(at) {
+  /** Whether the track in the player is one for now, with nothing in its way but the browser. */
+  const mayPlay = () => Boolean(playing && playlist.some(track => track.id === playing.id) && !held && !away && !paused && layerLevel(prefs, 'music'))
+
+  /** The track in the player plays if it may, and stops where it is if it may not. */
+  function settle() {
+    if (!audio) return
+    if (!mayPlay()) return audio.pause()
+    // Turned down by the browser: asked again at the next tap (unlock), not at every line.
+    if (ctx && audio.paused && !refused) audio.play().catch(error => { refused = error?.name === 'NotAllowedError' })
+  }
+
+  /** The track at `at` of the playlist into the player, from `from` seconds on (-1: what is in it stays, still). */
+  function cue(at, from = 0) {
     const track = playlist[at] ?? null
-    if (track?.id !== playing?.id || !track) {
+    if (track && track.id !== playing?.id) {
       playing = track
-      if (track) audio.src = track.url
+      startAt = from
+      left.delete(track.id)
+      audio.src = track.url
     }
     // One track, or one asked to repeat, loops by itself: no gap at its end.
     audio.loop = playlist.length === 1 || prefs.musicMode === 'one'
-    if (!track || !layerLevel(prefs, 'music')) audio.pause()
-    else if (ctx && audio.paused) audio.play().catch(() => {})
+    wake()
+    settle()
+    tell()
   }
 
   /** The next track of the playlist: at a track's end, or asked for. */
@@ -480,19 +566,37 @@ export function createSound() {
     const next = nextTrack(playlist.length, at, mode)
     if (next === at) {
       audio.currentTime = 0
-      if (ctx && layerLevel(prefs, 'music')) audio.play().catch(() => {})
-      return
+      return settle()
     }
     cue(next)
   }
 
-  /** The right playlist for now, playing if it can: asked again when audio opens up, or the settings change. */
+  /** What is in the player is put by, with where it was: back in its place or its chat, it goes on from there. A fight's starts anew. */
+  function leaveTrack() {
+    if (!playing) return
+    left.delete(playing.id)
+    if (playing.use !== 'battle') left.set(playing.id, audio.currentTime)
+  }
+
+  /** The right playlist for now, playing if it can: asked again when the place, the chat or the settings change. */
   function pickTrack() {
     if (!audio) return
-    playlist = staged || fighting ? tracksFor(tracks, { place, fighting, same }) : []
+    const now = staged || fighting || (chatting && prefs.chatMusic)
+    playlist = now ? tracksFor(tracks, { place: staged ? stagePlace : chatPlace, fighting, same }) : []
+    // Another card's, deleted, or of a fight that is over: out of the player.
+    if (playing && (!tracks.some(track => track.id === playing.id) || (playing.use === 'battle' && !fighting))) {
+      leaveTrack()
+      playing = null
+      audio.pause()
+      audio.removeAttribute('src')
+    }
     // What is playing goes on while it is still one of them: a new place with the same music changes nothing.
     const at = playlist.findIndex(track => track.id === playing?.id)
-    cue(at >= 0 ? at : nextTrack(playlist.length, -1, prefs.musicMode === 'shuffle' ? 'shuffle' : 'all'))
+    if (at >= 0 || !playlist.length) return cue(at)
+    leaveTrack()
+    const back = [...left.keys()].reverse().find(id => playlist.some(track => track.id === id))
+    if (back !== undefined) return cue(playlist.findIndex(track => track.id === back), left.get(back))
+    cue(nextTrack(playlist.length, -1, prefs.musicMode === 'shuffle' ? 'shuffle' : 'all'))
   }
 
   return {
@@ -500,44 +604,93 @@ export function createSound() {
     play,
     setPrefs(next) {
       prefs = cleanSound({ ...prefs, ...next })
-      try {
-        localStorage.setItem(KEY, JSON.stringify(prefs))
-      } catch {
-        // Private mode: for this visit.
-      }
+      keepPrefs(prefs)
       applyLevels()
+      hearWeather()
       pickTrack()
     },
-    setWeather,
     /** 下一首: the next track of the playlist now playing. */
-    skip: () => advance(true),
+    skip() {
+      paused = false
+      advance(true)
+    },
+    /** One of the playlist, asked for by the player. */
+    choose(id) {
+      const at = playlist.findIndex(track => track.id === id)
+      if (at < 0) return
+      paused = false
+      cue(at)
+    },
+    /** 暂停 and 接着放: for this visit, whatever track comes up. */
+    pause(on) {
+      paused = on
+      settle()
+      tell()
+    },
     playlist: () => playlist.map(track => ({ id: track.id, name: track.name })),
-    playing: () => playing?.id ?? null,
-    setReading(on) {
-      reading = on
+    /** The track for now and whether it sounds: { id, name, on }, or null when there is none for now. */
+    playing: () => (playing && playlist.some(track => track.id === playing.id) ? { id: playing.id, name: playing.name, on: Boolean(audio && !audio.paused) } : null),
+    /** Called whenever what plays, or how, has changed. → a function that ends it. */
+    watch(watcher) {
+      watchers.add(watcher)
+      return () => watchers.delete(watcher)
+    },
+    /** @param who - each reader for itself: 'stage' the visual novel's line, 'chat' the page's player. */
+    setReading(on, who = 'stage') {
+      if (on) readers.add(who)
+      else readers.delete(who)
       applyLevels()
+    },
+    /** The effects are for the 游戏规则, and the 经营 board: from now on there are some to play. */
+    useEffects() {
+      effectsWanted = true
+      needRecordings()
+    },
+    setRules(on) {
+      ruled = on
+      if (on) this.useEffects()
+      hearWeather()
+      wake()
     },
     setTracks(list, compare) {
       tracks = list
+      misses = 0
       if (compare) same = compare
       pickTrack()
     },
-    setPlace(next) {
+    /** The visual novel's line: where it is and its weather. */
+    setStage(air, at) {
       staged = true
-      place = next ?? ''
+      weather = air || null
+      stagePlace = at ?? ''
+      hearWeather()
+      pickTrack()
+    },
+    /** Out of the visual novel. */
+    leaveStage() {
+      staged = false
+      weather = null
+      stagePlace = ''
+      hearWeather()
+      pickTrack()
+    },
+    /** A chat on the page, or none, and where its story is. */
+    setChat(open, at) {
+      chatting = open
+      chatPlace = at ?? ''
       pickTrack()
     },
     setFighting(on) {
       fighting = on
       pickTrack()
     },
-    /** Leaving the visual novel: what goes on all the time stops. */
-    quiet() {
-      setWeather(null)
-      place = ''
-      staged = false
-      pickTrack()
+    /** The card's own music plays, or has stopped. */
+    setHeld(on) {
+      held = on
+      settle()
+      tell()
     },
-    state: () => ({ context: ctx?.state ?? 'none', recorded: buffers.size, weather, weatherRecorded: Boolean(stops.length) && !loopsMade, loops: stops.length, reading, levels: ctx ? Object.fromEntries(LAYERS.map(layer => [layer, layerLevel(prefs, layer, reading)])) : null, track: playing?.id ?? null, playlist: playlist.map(track => track.id), loop: Boolean(audio?.loop) }),
+    held: () => held,
+    state: () => ({ context: ctx?.state ?? 'none', recorded: buffers.size, recordingsAsked, weather: heard, weatherRecorded: Boolean(stops.length) && !loopsMade, loops: stops.length, reading: reading(), levels: ctx ? Object.fromEntries(LAYERS.map(layer => [layer, layerLevel(prefs, layer, reading())])) : null, track: playing?.id ?? null, playlist: playlist.map(track => track.id), loop: Boolean(audio?.loop), paused: audio?.paused ?? true, at: audio?.currentTime ?? 0, refused }),
   }
 }

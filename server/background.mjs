@@ -154,7 +154,10 @@ function sandboxSide({ apiVersion, hasMember, most }) {
     },
     model: {
       list: () => ask('model.list'),
-      generate: ({ prompt, system, context, model, maxTokens } = {}) => ask('model.generate', { prompt, system, context, model, maxTokens }),
+      generate: async ({ prompt, system, context, model, maxTokens, queue } = {}) => {
+        if (queue !== undefined && queue !== false) throw refused('queue: unsupported in background', 'unavailable')
+        return ask('model.generate', { prompt, system, context, model, maxTokens })
+      },
     },
   }
   for (const group of [api.background, api.plugin.storage, api.plugin, api.chat, api.context, api.memory, api.model, api]) Object.freeze(group)

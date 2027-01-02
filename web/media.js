@@ -1,4 +1,4 @@
-// Pictures and voice for replies: the 配图 / 朗读 buttons, the picture strip
+// Pictures and sound for replies: the 配图 / 朗读 buttons, the picture strip
 // under a reply, the reading bar above the input box and the settings window.
 // Nothing here changes what the model sees.
 import { mouthTrack } from '/shared/lip-sync.js'
@@ -243,12 +243,12 @@ function browserVoice(ref) {
 /** @param onSpeak - ({ state: 'start' | 'end', nodeId }) as the app's own reading starts and ends (CicaTavern.voice.onSpeak, plans/56). */
 export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getChat, getModels, openProviders, saveFile, pickDraw, pickPicture = null, openGallery = null, onPictures = () => {}, onCgs = () => {}, getCards = null, openCloset = () => {}, onSpeak = () => {}, beforeRead = () => null, afterRead = () => {}, readStopped = () => {} }) {
   const $ = id => document.getElementById(id)
-  // The settings window (配图与朗读) as a menu of parts (web/menu.js).
+  // The settings window (配图与声音) as a menu of parts (web/menu.js).
   // The roster's saved fields have data keys instead of form names. Count only
   // these and explicit list edits, not its search, file picker or preview tools.
   let editRevision = 0
   const settingsMenu = createMenu({
-    dialog: $('media-dialog'), form: $('media-form'), el, title: t`配图与朗读`,
+    dialog: $('media-dialog'), form: $('media-form'), el, title: t`配图与声音`,
     onPage: (_, left) => left === 'voice' && settleVoiceKeys(),
     edits(target) {
       if (!countsAsEdit(target) && !target.matches?.('.roster-entry [data-field], .roster-entry [data-outfit], .lora-rows [data-lora], .roster-list, .lora-rows')) return false
@@ -1350,7 +1350,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     speakHere(i, signal) {
       this.mode = 'browser'
       if (!speech) {
-        toast(t`这个浏览器不能朗读：换 Edge 或 Chrome 打开，或者在「配图与朗读 → 朗读来源」里设一个本地语音桥接或云端服务`, 8000)
+        toast(t`这个浏览器不能朗读：换 Edge 或 Chrome 打开，或者在「配图与声音 → 朗读来源」里设一个本地语音桥接或云端服务`, 8000)
         return this.stop()
       }
       const chunk = this.queue[i]
@@ -1622,7 +1622,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     }
     if (!narratorVoice && !state.warnedNarrator) {
       state.warnedNarrator = true
-      toast(t`旁白还没选音色，这次只读对白。在「配图与朗读」里给这张卡选旁白音色。`, 6000)
+      toast(t`旁白还没选音色，这次只读对白。在「配图与声音」里给这张卡选旁白音色。`, 6000)
     }
     player.start(node.id, said, null, () => afterRead(node), () => readStopped(node))
     return true
@@ -3002,7 +3002,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     return parts.join(' · ')
   }
 
-  // ─── Voice sources (配图与朗读 → 朗读) ─────────────────────────────────
+  // ─── Voice sources (配图与声音 → 朗读) ─────────────────────────────────
   // Each server-side source is set up once here; cards only pick voices.
   // Keys go to the server's voice-keys.json and come back as their last four characters.
 
@@ -3390,7 +3390,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       stage(t`选默认对白音色`, [
         ...notes,
         el('label', { class: 'dc-field' }, [el('span', { text: t`音色` }), picker]),
-        say(t`没选对白音色的卡都用它读，云端音色按字数计费。之后在「设置 → 配图与朗读 → 朗读 → 默认对白音色」里改。`),
+        say(t`没选对白音色的卡都用它读，云端音色按字数计费。之后在「设置 → 配图与声音 → 朗读 → 默认对白音色」里改。`),
       ], [button(t`取消`, () => dialog.close()), go])
     }
 
@@ -3428,7 +3428,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     return { media, keys }
   }
 
-  // ─── Voice input (配图与朗读 → 语音输入) ─────────────────────────────
+  // ─── Voice input (配图与声音 → 语音输入) ─────────────────────────────
   // Where a recording goes to be written out (web/dictation.js records it). Each
   // choice says where the audio is sent; nothing is recorded before one is picked.
 

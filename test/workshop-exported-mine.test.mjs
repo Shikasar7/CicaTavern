@@ -148,7 +148,8 @@ test('我的发布, logged in: the file one is in 投过的作品 (waiting, and 
   const waiting = await page.once(`!document.querySelector('.workshop-dialog[open] .ws-submissions .ws-loading') && ${row}`, `(li => ({ chip: li.querySelector('.ws-chip').textContent, note: li.querySelector('.ws-inst-note')?.textContent ?? '', buttons: [...li.querySelectorAll('button')].map(b => b.textContent) }))(${row})`)
   assert.deepEqual(waiting, { chip: '已导出文件，等站长审核', note: '文件投稿的退回和拒绝不会显示在这里，站长会直接联系你。', buttons: ['发布新版本', '选文件更新…'] })
   // What the summary leaves out (no 正在读取…, no 要你处理的) is not drawn as the word null.
-  assert.doesNotMatch(await page.evaluate("document.querySelector('.workshop-dialog[open] .ws-submissions').textContent"), /null/)
+  const list = "document.querySelector('.workshop-dialog[open] .ws-submissions')"
+  assert.doesNotMatch(await page.once(`${list} && !${list}.querySelector('.ws-loading')`, `${list}.textContent`), /null/)
   await page.close()
 
   await listing({ items: [LISTED('someone.yanhuiguan', '雁回关', '15')], key: await deviceKey() })

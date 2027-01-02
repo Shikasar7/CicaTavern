@@ -480,7 +480,7 @@ export function createPlotDraft(store, { engine, forgeCard = null, forgeModel = 
           onText: delta => {
             job.partial += delta
           },
-          missing: msg`剧情向导要用供应商的模型：在「配图与朗读」里选一个辅助模型，或在顶栏选一个供应商的模型`,
+          missing: msg`剧情向导要用供应商的模型：在「配图与声音」里选一个辅助模型，或在顶栏选一个供应商的模型`,
         })
         const result = readDraft(session.kind, answer.text, input)
         if (!result) throw httpError(502, msg`向导的回答读不出来，再试一次`)

@@ -33,7 +33,7 @@ export function nameOf(bytes, utf8, strict = false) {
   return new TextDecoder().decode(bytes)
 }
 
-/** A zip's files (folders left out): { name, method, encrypted, compressed, size, offset }. Throws when it cannot be read. */
+/** A zip's files (folders left out): { name, method, encrypted, crc, compressed, size, offset }. Throws when it cannot be read. */
 export function zipEntries(bytes, { strict = false } = {}) {
   const view = viewOf(bytes)
   let end = -1
@@ -59,6 +59,7 @@ export function zipEntries(bytes, { strict = false } = {}) {
         name,
         method: view.getUint16(at + 10, true),
         encrypted: Boolean(flags & 1),
+        crc: view.getUint32(at + 16, true),
         compressed: view.getUint32(at + 20, true),
         size: view.getUint32(at + 24, true),
         offset: view.getUint32(at + 42, true),

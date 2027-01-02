@@ -36,6 +36,7 @@ import { guideFor } from './guide-session.mjs'
 import { mediaDigest, restoreSnapshot, restoreChat } from './chat-restore.mjs'
 import { DIRECT_CARD, isBuiltinPreset } from '../web/shared/basic.js'
 import { cleanMedia } from './media.mjs'
+import { SHARED_MUSIC, SHARED_MUSIC_FILE } from '../web/shared/game/sound.js'
 import { AVATAR_FILE, cleanList, keepAvatars } from '../web/shared/personas.js'
 import { THEME_PICTURE, cleanTheme, themePictures } from '../web/shared/theme-pack.js'
 
@@ -50,6 +51,8 @@ export const DEFAULT_OFF = new Set(['history', 'keys'])
 // What the text snapshot has: all but the keys and the bill (the old pictures' lists come with their cards).
 const TEXT_KINDS = ['cards', 'chats', 'books', 'presets', 'lists', 'settings', 'providers']
 const TEXT_FILE = /\.(json|txt)$/i
+// A card's files and pictures stay with their lists, even when rolling back to an older snapshot.
+const CARD_ASSETS = /^(files|images)(\.json$|\/)/
 // In it only: the card JSON inside a card's picture (Tavern Helper scripts and what else card.json does not keep), and
 // the 剧本 being written, which no backup takes.
 const CARD_TEXT = 'card-text'
@@ -253,6 +256,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       if (!card) continue
       if (!card.direct) items.cards.push({ id, name: String(card.name ?? '') })
       for (const rel of await walk(at('cards', id))) {
+        if (text && CARD_ASSETS.test(rel)) continue
         const old = !text && (rel === 'history.json' || rel.startsWith('history/'))
         await add(old ? 'history' : 'cards', `cards/${id}/${rel}`, { unit: id })
       }
@@ -308,7 +312,9 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     // 我的主题 (themes.mjs): the same (ui/theme-*).
     await rootFile('settings', 'palettes.json')
     await rootFile('settings', 'themes.json')
-    for (const rel of await walk(at('ui'))) if (ownPicture(rel)) await add('settings', `ui/${rel}`)
+    // 所有卡通用的音乐 (music.mjs): the same (ui/music-*). Without the files the list would name what is not there.
+    if (!text) await rootFile('settings', SHARED_MUSIC)
+    for (const rel of await walk(at('ui'))) if (ownPicture(rel) || SHARED_MUSIC_FILE.test(rel)) await add('settings', `ui/${rel}`)
 
     const { archive, skipped } = exportProviders((await store.getProviders()).filter(p => !p.local), settings.model)
     for (const name of (await readdir(root).catch(() => [])).filter(name => /^comfy-workflow(-[\w-]+)?\.json$/.test(name)).sort()) await rootFile('providers', name)
@@ -610,7 +616,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       else if (top === 'presets' && rest.length === 1 && jsonId(rest[0])) out.presets.set(jsonId(rest[0]), entry)
       else if (top === 'preset-scripts' && rest.length === 1 && jsonId(rest[0])) out.presetScripts.set(jsonId(rest[0]), entry)
       else if (top === 'prompt-library' && rest.length === 1) out.library.push([entry, rest[0]])
-      else if (top === 'ui' && rest.length === 1 && (/^backdrop-[\w.-]+$/.test(rest[0]) || ownPicture(rest[0]) || AVATAR_FILE.test(rest[0]))) out.ui.set(rest[0], entry)
+      else if (top === 'ui' && rest.length === 1 && (/^backdrop-[\w.-]+$/.test(rest[0]) || ownPicture(rest[0]) || AVATAR_FILE.test(rest[0]) || SHARED_MUSIC_FILE.test(rest[0]))) out.ui.set(rest[0], entry)
       else if (top === 'frame-storage' && rest.length === 1 && FRAME_STORAGE_FILE.test(rest[0])) out.frameStorage.set(rest[0], entry)
       else if (top === 'looks' && rest.length >= 2 && SAFE_ID.test(rest[0])) push(out.looks, rest[0], [entry, rest.slice(1).join('/')])
       else if (top === 'extensions' && rest.length >= 3 && SAFE_ID.test(rest[0])) push(out.extensions, `${rest[0]}/${rest[1]}`, [entry, rest.slice(2).join('/')])
@@ -688,7 +694,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         if (name.startsWith('data/cards/')) return /^data\/cards\/[^/]+\/history(\.json|\/)/.test(name) ? 'history' : 'cards'
         if (name.startsWith('data/frame-storage/')) return 'cards'
         if (name.startsWith('data/looks') || name === 'data/genre-packs.json') return 'lists'
-        if (name === 'data/palettes.json' || name === 'data/themes.json') return 'settings'
+        if (['palettes.json', 'themes.json', SHARED_MUSIC].some(file => name === `data/${file}`)) return 'settings'
         if (name.startsWith('data/forge/')) return /\.history\//.test(name) ? 'history' : 'cards'
         if (old.has(name)) return 'history'
         if (name.startsWith('data/chats/') || name.startsWith('data/media/') || name.startsWith('data/guides/')) return 'chats'
@@ -910,7 +916,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       // Plugins' batch files read from the zip, to be written after the chats (see there): [{ name, target, here, owner, batch }].
       const batches = []
       /**
-       * A list kept as [{ id, … }] at the data folder's top (palettes.json, themes.json, looks.json, genre-packs.json): the zip's merged
+       * A list kept as [{ id, … }] at the data folder's top (palettes.json, themes.json, shared-music.json, looks.json, genre-packs.json): the zip's merged
        * in by id: one not here added, one here kept or (replacing) replaced; `take(item, here)` brings what goes with
        * one taken (its pictures, its folder).
        */
@@ -1036,6 +1042,10 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
           const names = themePictures(cleanTheme(theme, name => (THEME_PICTURE.test(String(name ?? '')) ? name : '')) ?? {}).map(one => one.name)
           for (const picture of names) if (sorted.ui.get(picture) && !(await exists(at('ui', picture)))) await placeFile(sorted.ui.get(picture), at('ui', picture))
         })
+        await mergeById(SHARED_MUSIC, 'sharedMusic', async track => {
+          const file = SHARED_MUSIC_FILE.test(String(track.file)) ? track.file : ''
+          if (sorted.ui.get(file) && !(await exists(at('ui', file)))) await placeFile(sorted.ui.get(file), at('ui', file))
+        })
       }
 
       if (take('providers')) {
@@ -1129,7 +1139,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
             if (here && !replace) {
               if (counted) count('kept', 'cards')
             } else {
-              if (text) await placeCardText(card, own.filter(([, rel]) => rel !== 'card.json'), sorted.cardText.get(id), { jsonOf, placeEach })
+              if (text) await placeCardText(card, own.filter(([, rel]) => rel !== 'card.json' && !CARD_ASSETS.test(rel)), sorted.cardText.get(id), { jsonOf, placeEach })
               else await placeFolder(own, target)
               if (counted) count(here ? 'replaced' : 'added', 'cards')
             }

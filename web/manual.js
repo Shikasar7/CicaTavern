@@ -6,7 +6,7 @@
 import { lang, t } from '/i18n.js'
 import { markdownHtml } from '/render.js'
 import { markedParts } from '/settings-search.js'
-import { MANUAL_PLACE, settingsPath } from '/shared/manual.js'
+import { DISCORD, MANUAL_PLACE, settingsPath } from '/shared/manual.js'
 
 const REPOSITORY = 'https://github.com/Shikasar7/CicaTavern'
 const SEARCH_WAIT = 180
@@ -164,6 +164,8 @@ export function createManual({ api, el, guard, goSetting, openNotes, ask }) {
       el('div', { class: 'manual-star' }, [
         el('p', {}, [t`GitHub 仓库：`, el('a', { href: REPOSITORY, target: '_blank', rel: 'noopener noreferrer', text: 'Shikasar7/CicaTavern' })]),
         el('p', { text: t`如果觉得好用，请在 GitHub 上帮忙点一个 Star，你的喜欢就是作者持续更新的动力。` }),
+        el('p', { class: 'manual-discord' }, [t`Discord 服务器：`, el('a', { href: DISCORD, target: '_blank', rel: 'noopener noreferrer', text: t`CicaTavern 小酒馆` })]),
+        el('p', { text: t`求助、提意见、找卡、聊做卡，都可以来这里。` }),
       ]),
       el('button', { type: 'button', class: 'btn', text: t`历次更新公告`, onclick: () => openNotes() }),
       el('div', { class: 'manual-tour' }, contents.parts.flatMap(part => [

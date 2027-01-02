@@ -88,12 +88,12 @@ test("a script's layer over its whole window: full over the app, shrunk by the p
     const inPage = code => view.evaluate(`(async () => {
       const wait = ms => new Promise(r => setTimeout(r, ms))
       const until = async test => { for (let i = 0; i < 300 && !test(); i++) await wait(50); return test() }
-      const layer = document.querySelector('.script-layer')
-      const mode = () => (!layer.classList.contains('open') ? 'away' : layer.classList.contains('full') ? 'full' : layer.classList.contains('docked') ? 'docked' : 'big')
+      const layer = () => document.querySelector('.script-layer.open')
+      const mode = () => (!layer() ? 'away' : ['full', 'docked'].find(name => layer().classList.contains(name)) ?? 'big')
       const frame = () => document.querySelector('iframe.script-frame')
       const tell = cmd => frame().contentWindow.postMessage({ cmd }, '*')
       const esc = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-      const button = text => [...document.querySelectorAll('.script-window-tools button, .script-full-bar button')].find(b => b.textContent === text && !b.hidden && b.offsetParent)
+      const button = text => [...(layer()?.querySelectorAll('.script-window-tools button, .script-full-bar button') ?? [])].find(b => b.textContent === text && !b.hidden && b.offsetParent)
       ${code}
     })()`)
     const steps = await inPage(`

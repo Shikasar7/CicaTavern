@@ -1,0 +1,11 @@
+{
+  "format": "cicatavern-card-pack",
+  "version": 1,
+  "name": "潮声灯塔",
+  "card": "card.json",
+  "parts": ["files"],
+  "files": {
+    "布景": "scene.json",
+    "钟声": "bell.wav"
+  }
+}

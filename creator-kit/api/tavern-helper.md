@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.1 的代码生成（web/shared/th-api.js），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.1.0 的代码生成（web/shared/th-api.js），不要手改：改应用代码再生成。 -->
 
 # 酒馆助手兼容（Tavern Helper 4.x）
 
@@ -174,7 +174,7 @@
 
 ## 需要声明的能力
 
-卡和插件的代码能做什么，应用都会读出来写给玩家看；插件只能做声明过的事。投稿时`send`、`model`、`net`、`transport`、`request`各要写一句理由（`scriptsWhy`）。「从哪版起」之前的应用不认得这项能力：插件用到了，就在插件文件里写 `requires.app`（见 spec/plugin.md）。
+卡和插件的代码能做什么，应用都会读出来写给玩家看；插件只能做声明过的事。投稿时`send`、`model`、`net`、`prepare`、`transport`、`request`各要写一句理由（`scriptsWhy`）。「从哪版起」之前的应用不认得这项能力：插件用到了，就在插件文件里写 `requires.app`（见 spec/plugin.md）。
 
 | 能力 | 说明 | 只限 | 在哪能用 | 第一次用时问玩家 | 投稿要写理由 | 从哪版起 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -188,6 +188,7 @@
 | `send` | 自己替玩家发送消息 |  | 页面 | 是 | 是 | 3.0.0 |
 | `model` | 自己调用模型，每次都计费 |  | 页面、服务器 | 是 | 是 | 3.0.0 |
 | `net` | 连接网络 |  | 页面、服务器 | 是 | 是 | 3.0.0 |
+| `prepare` | 玩家发送前读取输入和最近可见消息（默认 12 条，最多 50 条），补充本轮参考资料（自动调用模型还要 model） | 只限插件 | 页面 | 是 | 是 | 4.1.0 |
 | `transport` | 改写发给模型的请求和收到的回复（玩家在每台酒馆，就是运行它的电脑或手机上，第一次用时同意） | 只限插件 | 服务器 | 是 | 是 | 3.2.0 |
 | `request` | 用 SillyTavern 的事件在发送前读到并改写请求（CHAT_COMPLETION_PROMPT_READY、GENERATE_AFTER_DATA、CHAT_COMPLETION_SETTINGS_READY；玩家第一次用时同意）。插件用 transport | 只限卡 | 页面 | 是 | 是 | 4.0.0 |
 | `system` | 读应用为这段故事记下的东西：上下文用量、剧情存档、记忆簿、视觉小说的状态，收它们变了的通知（只读） | 只限插件 | 页面、服务器 |  |  | 3.2.0 |

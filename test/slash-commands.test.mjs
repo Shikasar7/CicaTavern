@@ -26,6 +26,7 @@ async function start(t, { width = 1280, height = 860, mobile = false } = {}) {
     req.on('data', chunk => (body += chunk))
     req.on('end', () => {
       sent.push(body)
+      if (world.fail) return res.writeHead(400, { 'content-type': 'application/json' }).end('{"error":{"message":"no"}}')
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ choices: [{ message: { content: world.reply }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5 } }))
     })
@@ -294,6 +295,34 @@ test('whose rights: typed, a command\'s /trigger is the player\'s press; called 
   assert.equal(questions.length, 1)
   assert.match(questions[0], /代发/)
   assert.match((await w.told('go'))[1][0], /没有允许这个插件自己发送/)
+})
+
+test('a card hears that the input box is empty once its words are sent, a command\'s too; the words of a turn that failed are back in it', options, async t => {
+  const w = await start(t)
+  await w.card(cardOf('茶馆', [script('账房', `${TELL}
+    CicaTavern.commands.register({ name: 'go', run: () => '' }).then(() => tell('up'))
+    addEventListener('message', ({ data }) => data?.ask && tell('box', CicaTavern.ui.input.get()))`)]))
+  const page = await w.open()
+  await w.pick('茶馆')
+  await w.upNow('go')
+  const heard = async () => {
+    const before = (await w.told('box')).length
+    await page.evaluate("document.querySelector('iframe.script-frame').contentWindow.postMessage({ ask: 1 }, '*')")
+    await page.until(`told.filter(one => one[0] === 'box').length > ${before}`)
+    return (await w.told('box')).at(-1)[0]
+  }
+  await w.type('晚饭吃什么？')
+  assert.equal(await heard(), '晚饭吃什么？')
+  await w.enter('晚饭吃什么？')
+  await page.until("document.querySelectorAll('.msg').length === 3 && document.querySelector('#stop').hidden")
+  assert.equal(await heard(), '')
+  await w.enter('/go 出发')
+  await page.until("document.querySelector('#input').value === ''")
+  assert.equal(await heard(), '')
+  w.fail = true
+  await w.enter('再来一碗')
+  await page.until("document.querySelector('#input').value === '再来一碗'")
+  assert.equal(await heard(), '再来一碗')
 })
 
 test('a command registered by the page in each reply: the newest answers, and one floor gone leaves it', options, async t => {

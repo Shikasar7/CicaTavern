@@ -218,6 +218,8 @@ test('微动 with a 画图方式 that cannot edit: 做眨眼 pressable, why and 
     }
     document.querySelectorAll('dialog.live-maker .lm-eye-up')[${which}].click()
   })()`)
+  // Not before the 立绘 is read (its small copy with the head box is there then): pressed earlier, 上传 says to wait.
+  await page.until(`document.querySelector('dialog.live-maker .lm-thumb')`, 30000)
   // Another shape: turned down, nothing kept.
   await upload(1, 400, 400)
   await page.until(`[...document.querySelectorAll('.toast, [role=status], [role=alert]')].some(n => n.textContent.includes('长宽比例不一样'))`)

@@ -43,7 +43,7 @@ const ENGLISH = {
   '{0} 端口上是别的应用（比如 Local Dream），不是 Metheus：在 Metheus 的 API 设置里换一个端口，再把「Metheus 端口」改成一样的。': "Port {0} belongs to another app (Local Dream, for example), not Metheus: pick another port in Metheus's API settings, then set Metheus port to the same number.",
   '{0} 端口上是别的应用，不是 Nightmare Mobile：先关掉占着这个端口的应用。': 'Port {0} belongs to another app, not Nightmare Mobile: close the app that is using it first.',
   '{0} 没有回应：它在后台被系统冻住了。要是一退到后台就这样，在手机的「设置 → 应用」里找到它，在耗电管理里允许它在后台运行；要是画了几张才这样，多半是手机太热，放凉一会再画。': "{0} isn't answering: the system has frozen it in the background. If that happens as soon as it leaves the screen, find it under Apps in the phone's settings and allow it to run in the background in its battery settings. If it happens after a few pictures, the phone is most likely too hot: let it cool down, then draw again.",
-  'Nightmare 的令牌没填或者不对：在它设置里的 API 那一栏点「复制令牌」，粘贴到「配图与朗读 → 画图方式」里。': 'The Nightmare token is missing or wrong: tap Copy token under API in its settings, and paste it in Pictures & voice → Image backend.',
+  'Nightmare 的令牌没填或者不对：在它设置里的 API 那一栏点「复制令牌」，粘贴到「配图与声音 → 画图方式」里。': 'The Nightmare token is missing or wrong: tap Copy token under API in its settings, and paste it in Pictures & sound → Image backend.',
   'Nightmare 里还没有画图模型：先在它里面下载一个。': 'Nightmare has no image model yet: download one in it first.',
   'Metheus 里还没有画图模型：先在它里面下载一个。': 'Metheus has no image model yet: download one in it first.',
   'Metheus 现在选的模型不能画图：到它的界面上换一个画图模型。': "The model picked in Metheus doesn't draw pictures: pick an image model in it.",
@@ -176,13 +176,13 @@ const APPS = {
     busy: said => /rendering/i.test(said),
     refusal(said) {
       if (/no image model is installed/i.test(said)) return msg`Nightmare 里还没有画图模型：先在它里面下载一个。`
-      if (/token is needed/i.test(said)) return msg`Nightmare 的令牌没填或者不对：在它设置里的 API 那一栏点「复制令牌」，粘贴到「配图与朗读 → 画图方式」里。`
+      if (/token is needed/i.test(said)) return msg`Nightmare 的令牌没填或者不对：在它设置里的 API 那一栏点「复制令牌」，粘贴到「配图与声音 → 画图方式」里。`
       return ''
     },
     trouble: {
       closed: () => msg`没连上 Nightmare Mobile：打开它，在它的设置里打开 API，再画。`,
       other: port => msg`${port} 端口上是别的应用，不是 Nightmare Mobile：先关掉占着这个端口的应用。`,
-      token: () => msg`Nightmare 的令牌没填或者不对：在它设置里的 API 那一栏点「复制令牌」，粘贴到「配图与朗读 → 画图方式」里。`,
+      token: () => msg`Nightmare 的令牌没填或者不对：在它设置里的 API 那一栏点「复制令牌」，粘贴到「配图与声音 → 画图方式」里。`,
       empty: () => msg`Nightmare 里还没有画图模型：先在它里面下载一个。`,
     },
   },

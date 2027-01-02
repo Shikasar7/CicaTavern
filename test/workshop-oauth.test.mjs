@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createApp } from '../server/http.mjs'
@@ -68,4 +68,36 @@ test('Discord / GitHub 登录: confirmed only with the code typed; a wrong one a
   assert.equal(done.status, 200, JSON.stringify(done.body))
   assert.equal(done.body.account.loggedIn, true)
   assert.deepEqual(backend.polls.map(one => one.code ?? null), [null, 'AAAAAA', 'COOLDN', 'K7P2QX'])
+})
+
+test('the sign-in page retries a lost poll, but says when refused or out of time', async () => {
+  const source = await readFile(new URL('../web/workshop.js', import.meta.url), 'utf8')
+  const steps = source.match(/function oauthSteps\([^]*?\n  }/)[0]
+  for (const end of [400, 403, 'timeout', 'confirm']) {
+    let tick, now = 0, polls = 0
+    const say = {}
+    const api = async url => {
+      if (!url.endsWith('/poll')) return { state: STATE }
+      if (!polls++) throw TypeError('offline')
+      if (polls === 2) throw Object.assign(Error('network'), { status: 502 })
+      if (end === 'confirm') return { confirm: true }
+      throw Object.assign(Error('refused'), { status: end })
+    }
+    const { open, confirmRow } = new Function('api', 'say', 'setInterval', 'clearInterval', 'Date', `
+      const el = () => ({ isConnected: true, focus() {} }), guard = fn => fn, window = { open() {} }, t = String.raw
+      ${steps}
+      return oauthSteps({ say, kept: {} })
+    `)(api, say, fn => tick = fn, () => { tick = null }, { now: () => now })
+    await open('github')
+    await tick()
+    assert.ok(tick)
+    await tick()
+    assert.ok(tick)
+    if (end === 'timeout') now = 600000
+    await tick()
+    assert.equal(tick, null)
+    if (end === 'confirm') assert.equal(confirmRow.hidden, false)
+    else assert.match(say.textContent, /失效.*再.*按钮/)
+    assert.equal(polls, end === 'timeout' ? 2 : 3)
+  }
 })
