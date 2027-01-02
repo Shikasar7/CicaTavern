@@ -91,4 +91,4 @@
 
 [这一章的功能详解](reference/roster.md)
 
-[← 配图](pictures.md) · [目录](../guide.md) · [朗读和语音输入 →](voice.md)
+[← 配图](pictures.md) · [目录](../guide.md) · [朗读、音乐和语音输入 →](voice.md)

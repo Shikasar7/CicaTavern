@@ -4,6 +4,10 @@
 // one thread for the page and every card frame). Before each script on each message it says which one it starts:
 // the page stops the worker when one takes too long, and knows which it was.
 import { applyScripts } from './shared/regex.js'
+import { swiftFor } from './shared/lookbehind.js'
+
+// As the page runs them (render.js): else one that is fast there is found never to finish here.
+swiftFor(navigator.userAgent)
 
 onmessage = ({ data: { scripts, items, names = {}, skip = [] } }) => {
   const macros = text => String(text ?? '').replace(/\{\{char\}\}/gi, names.char ?? '').replace(/\{\{user\}\}/gi, names.user ?? '')

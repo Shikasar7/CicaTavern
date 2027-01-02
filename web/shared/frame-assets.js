@@ -100,6 +100,7 @@ export function frameAssets(index, where, helpers) {
   const pictures = list => (Array.isArray(list) ? list.filter(item => item && typeof item.name === 'string' && item.file) : [])
   const cached = pictures(data.cached)
   const images = pictures(data.images)
+  const files = pictures(data.files)
   const foes = pictures(data.foes)
   const skills = pictures(data.skills)
   const { normalize, match, faces } = helpers
@@ -164,7 +165,7 @@ export function frameAssets(index, where, helpers) {
   /**
    * One picture's address, '' when the card has none for it. One of: { sprite: a 名册 name, alias or id, expression?
    * (one of the app's, or a 表情 or 动作 of the player's own by its name), outfit? }, { scene: a place (matched as the visual novel matches places) }, { cg: a group's name, index? (from 0) },
-   * { image: a 界面图's name, exactly (spaces at the ends aside) }, { foe: a foe's, 魔宠's or 形态's name in the
+   * { image: a 界面图's name, exactly (spaces at the ends aside) }, { file: a 附带文件's name, the same way }, { foe: a foe's, 魔宠's or 形态's name in the
    * 游戏规则 (its 图鉴 picture) }, { skill: a skill's name (its 技能特写) }, { avatar: true }. A string is taken as a
    * name: a character's 立绘, else a scene.
    */
@@ -173,6 +174,10 @@ export function frameAssets(index, where, helpers) {
     if (q.asset != null) {
       const found = cached.find(item => item.name === String(q.asset).trim())
       return found ? url('cached-assets', found.file) : ''
+    }
+    if (q.file != null) {
+      const found = files.find(item => item.name === String(q.file).trim())
+      return found ? url('card-files', found.file) : ''
     }
     if (q.avatar) return where.avatar || ''
     if (q.sprite != null || q.character != null) {
@@ -242,6 +247,7 @@ export function frameAssets(index, where, helpers) {
       cgs: cgs.map(groupIn).map(group => ({ id: group.id, name: group.name, aliases: [...(group.aliases || [])], note: group.note || '', pictures: group.pictures.map(file => url('cgs', file)) })),
       ...(cached.length ? { cached: cached.map(item => ({ name: item.name, type: item.type, url: url('cached-assets', item.file) })) } : {}),
       images: images.map(item => ({ name: item.name, url: url('images', item.file) })),
+      ...(files.length ? { files: files.map(item => ({ name: item.name, type: item.type, size: item.size, url: url('card-files', item.file) })) } : {}),
       foes: foes.map(item => ({ name: item.name, url: url('foes', item.file) })),
       skills: skills.map(item => ({ name: item.name, url: url('skills', item.file) })),
     }

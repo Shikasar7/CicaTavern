@@ -10,6 +10,7 @@
 // Release notes come from GitHub: they are drawn as text, never as HTML.
 import { locale, t } from '/i18n.js'
 import { compareVersions } from '/shared/whatsnew.js'
+import { smallFixes } from '/content-update.js'
 
 const MB = 1024 * 1024
 const mb = bytes => `${(bytes / MB).toFixed(bytes >= 10 * MB ? 0 : 1)} MB`
@@ -585,7 +586,6 @@ export function initUpdate({ api, el, toast, guard, android = null, onChange = (
     boot,
     load: () => load().catch(() => null),
     async initFixes() {
-      const { smallFixes } = await import('/content-update.js')
       fixes = await smallFixes({ api, el, guard, render })
       render()
     },

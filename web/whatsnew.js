@@ -5,7 +5,7 @@
 // opened again from the version under the app's name, or 设置 → 更多 → 更新,
 // where the version over the pages also turns back to an earlier series'.
 import { lang, t } from '/i18n.js'
-import { compareVersions, notesToShow, seriesNotes, seriesOf, shelfOf } from '/shared/whatsnew.js'
+import { compareVersions, notesForEdition, notesToShow, seriesNotes, seriesOf, shelfOf } from '/shared/whatsnew.js'
 
 const SEEN_KEY = 'cicatavern.seenVersion'
 
@@ -42,7 +42,7 @@ export function initWhatsNew({ el }) {
 
   async function load() {
     notes = notes ?? (await fetch('/whatsnew/notes.json').then(res => (res.ok ? res.json() : null)).catch(() => null))
-    return Array.isArray(notes?.versions) ? notes.versions : []
+    return notesForEdition(notes?.versions, document.documentElement.dataset.edition)
   }
 
   /**
@@ -94,7 +94,7 @@ export function initWhatsNew({ el }) {
   /** `list`'s pages from the first, a recap of an earlier series last. */
   function show(list) {
     pages = list
-      .flatMap(entry => (entry.items ?? []).filter(item => !item.not?.includes(document.documentElement.dataset.edition)).map(item => ({ version: entry.version, date: entry.date ?? '', image: item.image ?? '', icon: item.icon ?? '', recap: item.recap ?? '', ...(item[lang] ?? item.zh ?? {}) })))
+      .flatMap(entry => entry.items.map(item => ({ version: entry.version, date: entry.date ?? '', image: item.image ?? '', icon: item.icon ?? '', recap: item.recap ?? '', ...(item[lang] ?? item.zh ?? {}) })))
       .sort((a, b) => Number(Boolean(a.recap)) - Number(Boolean(b.recap)))
     at = 0
     // The pictures load while the first page is read.

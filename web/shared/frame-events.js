@@ -13,6 +13,7 @@ export const FRAME_EVENTS = Object.freeze({
   'message.added': { when: '对话末尾多了一楼，已经存好。玩家的话和回复各发一次', args: '`nodeId`、`messageId`、`role`（`user` 或 `assistant`）' }, // i18n-ignore
   'message.edited': { when: '一楼的正文改了，不管是玩家、脚本还是别的设备改的', args: '`nodeId`、`messageId`、`role`' }, // i18n-ignore
   'message.removed': { when: '一楼不在当前分支上了：删除或回滚。`messageId` 是它原来的楼层', args: '`nodeId`、`messageId`、`role`' }, // i18n-ignore
+  'injection.removed': { when: '玩家在输入框上方点掉了你用 `injectPrompts` 放的、还没发的动作，只发给放它的那张卡或插件的框架。重新读一次 `chat.injections()`，把画面还原', args: '`ids`' }, // i18n-ignore
   'panel.change': { when: '这个插件自己的右栏面板展开或收起了，只发给它自己的框架。`by` 是 `player` 或 `plugin`', args: '`open`、`by`' }, // i18n-ignore
   'page.change': { when: '这个插件自己的整页打开或关上了，只发给它自己的框架（同 `page.onChange`）。`by` 是 `player`、`plugin` 或 `app`（插件被关掉）', args: '`open`、`by`' }, // i18n-ignore
   'app.hidden': { when: '应用切到后台、锁屏或换了标签页。手机上可能来不及收到，或回来以后才收到', args: '' }, // i18n-ignore

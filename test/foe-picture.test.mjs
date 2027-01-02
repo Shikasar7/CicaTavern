@@ -26,6 +26,7 @@ async function pageCut(pictures) {
       return canvas
     },
   }
+  globalThis.addEventListener = () => {}
   globalThis.matchMedia = () => ({ matches: false, addEventListener() {} })
   globalThis.MutationObserver = class { observe() {} }
   globalThis.fetch = async url => ({ ok: true, blob: async () => pictures[url] })

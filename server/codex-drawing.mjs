@@ -31,7 +31,7 @@ const ENGLISH = {
   'Codex 还没登录：在终端运行 codex login，用 ChatGPT 账号登录。': "Codex isn't signed in: run codex login in a terminal and sign in with your ChatGPT account.",
   'Codex 没登录或登录过期了：在终端运行 codex login 再试。': "Codex isn't signed in, or the sign-in has expired: run codex login in a terminal and try again.",
   'Codex 不画这张：{0}。OpenAI 不画露骨的画面，这类图可以在画图方式里换 NovelAI。': "Codex won't draw this one: {0}. OpenAI doesn't draw explicit scenes; for those, pick NovelAI as the image backend.",
-  '{0} 在 ChatGPT 登录下用不了：在「配图与朗读 → 画图方式」里给 Codex 换一个模型。': "{0} isn't available with a ChatGPT sign-in: pick another model for Codex in Pictures & voice → Image backend.",
+  '{0} 在 ChatGPT 登录下用不了：在「配图与声音 → 画图方式」里给 Codex 换一个模型。': "{0} isn't available with a ChatGPT sign-in: pick another model for Codex in Pictures & sound → Image backend.",
   'Codex 画图被拒绝（403）：ChatGPT 订阅可能过期了，或者这个账号用不了图片生成。': 'Codex was refused image generation (403): the ChatGPT subscription may have lapsed, or this account has no image generation.',
   'Codex 的用量到上限了，等额度恢复再画。': "Codex has reached its usage limit. Draw again once it resets.",
   'Codex 十分钟还没画完，停下了。': "Codex hadn't finished after ten minutes, so it was stopped.",
@@ -157,7 +157,7 @@ export function codexError({ output = '', reply = '', model = '', code = null } 
   const said = String(reply ?? '').trim()
   if (said && REFUSAL.test(said)) return msg`Codex 不画这张：${said.replace(/^\s*REFUSED:\s*/i, '').replace(/\s+/g, ' ').slice(0, 160).replace(/[。.!！\s]+$/, '')}。OpenAI 不画露骨的画面，这类图可以在画图方式里换 NovelAI。`
   const text = `${output}\n${said}`
-  if (/not supported (?:when using Codex )?with a ChatGPT account|model[^\n]{0,80}(?:is not supported|not found|does not exist)|unsupported model|model_not_found/i.test(text)) return msg`${model} 在 ChatGPT 登录下用不了：在「配图与朗读 → 画图方式」里给 Codex 换一个模型。`
+  if (/not supported (?:when using Codex )?with a ChatGPT account|model[^\n]{0,80}(?:is not supported|not found|does not exist)|unsupported model|model_not_found/i.test(text)) return msg`${model} 在 ChatGPT 登录下用不了：在「配图与声音 → 画图方式」里给 Codex 换一个模型。`
   if (/\b403\b|forbidden/i.test(text)) return msg`Codex 画图被拒绝（403）：ChatGPT 订阅可能过期了，或者这个账号用不了图片生成。`
   if (/not logged in|please (?:log|sign) ?in|codex login|\b401\b|unauthori[sz]ed|token (?:has )?expired|refresh token/i.test(text)) return msg`Codex 没登录或登录过期了：在终端运行 codex login 再试。`
   if (/usage limit|rate limit|\b429\b|quota/i.test(text)) return msg`Codex 的用量到上限了，等额度恢复再画。`

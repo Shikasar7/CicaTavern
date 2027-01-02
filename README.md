@@ -21,6 +21,8 @@ It works with the SillyTavern character cards, world books and presets you alrea
 
 **Website: <https://cicatavern.com/en/>**
 
+**Discord: [join the server](https://discord.gg/kMdJJCKA5u)**
+
 <p align="center"><b><a href="https://cicatavern.com/en/">Website</a></b> · <b><a href="https://github.com/Shikasar7/CicaTavern/releases/latest">Download</a></b> · <a href="docs/guide.en.md">User guide</a> · <a href="CHANGELOG.md">Changelog (Chinese)</a></p>
 
 | | |
@@ -30,7 +32,7 @@ It works with the SillyTavern character cards, world books and presets you alrea
 | 🧩 **SillyTavern-compatible** | Cards, world books, presets, regex, MVU, status bars and Tavern Helper scripts work as imported |
 | 🏮 **Workshop** | Find cards, presets and plugins inside the app, and publish your own |
 | 🔄 **Device sync** | A few turns at the desk, the rest on your phone, all inside your own network |
-| 🖌️ **Pictures and voices** | Draw sprites, expressions, scenes and CGs in the app; dialogue and narration each get a voice |
+| 🖌️ **Pictures and sounds** | Draw sprites, expressions, scenes and CGs in the app; dialogue and narration each get a voice |
 
 <p align="center"><sub>The screenshots are the real app, shown in Chinese; it also comes in English. The cards in them are the author's own and are not bundled.</sub></p>
 
@@ -184,6 +186,8 @@ This project is not affiliated with Anthropic, OpenAI, Google or any other model
 **官网：<https://cicatavern.com>**
 
 **qq群：1129571294 欢迎来玩~**
+
+**Discord：[CicaTavern 小酒馆](https://discord.gg/kMdJJCKA5u)**
 
 | | |
 | --- | --- |

@@ -119,6 +119,8 @@ const board = who => `<body style="margin:0"><button style="width:100%;height:90
 const FRAME = '.sim-swap:not([hidden]) iframe'
 async function press(page, selector) {
   const at = await page.until(`(() => { const box = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return box?.width > 20 && box.height > 20 ? [box.x + box.width / 2, box.y + 40] : null })()`, 10000)
+  // A page in a frame of its own process (a desktop Chrome) gets no press until it is on the screen: 5 of 14 lost on the Mac.
+  await page.evaluate('new Promise(done => setTimeout(() => done(true), 500))')
   for (const type of ['mousePressed', 'mouseReleased']) await page.cdp('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 })
 }
 const named = text => `[...document.querySelectorAll('.sim-board-wrap button, dialog[open] button')].find(one => one.textContent.trim() === '${text}' && one.offsetParent)`

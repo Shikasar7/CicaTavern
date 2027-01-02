@@ -1485,15 +1485,15 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   const noticeListeners = { context: new Set(), memory: new Set(), vn: new Set(), voice: new Set() }
   const NOTICE_TO = { compaction: ['context'], compactionStarted: ['context'], compactionFailed: ['context'], compactionEdited: ['context'], compactionDropped: ['context'], memory: ['memory'], reload: ['context', 'memory', 'vn'], vn: ['vn'], speakStart: ['voice'], speakEnd: ['voice'] }
   const noticesHeard = []
-  // CicaTavern.scriptWindow: how the plugin's own script window shows ('away', 'docked', 'big', 'full'), as the page
+  // CicaTavern.scriptWindow: how this script's own window shows ('away', 'docked', 'big', 'full', 'split'), as the page
   // tells it (web/card-scripts.js tellModes: a script's window of itself, a plugin's panel and settings page of the
   // plugin's window), and who hears each change with whose doing it was.
   let windowMode = 'away'
   const windowListeners = new Set()
   const windowModeIs = (mode, by) => {
-    if (!['away', 'docked', 'big', 'full'].includes(mode) || mode === windowMode) return
+    if (!['away', 'docked', 'big', 'full', 'split'].includes(mode) || mode === windowMode) return
     windowMode = mode
-    const said = { mode, by: ['player', 'plugin', 'app'].includes(by) ? by : 'app' }
+    const said = { mode, by: ['player', 'plugin', 'script', 'app'].includes(by) ? by : 'app' }
     for (const listener of [...windowListeners]) {
       try {
         listener({ ...said })
@@ -1656,6 +1656,47 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   // CicaTavern.model, .chat, .memory.add… (web/frame-api.js): `modelStreams` those that hear their text as it comes.
   const modelStreams = new Map()
   let modelCalls = 0
+  const preparers = new Map(), preparing = new Map(), prepareKeys = new WeakMap()
+  function registerPreparation({ id, priority, timeoutMs, historyLimit, prepare }) {
+    if (!ctx.plugin) throw Object.assign(Error('plugin only'), { code:'unavailable' })
+    if (typeof prepare !== 'function' || typeof id !== 'string' || !id.trim() || id.length > 80 ||
+        !Number.isInteger(historyLimit ?? 12) || historyLimit < 0 || historyLimit > 50 ||
+        !Number.isFinite(priority ?? 0) || !Number.isInteger(timeoutMs ?? 30000) || timeoutMs < 1 || timeoutMs > 120000) throw TypeError('sendPipeline.register: id / prepare')
+    const token = ++modelCalls
+    preparers.set(token, prepare)
+    appApi('sendPipeline.register', { action:'register', token, id, priority, timeoutMs, historyLimit }).catch(error => {
+      preparers.delete(token)
+      console.error(error)
+    })
+    return () => {
+      if (preparers.delete(token)) appApi('sendPipeline.register', { action:'off', token }).catch(() => {})
+    }
+  }
+  async function prepareSend({ key, token, data, stop }) {
+    if (stop) return preparing.get(stop)?.abort()
+    const fn = preparers.get(token)
+    if (!fn) return
+    const controller = new AbortController()
+    preparing.set(key, controller)
+    prepareKeys.set(controller.signal, key)
+    const answer = value => appApi('sendPipeline.register', { action:'answer', key, ...value }).catch(() => {})
+    try {
+      const messages = Object.freeze(data.messages.map(item => Object.freeze(item)))
+      const reportProgress = (value, total) => {
+        const current = typeof value === 'object' ? value?.current : value
+        if (typeof value === 'object') total = value?.total
+        if (controller.signal.aborted || !Number.isSafeInteger(current) || !Number.isSafeInteger(total) || current < 0 || total < 1 || current > total) return
+        appApi('sendPipeline.register', { action:'progress', key, current, total }).catch(() => {})
+      }
+      const result = await fn(Object.freeze({ ...data, messages, signal:controller.signal, reportProgress }))
+      if (!controller.signal.aborted) await answer({ result:result == null ? null : { context:result.context, cut:!!result.cut } })
+    } catch {
+      if (!controller.signal.aborted) await answer({ failed:true })
+    } finally {
+      preparing.delete(key)
+      controller.abort()
+    }
+  }
   const appApi = async (method, args = {}) => call('appApi', { method, args: clone(args) })
   const reach = async (method, ...args) => call('pluginReach', { method, args: args.map(clone) })
   const listenTo = (set, listener) => {
@@ -1696,7 +1737,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       const mode = options.mode === 'shared' ? 'shared' : 'exclusive'
       return new Promise((resolve, reject) => {
         if (typeof callback !== 'function') return reject(new TypeError('callback is not a function'))
-        if (options.signal?.aborted) return reject(options.signal.reason)
+        const aborted = () => options.signal.reason === undefined ? new DOMException('', 'AbortError') : options.signal.reason
+        if (options.signal?.aborted) return reject(aborted())
         const start = () => {
           const now = held.get(name)
           held.set(name, { mode, count: (now?.count ?? 0) + 1 })
@@ -1718,7 +1760,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
           const at = waiting.findIndex(item => item.start === start)
           if (at < 0) return
           waiting.splice(at, 1)
-          reject(options.signal.reason)
+          reject(aborted())
         })
       })
     }
@@ -1752,7 +1794,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     if (event.source !== host) return
     const data = event.data
     if (data?.agentTavernTheme) themeIs(data.agentTavernTheme)
-    if (ctx.plugin && data && typeof data.agentTavernMode === 'string') windowModeIs(data.agentTavernMode, data.by)
+    if (data && typeof data.agentTavernMode === 'string') windowModeIs(data.agentTavernMode, data.by)
     if (data && typeof data.agentTavernInput === 'string') draft = data.agentTavernInput
     // The chat's state changed (a card saved it, or 编辑状态): the latest floor and the chat variables follow.
     // MVU's listeners hear it only when it is news here: not this frame's own write coming back as saved (`own`), and
@@ -1858,6 +1900,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     // A command this frame registered was typed, or run by a script (CicaTavern.commands).
     if (data && data.agentTavernCommand && typeof data.agentTavernCommand === 'object') commandRun(data.agentTavernCommand)
     // The story archive asked of this frame, or no longer (CicaTavern.compaction).
+    if (data?.agentTavernPrepare && ctx.plugin) prepareSend(data.agentTavernPrepare)
     if (data && data.agentTavernCompact && typeof data.agentTavernCompact === 'object') compactAsked(data.agentTavernCompact)
     // The chat's variables as saved now (another frame, or /setvar from STscript): this frame reads and writes over them.
     if (data && data.agentTavernChatVars && typeof data.agentTavernChatVars === 'object') {
@@ -2909,8 +2952,10 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     // ── Prompts for the next turns, kept on this chat (server/injections.mjs); a `filter` cannot be kept: such a prompt counts as on ──
     injectPrompts: (prompts, options = {}) => {
       const list = (Array.isArray(prompts) ? prompts : [prompts]).filter(p => p && p.id !== undefined && p.id !== null)
-        .map(p => ({ id: String(p.id), position: p.position, depth: p.depth, role: p.role, content: String(p.content ?? ''), should_scan: p.should_scan === true }))
-      call('inject', { prompts: list, once: Boolean(options && options.once) }).catch(error => console.warn('[酒馆] 注入没有保存：', error.message)) // i18n-ignore: for the card's scripts, inside its frame
+        .map(p => ({ id: String(p.id), position: p.position, depth: p.depth, role: p.role, content: String(p.content ?? ''), should_scan: p.should_scan === true, ...(typeof p.label === 'string' ? { label: p.label } : {}) }))
+      // `withMessage`, of this app's own: part of the player's next message here, as what they did in the card's picture is
+      // (server/injections.mjs); a prompt's `label` is what the player reads of it. Elsewhere it is passed over, and goes with one turn all the same when `once` is given.
+      call('inject', { prompts: list, once: Boolean(options && options.once), withMessage: Boolean(options && options.withMessage) }).catch(error => console.warn('[酒馆] 注入没有保存：', error.message)) // i18n-ignore: for the card's scripts, inside its frame
       return { uninject: () => helper.uninjectPrompts(list.map(p => p.id)) }
     },
     uninjectPrompts: ids => {
@@ -4110,9 +4155,9 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   // @api-meta openSlab {"since": "2.8.0", "needs": ["game"], "click": "要", "errors": "没打开（没点过、没开游戏规则、在战斗里）返回 false"}
   // @api spar | CicaTavern.spar(name, { practice?, tier? }) → Promise<{ ok, error? }> | 都可以 | 和当前这张卡的敌人图鉴里叫 name 的那个切磋；practice 为 true 是试招（不记结果，要先在框架里点一下）；tier 是 'normal'、'elite'（默认）或 'boss'；不会抛错。插件 4.0.0 起能用；不是试招的会发出一轮，插件还要声明 `send`，没点过就按「自己发送」问玩家
   // @api-meta spar {"since": "2.9.1", "needs": ["game"], "click": "试招要", "errors": "不抛错：失败返回 { ok: false, error }"}
-  // @api assetUrl | CicaTavern.assetUrl(ask) → string | 卡 | 卡自己的一张图的地址，没有就是空字符串。ask 是 { sprite, expression?, outfit? }、{ scene }、{ cg, index? }、{ image }、{ avatar: true } 之一；只给一个字符串时先找人物的立绘、再找场景。expression 也可以是自己加的表情或动作的名字；和 outfit 一起写时，那套衣服有这个表情的图就给那张（4.0.0 起）。卡有几种画风时，立绘和 CG 按这一条消息上的画风给（这种画风没有的退回默认那张）
+  // @api assetUrl | CicaTavern.assetUrl(ask) → string | 卡 | 卡自己的一张图或一个附带文件的地址，没有就是空字符串。ask 是 { sprite, expression?, outfit? }、{ scene }、{ cg, index? }、{ image }、{ file }、{ avatar: true } 之一；只给一个字符串时先找人物的立绘、再找场景。expression 也可以是自己加的表情或动作的名字；和 outfit 一起写时，那套衣服有这个表情的图就给那张（4.0.0 起）。卡有几种画风时，立绘和 CG 按这一条消息上的画风给（这种画风没有的退回默认那张）。要当 WebGL 贴图，或者要在画布上读像素：先写 image.crossOrigin = 'anonymous'，再设 src（4.1.0 起，更早的版本只能显示）。{ file: '名字' } 是文件包里的附带文件（4.1.0 起，模型、动作、声音、字体、表格都行），用 fetch 读，声音和视频也能直接放进 audio、video；地址只在这一次打开里有效，不要存起来
   // @api-meta assetUrl {"since": "2.9.1", "errors": "没有这张图返回空字符串"}
-  // @api assetIndex | CicaTavern.assetIndex() → { avatar, characters, scenes, cgs, images, style, styles } | 卡 | 卡的全部图，按人物、场景、CG、界面图列出地址，给人物志、地图、CG 画廊用；有自己加的表情和动作的人物多一项 moods（id、name、kind、url），画过表情的衣服多 expressions 和 moods（4.0.0 起）；卡有几种画风时 style 是这一条消息上整体用的画风 id，styles 是卡的画风（id、name、note、samples 例图地址），立绘和 CG 都按这条消息上的画风给
+  // @api assetIndex | CicaTavern.assetIndex() → { avatar, characters, scenes, cgs, images, style, styles } | 卡 | 卡的全部图，按人物、场景、CG、界面图列出地址，给人物志、地图、CG 画廊用；有自己加的表情和动作的人物多一项 moods（id、name、kind、url），画过表情的衣服多 expressions 和 moods（4.0.0 起）；卡有几种画风时 style 是这一条消息上整体用的画风 id，styles 是卡的画风（id、name、note、samples 例图地址），立绘和 CG 都按这条消息上的画风给。卡有附带文件时多一项 files（name、type、size、url，4.1.0 起）
   // @api-meta assetIndex {"since": "2.9.1"}
   // @api frameUi | CicaTavern.frameUi → boolean | 卡 | 应用有没有把卡片界面代码（标题为 @frame-ui 的世界书条目）放进这个框架；为 true 时卡自己不用再读那个条目
   // @api-meta frameUi {"since": "2.9.1"}
@@ -4150,18 +4195,26 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   // @api-meta commands.register {"since": "EXTEND_SINCE", "errors": "看 error.code：taken（和自带命令重名，或别人先登记了）、invalid（没写 name 或 run；名字里有空格或 |，或以 / # : 开头）。run 抛错：那一串命令停下，把你的错误告诉玩家"}
   // @api commands.list | CicaTavern.commands.list() → Promise<[{ name, aliases, help, from, builtIn }]> | 都可以 | 现在能用的斜杠命令：登记的（from 是谁的）和应用自带、能直接打的（builtIn 为 true）
   // @api-meta commands.list {"since": "EXTEND_SINCE", "errors": "不会失败"}
+  // @api sendPipeline.register | CicaTavern.sendPipeline.register({ id, priority?, timeoutMs?, historyLimit?, prepare }) → () => void | 插件 | 玩家普通发送时，扩展改字之后，按 priority 由小到大依次调用 prepare({ chatId, turnId, input, messages, signal, reportProgress })。historyLimit 默认 12，0–50 条；reportProgress(current, total) 只显示数字。返回 { context: 临时参考文字 } 或 null，可异步。建议在插件常驻脚本登记；只支持无持久会话的 API 正文模型。调用模型还要声明 model 并把 signal 传给 generate。返回注销函数
+  // @api-meta sendPipeline.register {"since":"4.1.0","needs":["prepare"],"errors":"参数不合法抛错；玩家拒绝、失败或超时跳过，不改输入"}
+  // @api model.quota | CicaTavern.model.quota() → Promise<ModelQuota> | 都可以 | 只查本页自己的本地额度，不询问授权，不调用模型，不是供应商余额。limit 为每 windowMs 毫秒最多几次，remaining 为剩余次数，concurrency 为并发上限，inFlight 已发出，queued 在等待。resetInMs 是最早一笔额度释放还需的毫秒（无记录为 0），nextInMs 是当前有空位还需的毫秒（并发满或等候前序核对时可能为 null、可用为 0，不预留）。queueSupported 为 true 才可传 queue:true。后台任务没有此方法
+  // @api-meta model.quota {"since":"4.1.0","needs":["model"],"errors":"undeclared、not-allowed、unavailable"}
+  // @api model.budget | CicaTavern.model.budget({ model?, maxTokens? }) → Promise<{ model, maxTokens, upstreamMaxTokens: null }> | 都可以 | 只估算本次请求在酒馆内的输出上限，不发模型请求。与 generate 使用同样的选择和上限；上游真实上限未知。普通框架、独立悬浮页和原生扩展可用
+  // @api-meta model.budget {"since":"4.1.0","needs":["model"],"errors":"no-model（未就绪）、invalid（参数不合法）、undeclared、unavailable、no-chat"}
   // @api model.list | CicaTavern.model.list() → Promise<[{ id, label, ready }]> | 都可以 | 能用哪几个模型：id 是 'chat'（这段对话的模型）、'helper'（玩家选的辅助模型）、'own'（玩家给这个插件单独选的，只有插件有）；label 是模型的名字，ready 为 false 就是没选或用不了。看不到供应商、地址和密钥
   // @api-meta model.list {"since": "4.0.0", "needs": ["model"], "errors": "看 error.code：undeclared、unavailable、no-chat"}
   // @api model.pick | CicaTavern.model.pick() → Promise<{ label } 或 null> | 插件 | 请玩家给这个插件单独选一个模型（应用弹出选择框），以后用 model: 'own' 调它；不选是 null。玩家也能在插件的「权限」里改
   // @api-meta model.pick {"since": "4.0.0", "needs": ["model"], "click": "玩家刚点过这个插件", "errors": "看 error.code：need-gesture（没有刚点过）、undeclared、unavailable"}
-  // @api model.generate | CicaTavern.model.generate({ prompt, system?, context?, model?, maxTokens?, onText?, id? }) → Promise<{ text, model, cut, usage }> | 都可以 | 调一次模型，内容不进对话。context 是 'chat'（默认，带角色卡、世界书和剧情）或 'none'（只发 system 和 prompt）；model 是 model.list 里的 id，默认 'chat'；maxTokens 不写是 32000（玩家在供应商里填的「最大输出 token」更大就按玩家的，更小也按玩家的），最多 65536。思考也算在里面。4.0.x 默认 8192，最多 32768。onText(目前为止的全文) 边写边调用。cut 为 true 是写到上限被截断；usage 是 { input, output }。回复正在写时也能调。每个插件（或卡）同时 2 次、每分钟 10 次，各算各的
-  // @api-meta model.generate {"since": "4.0.0", "needs": ["model"], "errors": "看 error.code：no-model（选的那个没有，不会改用别的）、not-allowed（玩家没允许）、busy、too-many、stopped、invalid、chat-changed、failed"}
-  // @api model.stop | CicaTavern.model.stop(id?) → Promise<number> | 都可以 | 停下自己用 model.generate 发出的调用，写 id 只停那一个；返回停了几个
+  // @api model.generate | CicaTavern.model.generate({ prompt, system?, context?, model?, maxTokens?, onText?, id?, signal?, queue? }) → Promise<{ text, model, cut, usage }> | 都可以 | 调一次模型，内容不进对话。普通框架从 4.1.0 起可传 AbortSignal 取消，也可传 queue:true 按调用方先到先等空位（悬浮页和后台任务不支持排队）。默认不排队。等待不扣次数，失败不重试。准备阶段要传当轮 signal，等待也算超时。context 是 'chat'（默认，带角色卡、世界书和剧情）或 'none'（只发 system 和 prompt）；model 是 model.list 里的 id，默认 'chat'；maxTokens 不写是 32000（玩家在供应商里填的「最大输出 token」更大就按玩家的，更小也按玩家的），最多 65536。思考也算在里面。4.0.x 默认 8192，最多 32768。onText(目前为止的全文) 边写边调用。cut 为 true 是写到上限被截断；usage 是 { input, output }。回复正在写时也能调。每个插件（或卡）同时 2 次、每分钟 10 次，各算各的
+  // @api-meta model.generate {"since": "4.0.0", "needs": ["model"], "errors": "看 error.code：no-model（选的那个没有，不会改用别的）、not-allowed（玩家没允许）、busy、too-many、stopped、invalid、chat-changed、model-changed（排队期间更换模型）、failed"}
+  // @api model.stop | CicaTavern.model.stop(id?) → Promise<number> | 都可以 | 停下自己的 model.generate 调用（包括排队的），写 id 只停那一个；返回停了几个
   // @api-meta model.stop {"since": "4.0.0", "needs": ["model"], "errors": "没有在写的返回 0"}
   // @api chat.info | CicaTavern.chat.info() → Promise<{ id, title, cardId, card, user, messages, turns, preset, style, model }> | 都可以 | 这段对话是什么：标题、卡名、玩家名、楼层数、轮数、预设名、模型名；style 是正在用的文风 { name, text }
   // @api-meta chat.info {"since": "4.0.0", "needs": ["system"], "errors": "看 error.code：no-chat、undeclared、unavailable"}
-  // @api chat.messages | CicaTavern.chat.messages({ from?, limit? }?) → Promise<{ total, from, next, messages }> | 都可以 | 读当前分支的整段对话，一次最多 100 楼（合计约 30 万字）；from 是从第几楼读起，负数从末尾数；next 是下一页的 from，读完是 null。每楼 { messageId, nodeId, role, text, hidden, version, versions }
+  // @api chat.messages | CicaTavern.chat.messages({ from?, limit? }?) → Promise<{ total, from, next, messages }> | 都可以 | 读当前分支的整段对话，一次最多 100 楼（合计约 30 万字）；from 是从第几楼读起，负数从末尾数；next 是下一页的 from，读完是 null。每楼 { messageId, nodeId, role, text, hidden, version, versions }。玩家那一楼做过检定时多一项 check { roll, stat, modifier, total, dc, tier }（4.1.0 起），是已经存下的结果，拿来重放骰子，不要再掷
   // @api-meta chat.messages {"since": "4.0.0", "needs": ["history"], "errors": "看 error.code：invalid、no-chat、undeclared、unavailable"}
+  // @api chat.injections | CicaTavern.chat.injections() → Promise<{ waiting, sent }> | 都可以 | 自己用 injectPrompts 放进这段对话的提示词，只有编号，没有内容。waiting 是玩家接着最新一楼说话时会带上的：[{ id, once, withMessage }]。sent 是当前分支上随玩家的消息发出去过的：[{ nodeId, id }]，从早到晚，nodeId 是玩家那一楼；只有放的时候写了 withMessage: true 的才记。换分支、删消息、编辑重发以后重新读一次，就知道玩家在这条线上做过什么
+  // @api-meta chat.injections {"since": "4.1.0", "needs": ["inject"], "errors": "看 error.code：no-chat、undeclared、unavailable"}
   // @api chat.addVersion | CicaTavern.chat.addVersion(text, { nodeId }?) → Promise<{ nodeId, versions }> | 都可以 | 给最新的回复加一个版本并翻到它：变量和游戏照原来那版，原来那版还在，玩家左右翻就能换回。写 nodeId（开始时最新回复的）就只在它还是最新一楼、还显示着时才加。4.0.1 起，最新一楼只有思考、没有正文时，放进去的就是这一轮的正文，变量和游戏按它算
   // @api-meta chat.addVersion {"since": "4.0.0", "needs": ["messages"], "errors": "看 error.code：changed（最新的回复换了）、busy（正在生成）、no-reply、folded、archived、subscription（这条回复不支持加版本，改用 setChatMessages）、invalid"}
   // @api chat.showVersion | CicaTavern.chat.showVersion(nodeId) → Promise<{ nodeId }> | 都可以 | 最新的回复翻到它的另一个版本，nodeId 是那一版的
@@ -4284,13 +4337,13 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   // @api-meta settingsPage.setDirty {"since": "3.2.2", "needs": ["settings"], "errors": "不是当前设置页返回 false"}
   // @api settingsPage.open | CicaTavern.settingsPage.open() → Promise | 插件 | 打开插件在 设置 → 更多 → 插件 里的设置页（要声明 settings）
   // @api-meta settingsPage.open {"since": "3.0.0", "needs": ["settings"], "errors": "没声明 settings：Promise 以 Error 拒绝"}
-  // @api scriptWindow.open | CicaTavern.scriptWindow.open({ size }?) → Promise<{ ok, mode, reason? }> | 插件 | 打开这个插件自己的脚本窗（脚本、面板、设置页里都能调）。size 是 'big'（默认）、'docked'（右下角小窗）或 'full'（盖住整个应用，没画到的地方透明，只适合自己画满整个窗口的界面，比如游戏画面）。玩家点 × 收起过这个窗口时，要玩家刚在这个插件的任一框架里点过才打开，并且从此不再算收起；没点过就不弹，只让屏幕边上的标签亮一下，返回 { ok: false, reason: 'dismissed' }，可以提示玩家「点一下打开」。没收起过的照开。脚本还什么都没画时，5 秒内画出来就按 size 打开（返回时 mode 还是 'away'）。面板和设置页调用时，插件有几段页面脚本就打开第一段的窗口
-  // @api-meta scriptWindow.open {"since": "4.0.0", "click": "玩家收起过才要", "errors": "不抛错：玩家收起过又没点过 reason 是 'dismissed'；没有打开的对话 'no-chat'；插件没有在页面上跑的脚本 'no-script'"}
-  // @api scriptWindow.close | CicaTavern.scriptWindow.close() → Promise<{ ok, mode }> | 插件 | 插件自己收起脚本窗：不算玩家收起，输入框上方的按钮和 scriptWindow.open 照常能打开。收起后脚本的界面不变时窗口不会自己回来；清空再画才会
+  // @api scriptWindow.open | CicaTavern.scriptWindow.open({ size }?) → Promise<{ ok, mode, reason? }> | 都可以 | 打开自己的脚本窗。size 是 'big'（默认）、'docked'（右下角小窗）、'split'（4.1.0 起，和正文并排：宽的在左边，窄的在上面，正文照样能读能打字；视觉小说里先用小窗，退出后回到并排）或 'full'（盖住整个应用，没画到的地方透明，只适合自己画满整个窗口的界面，比如游戏画面）。玩家收起过这个窗口时，要玩家刚点过（按脚本的按钮、点脚本画的东西、点这个插件的任一框架）才打开，并且从此不再算收起；没点过就不弹，只让屏幕边上的标签亮一下，返回 { ok: false, reason: 'dismissed' }，可以提示玩家「点一下打开」。没收起过的照开。脚本还什么都没画时，5 秒内画出来就按 size 打开（返回时 mode 还是 'away'），所以先画一句「正在加载」再调。插件的脚本、面板、设置页里都能调，插件有几段页面脚本时，面板和设置页打开的是第一段的窗口。卡、预设和全局脚本 4.1.0 起能用，要在脚本的窗口里调；消息里的界面没有自己的脚本窗，返回 'no-script'，要打开就发脚本的按钮事件：eventEmit(getButtonEvent('按钮名'))
+  // @api-meta scriptWindow.open {"since": "4.0.0", "click": "玩家收起过才要", "errors": "不抛错：玩家收起过又没点过 reason 是 'dismissed'；没有打开的对话 'no-chat'；没有在页面上跑的脚本，或者 4.0.x 上由卡、预设、全局脚本调用 'no-script'"}
+  // @api scriptWindow.close | CicaTavern.scriptWindow.close() → Promise<{ ok, mode }> | 都可以 | 自己收起脚本窗：不算玩家收起，输入框上方的按钮和 scriptWindow.open 照常能打开。收起后脚本的界面不变时窗口不会自己回来；清空再画才会。卡、预设和全局脚本 4.1.0 起能用
   // @api-meta scriptWindow.close {"since": "4.0.0", "errors": "不会失败"}
-  // @api scriptWindow.mode | CicaTavern.scriptWindow.mode() → 'away'、'docked'、'big' 或 'full' | 插件 | 脚本窗现在怎么显示：away 收着，docked 右下角小窗，big 大窗口，full 盖住整个应用。面板和设置页刚载入的一瞬间可能还是 'away'，以 onChange 为准
+  // @api scriptWindow.mode | CicaTavern.scriptWindow.mode() → 'away'、'docked'、'big'、'split' 或 'full' | 都可以 | 脚本窗现在怎么显示：away 收着，docked 右下角小窗，big 大窗口，split 和正文并排（4.1.0 起），full 盖住整个应用。插件的面板和设置页刚载入的一瞬间可能还是 'away'，以 onChange 为准。卡、预设和全局脚本 4.1.0 起在自己的脚本窗里有，消息里的界面一直是 'away'
   // @api-meta scriptWindow.mode {"since": "4.0.0"}
-  // @api scriptWindow.onChange | CicaTavern.scriptWindow.onChange(fn) → stop() | 插件 | 脚本窗的显示变了就调用 fn({ mode, by })：by 是 'player'（玩家点收起、按 Esc、缩小、放大、点边上的标签、按输入框上方的按钮）、'plugin'（这个插件自己 open、close）或 'app'（脚本画了或清空了界面、换了对话、别的窗口顶替了它）。收到 away 时把自己的界面状态清掉，下次再画应用一定看得到；返回的函数用来停止
+  // @api scriptWindow.onChange | CicaTavern.scriptWindow.onChange(fn) → stop() | 都可以 | 脚本窗的显示变了就调用 fn({ mode, by })：by 是 'player'（玩家点收起、按 Esc、缩小、放大、点边上的标签、按输入框上方的按钮）、'plugin'（这个插件自己 open、close）、'script'（卡、预设、全局脚本自己 open、close，4.1.0 起）或 'app'（脚本画了或清空了界面、换了对话、别的窗口顶替了它或盖住了整个应用）。收到 away 时停掉动画和声音，再显示时接着画；只在显示方式变了时通知，大小变了听网页自己的 resize。返回的函数用来停止
   // @api-meta scriptWindow.onChange {"since": "4.0.0"}
   // @api page.open | CicaTavern.page.open() → Promise<{ ok, reason? }> | 插件 | 打开这个插件的整页（文件里的 pages.page，要声明 page），占满应用；已经开着就什么也不做。没有打开的对话也能用。关上后页面不销毁，再开还是原来的样子；换了对话、更新了插件才重新载入
   // @api-meta page.open {"since": "4.0.0", "needs": ["page"], "click": "玩家关掉过、或应用正开着别的对话框时才要", "errors": "玩家关掉过又没点过这个插件：不抛错，reason 是 'dismissed'；正开着别的对话框 'busy'。没声明 page、文件里没有 pages.page：Promise 以 Error 拒绝"}
@@ -4395,11 +4448,11 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       open: () => call('pluginSettings', {}),
       setDirty: dirty => call('pluginSettings', { action: 'dirty', dirty: dirty === true }),
     },
-    // The plugin's own script window (web/card-scripts.js pluginWindow): opened as the player's word when the player just
-    // clicked in one of the plugin's frames; put away by the plugin without that being the player's (plans/75 第 4.1 节).
+    // This script's own window, or the plugin's (web/card-scripts.js scriptWindow): opened as the player's word when the
+    // player just clicked in one of its owner's frames; put away by it without that being the player's (plans/75 第 4.1 节).
     scriptWindow: {
-      open: options => call('pluginWindow', { action: 'open', size: options && typeof options.size === 'string' ? options.size : 'big' }),
-      close: () => call('pluginWindow', { action: 'close' }),
+      open: options => call('scriptWindow', { action: 'open', size: options && typeof options.size === 'string' ? options.size : 'big' }),
+      close: () => call('scriptWindow', { action: 'close' }),
       mode: () => windowMode,
       onChange: listener => listenTo(windowListeners, listener),
     },
@@ -4465,21 +4518,40 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     },
     // 读剧情存档和记忆簿 (plans/56 第二节, declared: system): what the app keeps of the open chat, read through the page.
     // The models the player lets it use, and the open chat whole (plans/84): asked of the page by name.
+    sendPipeline: {
+      register: registerPreparation,
+    },
     model: {
       list: () => appApi('model.list'),
+      quota: () => appApi('model.quota'),
+      budget: ({ model, maxTokens } = {}) => appApi('model.budget', { model, maxTokens }),
       pick: () => appApi('model.pick'),
-      generate: ({ onText, id, ...options } = {}) => {
-        const own = String(id ?? '') || `m-${Date.now().toString(36)}-${++modelCalls}`
+      generate: ({ onText, id, signal, ...options } = {}) => {
+        const ticket = `m-${ctx.frame}-${++modelCalls}`
+        const own = String(id ?? '') || ticket
         const stream = typeof onText === 'function'
-        if (stream) modelStreams.set(own, onText)
-        const ask = () => appApi('model.generate', { ...options, id: own, stream })
-        return (switching ? switching.then(ask) : ask()).finally(() => modelStreams.delete(own))
+        if (stream) modelStreams.set(ticket, onText)
+        const stop = () => appApi('model.stop', { id:own, ticket }).catch(() => {})
+        const ask = async () => {
+          if (signal?.aborted) throw Object.assign(Error('stopped'), { code:'stopped' })
+          const prepareKey = prepareKeys.get(signal)
+          if (options.queue === true && preparing.size && !prepareKey) throw Object.assign(Error('queue: pass the prepare signal'), { code:'invalid' })
+          if (!prepareKey) signal?.addEventListener('abort', stop, { once:true })
+          const result = await appApi('model.generate', { ...options, id:own, stream, prepareKey, ticket })
+          if (signal?.aborted) throw Object.assign(Error('stopped'), { code:'stopped' })
+          return result
+        }
+        return (switching ? switching.then(ask) : ask()).finally(() => {
+          modelStreams.delete(ticket)
+          signal?.removeEventListener('abort', stop)
+        })
       },
       stop: id => appApi('model.stop', { id: id === undefined ? '' : String(id) }),
     },
     chat: {
       info: () => appApi('chat.info'),
       messages: ({ from, limit } = {}) => appApi('chat.messages', { from, limit }),
+      injections: () => appApi('chat.injections'),
       addVersion: (text, { nodeId } = {}) => appApi('chat.addVersion', { text: String(text ?? ''), nodeId }),
       showVersion: nodeId => appApi('chat.showVersion', { nodeId }),
     },
@@ -4559,7 +4631,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   Object.assign(window, helper, { TavernHelper, SillyTavern, Mvu, EjsTemplate, toastr, tavern_events, iframe_events, CicaTavern })
   // A plugin's panel and settings page: how the plugin's window shows as they start (a script's window starts away, and
   // the page tells it each change).
-  if (ctx.plugin && !ctx.scriptFrame) call('pluginWindow', { action: 'mode' }).then(answer => windowModeIs(answer && answer.mode, 'app'), () => {})
+  if (ctx.plugin && !ctx.scriptFrame) call('scriptWindow', { action: 'mode' }).then(answer => windowModeIs(answer && answer.mode, 'app'), () => {})
 
   // ── SillyTavern's chat as a card reads it off the page: #chat, a .mes a floor (mesid, is_user, ch_name), its text in
   // .mes_text. A phone or a status bar that finds the latest reply's status block there, not by getChatMessages, read
@@ -5391,7 +5463,7 @@ export function installFrameBridge(handlers) {
   // What the frames may ask the page for, each answered with its result (handlers in web/app.js).
   // What a refusal of plugin.storage is, for the plugin's code (error.code); the words beside it are the player's.
   const STORAGE_CODES = ['conflict', 'quota', 'unavailable', 'chat-gone', 'chat-changed', 'damaged', 'invalid', 'failed']
-  const ANSWERED = ['chatHistory', 'appApi', 'pluginReach', 'pluginsList', 'pluginsEmit', 'pluginsHandle', 'pluginsAsk', 'pluginsAnswer', 'pluginPage', 'uiMenu', 'uiMessage', 'uiDialog', 'uiScroll', 'commandSet', 'commandsList', 'commandAnswer', 'compactSet', 'compactAnswer', 'compactRun', 'state', 'chatVars', 'mvuParse', 'editMessage', 'createMessages', 'deleteMessages', 'worldbook', 'generate', 'stopGenerate', 'ejs', 'fetch', 'fetchCancel', 'fetchAllow', 'inject', 'regex', 'audio', 'preset', 'openSlab', 'spar', 'switchHero', 'simAct', 'pluginPost', 'pluginStorage', 'pluginPanel', 'pluginSettings', 'pluginWindow', 'help', 'pluginRead', 'vnState', 'voiceSpeak', 'voiceStop', 'reasoningTag', 'macroLike']
+  const ANSWERED = ['chatHistory', 'appApi', 'pluginReach', 'pluginsList', 'pluginsEmit', 'pluginsHandle', 'pluginsAsk', 'pluginsAnswer', 'pluginPage', 'uiMenu', 'uiMessage', 'uiDialog', 'uiScroll', 'commandSet', 'commandsList', 'commandAnswer', 'compactSet', 'compactAnswer', 'compactRun', 'state', 'chatVars', 'mvuParse', 'editMessage', 'createMessages', 'deleteMessages', 'worldbook', 'generate', 'stopGenerate', 'ejs', 'fetch', 'fetchCancel', 'fetchAllow', 'inject', 'regex', 'audio', 'preset', 'openSlab', 'spar', 'switchHero', 'simAct', 'pluginPost', 'pluginStorage', 'pluginPanel', 'pluginSettings', 'scriptWindow', 'help', 'pluginRead', 'vnState', 'voiceSpeak', 'voiceStop', 'reasoningTag', 'macroLike']
   // A plugin's overlay asks by its own channel (web/plugin-overlays.js), held to what its plugin declared as a frame is.
   askHere = async (op, args, context) => {
     if (!ANSWERED.includes(op)) throw new Error('NOT_ALLOWED')
@@ -5641,6 +5713,16 @@ export const frameListens = frame => Boolean(frame?.isConnected) && !('scriptsOf
 const AUDIO_TYPES = ['bgm', 'ambient']
 const audioLists = audioChannels()
 const players = new Map()
+// The page's own music (web/page-sound.js) stops for a card's: told when that begins to sound and when it ends.
+let musicWatcher = null
+/** @param {(on: boolean) => void} watcher */
+export function watchCardMusic(watcher) {
+  musicWatcher = watcher
+}
+function tellMusic() {
+  const { audio } = players.get('bgm') ?? {}
+  if (audio) musicWatcher?.(!audio.paused && !audio.ended && !audio.error && !audio.muted && audio.volume > 0)
+}
 
 function audioPlayer(type) {
   const kind = audioLists.kindOf(type)
@@ -5655,6 +5737,7 @@ function audioPlayer(type) {
       else goOn(player, (player.index + 1) % player.list.length)
     })
     for (const event of ['playing', 'pause', 'ended', 'durationchange']) audio?.addEventListener(event, () => tellAudio(false))
+    if (kind === 'bgm') for (const event of ['playing', 'pause', 'ended', 'volumechange', 'error']) audio?.addEventListener(event, tellMusic)
     players.set(kind, player)
   }
   return players.get(kind)
@@ -5829,6 +5912,8 @@ export function tellFrames(kind, detail, owner = null) {
 // The frames that listen for the reply as it is written, told at most every STREAM_MS and never after its end.
 const STREAM_MS = 200
 const streamHearers = new Set()
+/** A script's window taken away for good hears no more of a reply, and is not kept here till one is written. */
+export const forgetFrameStream = frame => streamHearers.delete(frame)
 let streamNext = null
 let streamTimer = 0
 let streamAt = 0

@@ -27,6 +27,7 @@
 - [ChatGPT 会员额度的三个开关](#chatgpt-plan-switches)
 - [ChatGPT 会员额度不能做什么](#chatgpt-plan-limits)
 - [退出 ChatGPT 登录、换账号、断开](#chatgpt-plan-sign-out)
+- [官方附加包](#official-addons)
 - [Gemini API（AI Studio）](#provider-gemini)
 - [Gemini Agent Platform（原 Vertex AI）](#provider-gemini-agent-platform)
 - [Kimi（月之暗面）](#provider-kimi)
@@ -177,7 +178,7 @@ DeepSeek、GLM、Qwen 和本地模型这类默认先思考的模型，开关不�
 - 「OpenAI 兼容（Chat Completions）」：最常见，DeepSeek、Kimi、智谱、OpenRouter、多数中转和本机服务都是。Base URL 写到 /v1 为止，请求发到 …/chat/completions。
 - 「OpenAI Responses」：OpenAI 官方和火山方舟 Agent Plan 用。写到 /v1 为止，请求发到 …/responses，不在对方服务器保存对话。
 - 「Anthropic Messages」：Anthropic 官方、OpenRouter · Claude 和支持 Claude 格式的中转。可以省略 /v1，请求发到 …/v1/messages，自动加缓存断点。
-- 「Gemini 原生（generateContent）」（2.3.2 起）：Google AI Studio 的 Gemini API、Agent Platform（Vertex AI）和照搬它格式的中转。写到 /v1beta 为止（写成 OpenAI 兼容的 …/v1beta/openai 也行）；Agent Platform 写到 …/locations/global/publishers/google，接口类型在两种之间切换时地址会跟着换。请求发到 …/models/模型:streamGenerateContent。安全过滤设为最宽松，「联网」用 Google 搜索。这种供应商没有 OpenAI 那套生图、朗读和转写接口，「配图与朗读」里只在 Gemini 生图和 Gemini 朗读中列出。
+- 「Gemini 原生（generateContent）」（2.3.2 起）：Google AI Studio 的 Gemini API、Agent Platform（Vertex AI）和照搬它格式的中转。写到 /v1beta 为止（写成 OpenAI 兼容的 …/v1beta/openai 也行）；Agent Platform 写到 …/locations/global/publishers/google，接口类型在两种之间切换时地址会跟着换。请求发到 …/models/模型:streamGenerateContent。安全过滤设为最宽松，「联网」用 Google 搜索。这种供应商没有 OpenAI 那套生图、朗读和转写接口，「配图与声音」里只在 Gemini 生图和 Gemini 朗读中列出。
 
 Base URL 只能是 http 或 https 地址，里面不要带账号密码（密钥填在 API Key 里）。地址或接口类型填错时，获取模型列表或发消息多半报 404。用 Claude 时尽量选 Anthropic 接口：能打缓存断点，长对话便宜很多。
 
@@ -327,7 +328,7 @@ deepseek-flash 默认先思考，思考算在输出里：回复被截断就调�
 - 「OpenRouter」：OpenAI 兼容接口，模型 ID 写成「厂商/模型」，例如 google/gemini-4-carbon、deepseek/deepseek-v4.1-flash。
 - 「OpenRouter · Claude」：走 OpenRouter 的 Anthropic 接口，酒馆会打缓存断点，缓存默认保留 1 小时。主要跑 Claude 的话用这个，长对话便宜很多。
 
-OpenRouter 的模型都能用输入框左边的「联网搜索」（它的联网插件，每轮约另收 0.02 美元）。「配图与朗读」里的 OpenAI 兼容图片接口选 OpenRouter 时，用它的出图模型。
+OpenRouter 的模型都能用输入框左边的「联网搜索」（它的联网插件，每轮约另收 0.02 美元）。「配图与声音」里的 OpenAI 兼容图片接口选 OpenRouter 时，用它的出图模型。
 
 <a id="provider-anthropic"></a>
 
@@ -355,7 +356,7 @@ Claude.ai 的订阅（Pro / Max）不能当 API Key 用，见「能不能用 Cla
 
 ChatGPT 的官方 API，密钥在 platform.openai.com 创建，按量计费，和 ChatGPT 会员是两份钱。有 ChatGPT 会员、在电脑上玩的，可以不用 Key，见「用 ChatGPT 会员登录聊天」。需要走代理。模板用 OpenAI Responses 接口（不在 OpenAI 服务器保存对话），预填 gpt-6.3-astra、gpt-6.2-sol，缓存由 OpenAI 自动处理。gpt-5、gpt-5-mini、o3 等已在 2026 年 12 月 11 日停用，gpt-4o、gpt-4.1 系 2027 年 1 月 14 日停用，还在用的换成新模型。
 
-「努力程度」按 reasoning effort 发送。能用「联网搜索」（OpenAI 的网页搜索）。打开「显示模型的思考过程」后会向它要思考摘要，账号不给时自动退回普通请求。这个供应商在「配图与朗读」里也能用来画图、朗读和做语音输入的转写。
+「努力程度」按 reasoning effort 发送。能用「联网搜索」（OpenAI 的网页搜索）。打开「显示模型的思考过程」后会向它要思考摘要，账号不给时自动退回普通请求。这个供应商在「配图与声音」里也能用来画图、朗读和做语音输入的转写。
 
 <a id="provider-chatgpt-plan"></a>
 
@@ -433,6 +434,27 @@ ChatGPT 的官方 API，密钥在 platform.openai.com 创建，按量计费，�
 
 换账号：先退出，再用另一个账号登录。头一次会提示「这次登录的是另一个 ChatGPT 账号，还没有换过去」，再登录一次就换好了。一次只能用一个账号。
 
+<a id="official-addons"></a>
+
+## 官方附加包
+
+- 也叫：官方补丁、附加包、补丁包、.cicaaddon、附加功能、装补丁、addon
+- 在哪：设置 → 更多 → 官方附加包；把 .cicaaddon 文件拖进窗口，或点左栏的「导入」
+- 平台：Windows、Mac（安卓和 iPhone 版没有）
+- 版本：4.1.0 起
+
+CicaTavern 官方另外发布的功能，不是每个人都用得上，所以不放在应用里，要用的人自己下载安装。它们多半要用到你电脑上装的别的程序。
+
+- 安装：从官方发布页下载 `.cicaaddon` 文件，点「从文件安装…」选它，或者直接拖进窗口。窗口里先写着它做什么、用之前要知道什么，勾上「我看过了，知道会这样」再点「安装」。装好马上能用，不用重启。
+- 只能装官方签过名的文件，别人做的、被改过的都装不上。想装别人写的东西，用[插件](workshop.md#plugins)或[扩展](extensions.md#extensions)。
+- 每个附加包下面写着它现在能不能用、还差什么。照着补好以后点「重新检查」。
+- 停用：关掉开关，它的模型就从列表里收走，存的东西还在，再打开照旧。用它的模型写的对话，要换一个模型才能接着写。
+- 更新：下载新版文件，照样装一次就行，不用先卸载。应用自己不会查附加包有没有新版。
+- 卸载：点「卸载」，连它存的东西一起删掉，你的对话都在。
+- 更新 CicaTavern 以后附加包还在。它不进备份，也不随多端同步，换一台电脑要重新装。
+- 手机连着电脑玩时，能用附加包带来的模型，但安装、开关和卸载要在电脑上做。
+- 正在写回复时不能改，等写完再动。
+
 <a id="provider-gemini"></a>
 
 ## Gemini API（AI Studio）
@@ -446,7 +468,7 @@ Google AI Studio 的 Gemini API，密钥在 aistudio.google.com 创建，需要�
 
 2.3.2 起模板用 Gemini 的原生接口（和 SillyTavern 选「Google AI Studio」时一样），以前用的是它的 OpenAI 兼容接口。两者用同一个密钥、同一份额度，但原生接口能把安全过滤设到最宽松，联网用 Google 搜索；有人用兼容接口一直报 503（模型繁忙）而别的酒馆正常，也可以换原生接口试试。以前建的供应商在编辑里把「接口类型」改成「Gemini 原生（generateContent）」就行，Base URL 不用动。
 
-打开「显示模型的思考过程」后会向 Gemini 要思考，这时「努力程度」换成它自己的思考档位。Gemini 回复被拦下、报 PROHIBITED_CONTENT 时，是 Google 服务端的审查，设置里关不掉，换 Key 也一样。这个供应商也能用在「配图与朗读」的 Gemini 原生生图和 Gemini 朗读里。
+打开「显示模型的思考过程」后会向 Gemini 要思考，这时「努力程度」换成它自己的思考档位。Gemini 回复被拦下、报 PROHIBITED_CONTENT 时，是 Google 服务端的审查，设置里关不掉，换 Key 也一样。这个供应商也能用在「配图与声音」的 Gemini 原生生图和 Gemini 朗读里。
 
 Google Cloud 新账号的赠金用不到 AI Studio 的密钥上，要用「Gemini Agent Platform」模板。
 
@@ -518,7 +540,7 @@ GLM 会单独发回思考；努力程度是 low 时，遇到简单的回合可�
 
 国内直连，密钥在 cloud.siliconflow.cn 创建。模板用 OpenAI 兼容接口，地址 https://api.siliconflow.cn/v1，模型 ID 写成「厂商/模型」，预填 deepseek-ai/DeepSeek-V4-Flash、Qwen/Qwen3.6-35B-A3B。Qwen/Qwen3-235B-A22B 硅基流动已标成停用。
 
-同一个供应商还能在「配图与朗读」里当朗读来源（CosyVoice）和语音输入的转写（SenseVoice，免费）用，不用另外加。
+同一个供应商还能在「配图与声音」里当朗读来源（CosyVoice）和语音输入的转写（SenseVoice，免费）用，不用另外加。
 
 <a id="provider-volcengine"></a>
 

@@ -30,7 +30,7 @@ CicaTavern 是 Agent 式的 SillyTavern 角色卡酒馆：导入 SillyTavern 的
 
 - 也叫：下载地址、安装包、最新版、更新、国内下载、镜像
 
-最新版本是 **4.0.1**（2026-12-31）。下载：
+最新版本是 **4.1.0**（2027-01-02）。下载：
 
 - GitHub 发布页：https://github.com/Shikasar7/CicaTavern/releases/latest
 - 国内镜像（同样的文件）：https://cnb.cool/cicatavern/CicaTavern/-/releases
@@ -63,4 +63,4 @@ CicaTavern 本身免费、开源（AGPL-3.0 许可证，2.2.4 及以前的版本
 
 - 也叫：反馈、报 bug、找作者、问作者、提 issue
 
-先打开 设置 → 更多 → 错误日志，复制或保存下来，连同问题描述（用的版本、平台、做了什么）发到 GitHub Issue 或交流群。错误日志里没有对话和角色卡内容，API Key 已经去掉。截图时不要露出 API Key。
+先打开 设置 → 更多 → 错误日志，复制或保存下来，连同问题描述（用的版本、平台、做了什么）发到 Discord 服务器（链接在「指南」的首页和「错误日志」窗口里）、GitHub Issue 或交流群。错误日志里没有对话和角色卡内容，API Key 已经去掉。截图时不要露出 API Key。

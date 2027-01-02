@@ -177,11 +177,11 @@ export function workshopCatalogRoutes({
       await registerKeyIfIn({ replace: false }).catch(() => null)
       return { ...done, account: await accountView() }
     }],
-    ['POST', /^\/api\/workshop\/login\/oauth$/, (_, body) => workshopBackend.oauthStart(String(body?.provider ?? ''))],
+    ['POST', /^\/api\/workshop\/login\/oauth$/, (_, body) => workshopBackend.oauthStart(String(body?.provider ?? ''), body?.link === true)],
     ['POST', /^\/api\/workshop\/login\/oauth\/poll$/, async (_, body) => {
       const code = typeof body?.code === 'string' ? body.code.slice(0, 20) : undefined
-      const done = await workshopBackend.oauthPoll(String(body?.state ?? ''), code)
-      if (done.waiting || done.confirm) return done
+      const done = await workshopBackend.oauthPoll(String(body?.state ?? ''), code, body?.link === true)
+      if (done.waiting || done.confirm || done.linked) return done
       await registerKeyIfIn({ replace: false }).catch(() => null)
       return { ...done, account: await accountView() }
     }],

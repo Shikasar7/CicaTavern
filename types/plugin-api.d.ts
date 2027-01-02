@@ -44,6 +44,7 @@ declare namespace Cica {
     page: Page
     vn: Vn
     voice: Voice
+    sendPipeline: SendPipeline
     model: Model
     chat: Chat
     memory: Memory
@@ -250,7 +251,7 @@ declare namespace Cica {
 
   // ─── 卡的图 ───
 
-  /** 卡的一张图。写了好几种时只认一种，先后是 asset、avatar、sprite、scene、cg、image、foe、skill、name */
+  /** 卡的一张图。写了好几种时只认一种，先后是 asset、file、avatar、sprite、scene、cg、image、foe、skill、name */
   interface AssetAsk {
     /** true 是卡的头像 */
     avatar?: boolean
@@ -272,6 +273,8 @@ declare namespace Cica {
     foe?: string | null
     /** 游戏规则里一个技能的名字（技能特写） */
     skill?: string | null
+    /** 一个附带文件的名字，要完全一样：assetIndex().files 里的 name（4.1.0 起） */
+    file?: string | null
     /** 素材包里一个文件的名字，要下载到本机了才有：assetIndex().cached 里的 name */
     asset?: string | null
     /** 和 sprite 一样，两个都写时用 sprite */
@@ -280,7 +283,7 @@ declare namespace Cica {
     name?: string | null
   }
 
-  /** 卡的全部图；地址都能直接放进 img 的 src */
+  /** 卡的全部图和附带文件；图的地址都能直接放进 img 的 src，文件用 fetch 读 */
   interface AssetIndex {
     /** 没有头像是空字符串 */
     avatar: string
@@ -293,6 +296,8 @@ declare namespace Cica {
     cgs: AssetCg[]
     /** 界面图 */
     images: AssetPicture[]
+    /** 文件包里的附带文件；没有时没有这一项（4.1.0 起） */
+    files?: (AssetFile & { size: number })[]
     /** 卡的素材包里下载到本机的文件；没有时没有这一项 */
     cached?: AssetFile[]
     /** 游戏规则里的敌人、魔宠和形态的图 */
@@ -956,12 +961,12 @@ declare namespace Cica {
   type PanelDone = boolean | undefined
 
   interface ScriptWindowOptions {
-    /** big 大窗口（默认），docked 右下角小窗，full 盖住整个应用 */
-    size?: 'big' | 'docked' | 'full'
+    /** big 大窗口（默认），docked 右下角小窗，split 和正文并排（4.1.0 起），full 盖住整个应用 */
+    size?: 'big' | 'docked' | 'split' | 'full'
   }
 
-  /** away 是收着 */
-  type ScriptWindowMode = 'away' | 'docked' | 'big' | 'full'
+  /** away 是收着；split 是和正文并排，4.1.0 起 */
+  type ScriptWindowMode = 'away' | 'docked' | 'big' | 'split' | 'full'
 
   interface ScriptWindowResult {
     ok: boolean
@@ -972,8 +977,8 @@ declare namespace Cica {
 
   interface ScriptWindowChange {
     mode: ScriptWindowMode
-    /** 谁改的 */
-    by: 'player' | 'plugin' | 'app'
+    /** 谁改的：plugin 是插件自己，script 是卡、预设、全局脚本自己（4.1.0 起） */
+    by: 'player' | 'plugin' | 'script' | 'app'
   }
 
   interface PageOpenResult {
@@ -1039,7 +1044,38 @@ declare namespace Cica {
 
   // ─── 调模型 ───
 
+  interface SendPipeline {
+    // @api sendPipeline.register
+    register(options: {
+      id: string
+      /** 默认 0，小的先执行 */
+      priority?: number
+      /** 1–120000 毫秒，默认 30000 */
+      timeoutMs?: number
+      /** 最近可见消息条数，0–50，默认 12 */
+      historyLimit?: number
+      prepare(turn: Preparation): ReferenceData | null | Promise<ReferenceData | null>
+    }): Stop
+  }
+
+  interface Preparation {
+    readonly chatId: string
+    readonly turnId: string
+    readonly input: string
+    /** 目标分支的最近可见消息（默认 12 条），不含本次输入 */
+    readonly messages: readonly { readonly role: 'user' | 'assistant'; readonly text: string }[]
+    readonly signal: AbortSignal
+    reportProgress(current: number, total: number): void
+    reportProgress(progress: { current: number; total: number }): void
+  }
+
+  interface ReferenceData { context: string }
+
   interface Model {
+    // @api model.quota
+    quota(): Promise<ModelQuota>
+    // @api model.budget
+    budget(options?: { model?: ModelId; maxTokens?: number }): Promise<{ model: ModelId; maxTokens: number; upstreamMaxTokens: null }>
     // @api model.list
     list(): Promise<ModelInfo[]>
     // @api model.pick
@@ -1066,6 +1102,18 @@ declare namespace Cica {
     label: string
   }
 
+  interface ModelQuota {
+    limit: number
+    windowMs: number
+    remaining: number
+    concurrency: number
+    inFlight: number
+    queued: number
+    resetInMs: number
+    nextInMs: number | null
+    queueSupported: boolean
+  }
+
   interface GenerateOptions {
     /** 不能是空的 */
     prompt: string
@@ -1075,7 +1123,11 @@ declare namespace Cica {
     context?: 'chat' | 'none'
     /** 默认 chat；选的那个没有时报 no-model，不会换成别的 */
     model?: ModelId
-    /** 最多写多少 Token，1 到 32768 的整数，默认 8192 */
+    /** 4.1.0 普通框架：等本地空位，不重试。默认 false。先查 quota().queueSupported。 */
+    queue?: boolean
+    /** 普通框架 4.1.0 起支持取消；准备阶段请传入该轮 signal */
+    signal?: AbortSignal
+    /** 最多写多少 Token，4.1.0 起 1 到 65536，4.0.x 最多 32768、默认 8192 */
     maxTokens?: number
     /** 边写边调用，text 是到目前为止的全文；悬浮页和后台任务里不调用 */
     onText?: ((text: string) => void) | null
@@ -1100,6 +1152,8 @@ declare namespace Cica {
     info(): Promise<ChatInfo>
     // @api chat.messages
     messages(options?: MessagesOptions): Promise<MessagesPage>
+    // @api chat.injections
+    injections(): Promise<OwnInjections>
     // @api chat.addVersion
     addVersion(text: string, options?: AddVersionOptions): Promise<AddedVersion>
     // @api chat.showVersion
@@ -1158,6 +1212,25 @@ declare namespace Cica {
     version: number
     /** 一共几版 */
     versions: number
+    /** 玩家这一楼做过的检定，已经存下的结果；没做过时没有这一项（4.1.0 起） */
+    check?: {
+      /** 骰面 */
+      roll: number
+      stat: string
+      modifier: number
+      total: number
+      dc: number
+      /** crit 大成功，success 成功，close 付出代价，fail 失败 */
+      tier: 'crit' | 'success' | 'close' | 'fail'
+    }
+  }
+
+  /** 自己用 injectPrompts 放进这段对话的提示词 */
+  interface OwnInjections {
+    /** 还没发的；once 只跟下一轮，withMessage 算玩家下一条消息的一部分 */
+    waiting: { id: string; once: boolean; withMessage: boolean }[]
+    /** 当前分支上算作玩家消息的一部分发出去过的，从早到晚；nodeId 是玩家那一楼 */
+    sent: { nodeId: string; id: string }[]
   }
 
   interface AddVersionOptions {
@@ -1540,6 +1613,7 @@ declare namespace Cica {
     'generation.stream': GenerationStreamEvent
     'generation.end': GenerationEndEvent
     'chat.branch': ChatBranchEvent
+    'injection.removed': InjectionRemovedEvent
     'message.added': MessageAddedEvent
     'message.edited': MessageEditedEvent
     'message.removed': MessageRemovedEvent
@@ -1615,6 +1689,13 @@ declare namespace Cica {
 
   interface MessageRemovedEvent extends FloorEvent {
     kind: 'message.removed'
+  }
+
+  /** 玩家在输入框上方点掉了你放的、还没发的动作；只发给放它的那张卡或插件（4.1.0 起） */
+  interface InjectionRemovedEvent extends EventBase {
+    kind: 'injection.removed'
+    chatId: string
+    ids: string[]
   }
 
   interface PanelChangeEvent extends EventBase {

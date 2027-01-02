@@ -72,4 +72,4 @@ While a reply is being written, the page scrolls along with it. Scroll up and it
 
 [Features of this chapter (in Chinese)](../reference/looks.md)
 
-[← Read aloud and voice input](voice.md) · [Contents](../../guide.en.md) · [Managing cards →](cards.md)
+[← Read aloud, music and voice input](voice.md) · [Contents](../../guide.en.md) · [Managing cards →](cards.md)

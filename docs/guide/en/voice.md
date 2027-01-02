@@ -1,6 +1,6 @@
-# Read aloud and voice input
+# Read aloud, music and voice input
 
-CicaTavern can read replies out loud, and you can talk instead of typing. Both have a free option. Start with that, and switch if the voice is not good enough.
+CicaTavern can read replies out loud and play your own background music, and you can talk instead of typing. Reading and talking both have a free option. Start with that, and switch if the voice is not good enough.
 
 ## Do this first
 
@@ -11,7 +11,7 @@ CicaTavern can read replies out loud, and you can talk instead of typing. Both h
 
 To hear a single line, click that line of dialogue inside its quotation marks. Click again to stop. If you open CicaTavern in Edge, the voices marked “(online)” sound more natural.
 
-To have every new reply read automatically, open **Settings → Pictures & voice → Read aloud** and turn on “Read new replies aloud automatically”, to the right of the heading. With a cloud voice, every turn then costs money.
+To have every new reply read automatically, open **Settings → Pictures & sound → Read aloud** and turn on “Read new replies aloud automatically”, to the right of the heading. With a cloud voice, every turn then costs money.
 
 > **Android:** the app usually has no built-in voices. Set up a cloud service first, as described below.
 
@@ -28,7 +28,7 @@ To have every new reply read automatically, open **Settings → Pictures & voice
 
 If you have no special needs, we recommend the MiniMax China site. Once the key is in, you get a set of ready-made voices and do not have to look for any.
 
-1. Open **Settings → Pictures & voice → Read aloud → Voice sources** and expand MiniMax.
+1. Open **Settings → Pictures & sound → Read aloud → Voice sources** and expand MiniMax.
 2. In the “MiniMax China site” row, click “Create an API key”. Create one on the website and paste it into “API Key”. It is saved as soon as you leave the box.
 3. Click “Preview”. If you hear a voice, it works.
 4. When you leave this page, the app asks “Set a voice as the default dialogue voice?”. Click “Yes, pick a voice”. Every card without a voice of its own will use it.
@@ -41,7 +41,7 @@ When lines are read one by one in the visual novel, the next line is made while 
 
 ## Give each character a voice
 
-First add the characters to the [character roster](roster.md). Then open **Settings → Pictures & voice → Read aloud → Voices** and pick a voice for each one under “Each character's voice”. This is how lines are assigned:
+First add the characters to the [character roster](roster.md). Then open **Settings → Pictures & sound → Read aloud → Voices** and pick a voice for each one under “Each character's voice”. This is how lines are assigned:
 
 | Whose line it is | Voice used |
 | --- | --- |
@@ -68,13 +68,21 @@ After that, click the microphone, speak, and click “Done” when you finish. T
 
 > **Phone browser:** if you opened CicaTavern from the “Phone access” link, the microphone opens the phone's own recorder instead. Record, then tap OK.
 
+## Play background music
+
+Open **Settings → Pictures & sound → Music & effects** and click “Upload music” to choose your own files. You can choose several at once. “Music for every card” plays in any card; the card's own list plays in that card only.
+
+Once uploaded, music plays in the visual novel. To hear it in plain chats as well, turn on “Music in plain chats too”. A “Music” button then appears in the top bar, where you can change the track or the volume, or turn it off.
+
+Give a track a place and it starts when the story gets there. See [Music & effects](../reference/voice.md#game-sound).
+
 ## Common problems
 
 - **The app says “This browser can't read aloud”**: most common in the Android app. Set up a cloud service. On a computer you can also open CicaTavern in Edge or Chrome. [Details](../reference/errors.md#err-browser-tts)
 - **Dialogue is read but narration is not**: this card has no “Narrator voice” yet.
 - **Fish Audio or Gemini cannot connect**: both are outside mainland China. If you are connecting from there, set a proxy in **Settings → Connection → Network proxy** on a computer, or turn on the VPN app on an Android phone. [Details](../reference/errors.md#err-cloud-voice-unreachable)
 - **MiniMax says the key is wrong**: a key only works on the site where it was created. Check whether “Site” is set to the China site or the international site. [Details](../reference/errors.md#err-minimax)
-- **You do not want the microphone button**: choose “Off (no microphone button)” in **Settings → Pictures & voice → Voice input**.
+- **You do not want the microphone button**: choose “Off (no microphone button)” in **Settings → Pictures & sound → Voice input**.
 
 <!-- nav -->
 

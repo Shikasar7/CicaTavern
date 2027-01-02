@@ -1,6 +1,6 @@
 {
   "about": "The CicaTavern members players' apps already have. Add each release's as it ships; take none out (docs/plugin-guide.md, 接口版本和弃用).",
-  "release": "4.0.0",
+  "release": "4.0.1",
   "frames": [
     ["help","都可以","3.2.0"],
     ["has","都可以","4.0.0"],
@@ -115,9 +115,12 @@
     ["plugins.emit","插件","4.0.0"],
     ["plugins.on","插件","4.0.0"],
     ["plugins.request","插件","4.0.0"],
-    ["plugins.handle","插件","4.0.0"]
+    ["plugins.handle","插件","4.0.0"],
+    ["compaction.provide","插件","4.0.1"],
+    ["compaction.run","插件","4.0.1"]
   ],
   "overlay": ["overlay.onOpen","overlay.onClose","overlay.close","overlay.minimize","overlay.preferences.get","overlay.preferences.set","navigation.cards","navigation.chats","navigation.recent","navigation.avatar","navigation.current","navigation.onChange","navigation.openChat","navigation.openCard","ui.theme","ui.onThemeChange","ui.toast","ui.dialog","ui.open","library.updateCard","library.renameChat"],
   "scripts": ["context.usage","context.archive","memory.list","memory.recalled"],
-  "transport": ["transport.register"]
+  "transport": ["transport.register"],
+  "background": ["background.register","plugin.storage.usage","plugin.storage.read","plugin.storage.write","plugin.storage.remove","plugin.post","chat.info","chat.messages","chat.addVersion","context.usage","context.archive","memory.list","memory.recalled","memory.add","memory.update","memory.remove","model.list","model.generate"]
 }

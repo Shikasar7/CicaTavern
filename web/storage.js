@@ -16,13 +16,13 @@ export function sizeText(bytes) {
 }
 
 const PART_NAMES = () => ({
-  scenes: t`背景`, sprites: t`立绘和表情`, cgs: t`卡的 CG`, foes: t`敌人图鉴`, skills: t`技能特写`, look: t`定制外观`, images: t`界面图`,
+  scenes: t`背景`, sprites: t`立绘和表情`, cgs: t`卡的 CG`, foes: t`敌人图鉴`, skills: t`技能特写`, look: t`定制外观`, images: t`界面图`, files: t`附带文件`,
   music: t`配乐`, saves: t`存档`, history: t`抽图历史（重画前的旧图）`, novel: t`读小说`,
 })
 const OTHER_NAMES = () => ({
   presets: t`预设和酒馆助手脚本`, books: t`世界书`, logs: t`日志和用量记录`, forge: t`创作中的卡和剧情草稿`, prompts: t`提示词库`,
-  workspace: t`工作文件夹`, settings: t`设置和供应商`, backups: t`导入备份时的临时文件`, extensions: t`扩展和装它之前存的快照`, update: t`更新包`, voice: t`朗读缓存`,
-  bin: t`改动记录和回收站`, orphanMedia: t`已删除的对话留下的配图`, drawing: t`画图的临时文件`, other: t`其他`,
+  workspace: t`工作文件夹`, settings: t`设置和供应商`, backups: t`导入备份时的临时文件`, extensions: t`扩展和装它之前存的快照`, addons: t`官方附加包`, update: t`更新包`, voice: t`朗读缓存`,
+  music: t`所有卡通用的音乐`, bin: t`改动记录和回收站`, orphanMedia: t`已删除的对话留下的配图`, drawing: t`画图的临时文件`, other: t`其他`,
 })
 
 /**

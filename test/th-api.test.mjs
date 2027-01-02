@@ -113,6 +113,7 @@ test("a card's opening in a script's frame: its variables saved first, its messa
   Object.assign(context, {
     parent: host,
     top: host,
+    DOMException,
     addEventListener: (type, fn) => type === 'message' && listeners.push(fn),
     // What an opaque-origin frame has: there, and refused.
     navigator: { userAgent: 'node', locks: { request: () => Promise.reject(new Error('Access to the Locks API is denied in this context.')) } },
@@ -152,6 +153,15 @@ test("a card's opening in a script's frame: its variables saved first, its messa
   assert.equal(read('getLastMessageId()'), 1)
 
   // navigator.locks, refused in such a frame, works within it.
+  const signal = new EventTarget()
+  const request = context.navigator.locks.request
+  const held = request('busy', () => {})
+  const queued = request('busy', { signal }, () => assert.fail())
+  signal.aborted = true
+  signal.dispatchEvent(new Event('abort'))
+  await assert.rejects(queued, { name: 'AbortError' })
+  await assert.rejects(request('busy', { signal }, () => assert.fail()), { name: 'AbortError' })
+  await held
   const locks = await vm.runInContext(`(async () => {
     let inner
     const name = await navigator.locks.request('首幕', async lock => {

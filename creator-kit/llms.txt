@@ -30,6 +30,7 @@
 - [tutorial/01-第一张角色卡.md](tutorial/01-第一张角色卡.md): 从样板改出一张卡、导入、检查、投稿入口
 - [tutorial/02-带素材的卡（文件包）.md](tutorial/02-带素材的卡（文件包）.md): 立绘、场景、CG、界面图跟着卡走；手做压缩包的清单格式
 - [tutorial/03-卡片界面和状态栏.md](tutorial/03-卡片界面和状态栏.md): 回复里的网页界面；@frame-ui 代码只放一份；CicaTavern.assetUrl 按名字取图
+- [tutorial/03a-三维和游戏画面.md](tutorial/03a-三维和游戏画面.md): 卡脚本自己的窗口（// @cica-on-demand、// @cica-window），scriptWindow.open({ size: 'split' }) 和正文并排，文件包的 files 放模型和声音，injectPrompts 的 withMessage 和 chat.injections() 让画面里的动作跟着剧情，重放已存的检定；样板 templates/card-stage；4.1.0 起
 - [tutorial/04-游戏规则.md](tutorial/04-游戏规则.md): 规则写在 data.extensions.cicatavern.game：档位、属性、叫法、开局技能和物品、技能种类、物品用处、敌人图鉴；敌人图走文件包；重新导入会沿用应用里的旧规则
 - [tutorial/04a-模拟经营.md](tutorial/04a-模拟经营.md): 一家店写在 data.extensions.cicatavern.sim：场地、物品、伙计、阵营、事件、结局、欠债、考核、变量绑定；完整例子；卡的界面用 CicaTavern.sim() 和 simAct()
 - [tutorial/05-插件.md](tutorial/05-插件.md): 插件文件格式、可选的 release（条目名、版本、改了什么：认旧版和预填）、可选的 requires.app（最低应用版本）、$schema 和 $comment、给编程助手的线索（复制给 AI 的说明、CicaTavern.help）、读剧情存档和记忆簿、收压缩和记忆的通知、视觉小说状态、世界书触发、朗读、脚本、三个小窗的时机、按钮、给模型加指示、调用模型、面板和设置页（颜色、做不到的事）、能做的事怎么认、本机试和投稿

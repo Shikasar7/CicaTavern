@@ -2,7 +2,7 @@
 // A provider's OpenAI-compatible speech endpoint (POST /audio/speech): OpenAI,
 // SiliconFlow (CosyVoice), relays, or a local Kokoro / GPT-SoVITS wrapper.
 // The provider's address, key and direct/proxy setting come from
-// providers.json; 配图与朗读 picks the provider, the model and the voices.
+// providers.json; 配图与声音 picks the provider, the model and the voices.
 // gpt-4o-mini-tts takes `instructions`: the reply's [emotion] tags become those.
 import { providerError, providerRequest } from '../providers.mjs'
 import { httpError } from '../store.mjs'
@@ -60,10 +60,10 @@ export function createOpenaiSource() {
     },
     async synth({ providerId, voice, text, instructions }, { media, providers, proxy, signal }) {
       const provider = providers.find(p => p.id === providerId)
-      if (!provider) throw httpError(400, msg`供应商「${providerId}」已经删除：在「配图与朗读」里给这张卡重新选音色`)
+      if (!provider) throw httpError(400, msg`供应商「${providerId}」已经删除：在「配图与声音」里给这张卡重新选音色`)
       if (!speaks(provider)) throw httpError(400, msg`${provider.name} 是 Anthropic 接口，没有朗读接口`)
       // The model belongs to the provider picked in the settings; another provider's would be a guess.
-      if (provider.id !== media.ttsProvider) throw httpError(400, msg`${provider.name} 不是「配图与朗读」里选的朗读供应商：给这张卡重新选音色，或者把朗读供应商换回它`)
+      if (provider.id !== media.ttsProvider) throw httpError(400, msg`${provider.name} 不是「配图与声音」里选的朗读供应商：给这张卡重新选音色，或者把朗读供应商换回它`)
       const body = speechRequest({ model: media.ttsModel, voice, text, instructions: takesInstructions(media.ttsModel) ? instructions : '' })
       let result
       try {

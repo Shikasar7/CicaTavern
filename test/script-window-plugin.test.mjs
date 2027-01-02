@@ -1,4 +1,4 @@
-// A plugin's own script window (CicaTavern.scriptWindow, web/card-scripts.js pluginWindow, plans/75 第 4.1 节): opened
+// A plugin's own script window (CicaTavern.scriptWindow, web/card-scripts.js scriptWindow, plans/75 第 4.1 节): opened
 // from the plugin's panel as the player's word when the player clicked there, though the player had put it away; not
 // popped up by a call the player did not click for once it was put away; put away by the plugin without that being the
 // player's; and its panel and its script told each change once, with whose doing it was. Two plugins' windows each their
@@ -90,7 +90,7 @@ installFrameBridge({
   scriptError: () => {},
   reloadScripts: () => {},
   // As app.js: the frame's plugin, from its owner.
-  pluginWindow: ({ action, size }, { card, frame, clicked }) => ui.pluginWindow(card.slice('plugin:'.length), { action, size }, { frame, clicked }),
+  scriptWindow: ({ action, size }, { card, frame, clicked }) => ui.scriptWindow(card, { action, size }, { frame, clicked }),
   toast: (_level, text) => toasts.push(text),
   ids: () => ({ cardId: 'card1' }),
 })
@@ -125,9 +125,9 @@ async function withPage(query, run) {
     const inPage = code => view.evaluate(`(async () => {
       const wait = ms => new Promise(r => setTimeout(r, ms))
       const until = async test => { for (let i = 0; i < 300 && !test(); i++) await wait(50); return test() }
-      const layer = document.querySelector('.script-layer')
-      const mode = () => (!layer.classList.contains('open') ? 'away' : layer.classList.contains('full') ? 'full' : layer.classList.contains('docked') ? 'docked' : 'big')
-      const shown = () => document.querySelector('.script-window-title').textContent
+      const layer = () => document.querySelector('.script-layer.open')
+      const mode = () => (!layer() ? 'away' : ['full', 'docked'].find(name => layer().classList.contains(name)) ?? 'big')
+      const shown = () => layer()?.querySelector('.script-window-title').textContent
       const away = () => JSON.parse(localStorage.getItem('agentTavernScriptsAway') || '[]')
       const toScript = (key, message) => document.querySelector('iframe.script-frame[data-script="' + key + '"]').contentWindow.postMessage(message, '*')
       const toPanel = (id, message) => document.getElementById('panel-' + id).contentWindow.postMessage(message, '*')
@@ -241,7 +241,7 @@ test("a plugin putting its window away is not the player's: no chip, nothing kep
       // Another plugin's window comes and the player puts it away: the one its plugin put away stays away.
       toScript('plugin/p2/乙', { do: 'draw' })
       await until(() => mode() === 'docked' && shown() === '乙（插件）')
-      ;[...document.querySelectorAll('.script-window-tools button')].find(b => b.textContent === '收起').click()
+      ;[...layer().querySelectorAll('.script-window-tools button')].find(b => b.textContent === '收起').click()
       await wait(500)
       const afterOther = { mode: mode(), away: away() }
       // Its button on the bar: big.
@@ -275,7 +275,7 @@ test("each change of a plugin's window told once to its panel and its script, wi
     await clickPanel('p1')
     await step(`
       await until(() => mode() === 'big')
-      ;[...document.querySelectorAll('.script-window-tools button')].find(b => b.textContent === '收起').click()
+      ;[...layer().querySelectorAll('.script-window-tools button')].find(b => b.textContent === '收起').click()
       await until(() => mode() === 'away')
       await wait(1800)
       toPanel('p1', { size: 'full' })
@@ -316,11 +316,11 @@ test("two plugins' windows each their own: one's click does not open the other's
       // Plugin 2's window drawn, then put away by the player.
       toScript('plugin/p2/乙', { do: 'draw' })
       await until(() => mode() === 'docked' && shown() === '乙（插件）')
-      ;[...document.querySelectorAll('.script-window-tools button')].find(b => b.textContent === '收起').click()
+      ;[...layer().querySelectorAll('.script-window-tools button')].find(b => b.textContent === '收起').click()
       await until(() => mode() === 'away')
       toScript('plugin/p1/甲', { do: 'draw' })
       await until(() => mode() === 'docked' && shown() === '甲（插件）')
-      ;[...document.querySelectorAll('.script-window-tools button')].find(b => b.textContent === '收起').click()
+      ;[...layer().querySelectorAll('.script-window-tools button')].find(b => b.textContent === '收起').click()
       await until(() => mode() === 'away')
       await wait(1800)
     `)

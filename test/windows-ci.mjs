@@ -11,6 +11,7 @@ import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, wri
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tempRun } from './temp-run.mjs'
 
 const TIMES = 'test/windows-ci-times.json'
 // The launcher switch and the expensive multi-frame browser test: off a busy runner.
@@ -75,6 +76,7 @@ async function main(args) {
   const mine = partsOf(files, Number(count), existsSync(TIMES) ? JSON.parse(readFileSync(TIMES, 'utf8')) : {})[part - 1]
   if (!mine.length) throw new Error('Nothing to test in this part')
 
+  const temp = tempRun()
   const times = {}
   const failed = []
   let ok = true
@@ -105,6 +107,7 @@ async function main(args) {
       }
     }
   }
+  temp.done(ok)
   if (!ok) process.exitCode = 1
 }
 

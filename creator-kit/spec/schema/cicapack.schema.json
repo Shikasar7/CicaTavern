@@ -42,6 +42,7 @@
           "cover",
           "look",
           "images",
+          "files",
           "rules",
           "foes",
           "skills",
@@ -182,6 +183,10 @@
     },
     "images": {
       "description": "界面图：名字 → 文件名（parts 里有 images 时）；卡片界面用 CicaTavern.assetUrl({ image }) 取",
+      "type": "object"
+    },
+    "files": {
+      "description": "附带文件（4.1.0 起，parts 里有 files 时）：名字 → files/ 里的文件名，什么格式都行，每个最多 64 MB，合计 256 MB、200 个。卡的脚本用 CicaTavern.assetUrl({ file }) 取。更旧的应用跳过这一项，别的照装",
       "type": "object"
     },
     "styleVar": {

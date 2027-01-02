@@ -659,7 +659,11 @@
 .workshop-dialog .ws-creator-level { margin: 4px 0 2px; }
 .workshop-dialog .ws-creator .ws-form-row { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; margin: 8px 0; }
 .workshop-dialog .ws-unlock { display: flex; align-items: center; gap: 10px; margin: 6px 0; padding: 8px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.workshop-dialog .ws-discord { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.workshop-dialog a.btn { text-decoration: none; }
+.workshop-dialog .ws-discord-join { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 8px; }
+.workshop-dialog .ws-discord-end { margin: 20px 0 0; text-align: center; }
+.workshop-dialog .ws-discord-end a { color: var(--accent); }
+.workshop-dialog .ws-discord-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 0; }
 .workshop-dialog .ws-comments-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .workshop-dialog .ws-comments-head h3 { margin: 0; }
 
@@ -763,7 +767,7 @@
   .workshop-dialog .ws-tools { display: contents; }
   .workshop-dialog .ws-tools > .btn { width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 12px; color: var(--ink); }
   .workshop-dialog .ws-tool-icon { display: inline-grid; width: 22px; height: 22px; }
-  .workshop-dialog .ws-tool-text, .workshop-dialog .ws-publish-open { display: none; }
+  .workshop-dialog .ws-tool-text, .workshop-dialog .ws-publish-open, .workshop-dialog .ws-discord-open { display: none; }
   .workshop-dialog .ws-sources-open { grid-area: sources; }
   .workshop-dialog .ws-refresh { grid-area: refresh; }
   .workshop-dialog .ws-refresh:disabled { opacity: .6; }

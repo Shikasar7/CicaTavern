@@ -8,7 +8,7 @@
 // what the model is sent never changes. The transcript keeps rendering underneath.
 import { t } from '/i18n.js'
 import { createRosterReader } from '/card-media.js'
-import { htmlFrame, segments, streamingText } from '/render.js'
+import { htmlFrame, segments } from '/render.js'
 import { timeBox } from '/status.js'
 import { advanceDay, backdropFor, cardSelf, flowStart, heldGroup, joinTwins, isCreationPage, latestPlace, matchScene, normalizePlace, opensNextDay, placeIn, sameLine, sceneTime, speakerNames, splitLines, stateTime, storyDay, timeOfDay, timesIn, weatherOf, wornOn, fightGroupKind } from '/shared/vn.js'
 import { cutOut, endsAtThigh, headShare, isFigure, HALF_FROM, TO_THIGH } from '/shared/cutout.js'
@@ -17,13 +17,14 @@ import { picturesOnLines } from '/shared/draw.js'
 import { EXPRESSIONS, PACK_PICTURE, heroOf, lineEffects, packFaces, stageAt } from '/shared/stage.js'
 import { MOODS_MAX, MOOD_ID, MOOD_NAME_MAX, MOOD_TAGS_MAX, cleanMoodName, moodNamed, nearFace, picturesOf, pictureOf as pictureChosen, withMoods } from '/shared/closet.js'
 import { initVnSaves } from '/vn-saves.js'
+import { layerRows, mixRow } from '/page-sound.js'
 import { initVnHud, noteChips } from '/vn-hud.js'
 import { initVnPage } from '/vn-page.js'
 import { frameLender } from '/vn-frames.js'
 import { changeNotes } from '/shared/hud.js'
 import { glassScene, shrink, syncThemeColor, wantsGlassScene, zoomedQuery } from '/theme.js'
 import { cgMotion, currentLook, currentVnTheme, headIn, heroNow, hoverPlay, isVideoCg, letters, videoThumb, lookFields, lookHints, lookNames, namePlaces, paletteNames, palettesOf, setHero, setLook, showHead, slideSlab } from '/game-look.js'
-import { VN_ID, builtinBase, isBuiltinPreset } from '/shared/basic.js'
+import { VN_ID, builtinBase, foldReasoning, isBuiltinPreset } from '/shared/basic.js'
 import { historyStrip, keptItems } from '/draw-choice.js'
 import { smaller } from '/look-pictures.js'
 import { zoomView } from '/zoom-view.js'
@@ -39,8 +40,6 @@ import { initLiveMaker } from '/live-maker.js'
 const GATE_WAIT = 1200
 // 快进: how long each line already read stays on screen.
 const SKIP_MS = 55
-// A layer switched on with its volume at nothing.
-const SOUND_FIRST = 0.6
 const MODE_KEY = 'cicatavern.vnMode'
 const PREFS_KEY = 'cicatavern.vnPrefs'
 // How much of a head has to stay in sight (the face, not the hair round it), and how far from what is near it.
@@ -190,13 +189,14 @@ async function asPng(file) {
 /**
  * @param deps.display - (chat, node, latest) → { shown, raw, choices }: what the transcript shows for a reply
  *   (latest: as the newest reply, with its status bar and choices).
+ * @param deps.liveShown - (chat, job) → the reply being written, without what its regex will hide
  * @param deps.live - () → the open chat's job while a turn is written ({ kind, text, echo }), or null.
  * @param deps.statusFor - (chat, node) → the status bar element for the latest reply, or null.
  * @param deps.readBeat - (nodeId, text, done, speaker, bindMouth) reads one line aloud, in its speaker's voice; done() once it has been read.
  * @param deps.readAhead - ([{ text, speaker }], { count, parallel, mouth }) synthesises the first `count` of these next lines ahead; [] gives up what was.
  * @param deps.fillQuick - (box, 'voice'|'image') fills the ▾ menu with the settings the transcript shares.
  * @param deps.mediaFlags - () → { read, image } as the transcript has them, or null before they load.
- * @param deps.openMedia - (section) opens 配图与朗读 there.
+ * @param deps.openMedia - (section) opens 配图与声音 there.
  * @param deps.rewriteChoices - (nodeId) → a promise: the latest reply's <choices> written again (重写选项).
  */
 export function initVn(deps) {
@@ -935,45 +935,27 @@ export function initVn(deps) {
     for (const button of [readMore, imageMore, gameMenu, viewMenu, soundControl]) button.classList.remove('open')
   }
 
-  /** 声音: 音乐, 音效 and 环境音 are the rules' (web/game-sound.js), 语音 this mode's 朗读; each with its switch and its volume. */
+  /** 声音: 音乐, 音效 and 环境音 are the page's (web/page-sound.js), 语音 this mode's 朗读; each with its switch and its volume. */
   function soundRows() {
-    const row = (label, hint, { on, level, off = false, toggle, change, done }) => {
-      const tick = el('input', { type: 'checkbox', class: 'switch', checked: on, disabled: off, 'aria-label': label })
-      const slider = el('input', { type: 'range', min: 0, max: 100, value: Math.round(level * 100), disabled: off, 'aria-label': t`${label}音量` })
-      const shown = el('span', { class: 'vn-sound-level', text: `${Math.round(level * 100)}%` })
-      tick.addEventListener('change', () => {
-        toggle(tick.checked)
-        openPop('sound')
-      })
-      slider.addEventListener('input', () => {
-        shown.textContent = `${slider.value}%`
-        change(Number(slider.value) / 100)
-      })
-      if (done) slider.addEventListener('change', done)
-      return el('div', { class: 'vn-sound-row' }, [el('span', { class: 'vn-sound-name' }, [label, el('small', { text: hint })]), tick, slider, shown])
-    }
+    const redraw = () => openPop('sound')
     const sound = deps.sound?.() ?? null
-    const now = sound?.prefs()
-    const layer = (id, label, hint, done) => row(label, hint, {
-      on: Boolean(now?.on && !now.off.includes(id) && now[id]),
-      level: now?.[id] ?? 0,
-      off: !sound,
-      // Music starts silent, waiting to be asked for: asked for, it has to be heard.
-      toggle: on => sound.setPrefs(on ? { on: true, off: now.off.filter(item => item !== id), ...(now[id] ? {} : { [id]: SOUND_FIRST }) } : { off: [...now.off, id] }),
-      change: value => sound.setPrefs({ [id]: value }),
-      done,
-    })
+    // Not loaded until something is to play: the switches wait for it.
+    if (!sound) deps.loadSound?.().then(() => popKind === 'sound' && redraw(), () => {})
     return [
-      layer('music', t`音乐`, t`你上传的背景音乐`),
-      layer('effects', t`音效`, t`掷骰、命中、治疗、胜负`, () => sound?.play('hit')),
-      layer('ambience', t`环境音`, t`跟着天气的雨、风、雷`),
-      row(t`语音`, t`逐句朗读`, { on: Boolean(prefs.read), level: deps.voiceVolume?.() ?? 1, toggle: on => setQuick('read', on), change: value => deps.setVoiceVolume?.(value) }),
-      sound
-        ? el('button', { type: 'button', class: 'btn small', text: t`管理背景音乐`, onclick: () => {
-          closePop()
-          deps.openBag('sound')
-        } })
-        : el('p', { class: 'hint', text: t`音乐、音效和环境音要打开这张卡的游戏规则才有。` }),
+      ...layerRows(el, sound, { ruled: deps.rulesRunning(), redraw }),
+      mixRow(el, t`语音`, t`逐句朗读`, {
+        on: Boolean(prefs.read),
+        level: deps.voiceVolume?.() ?? 1,
+        toggle: on => {
+          setQuick('read', on)
+          redraw()
+        },
+        change: value => deps.setVoiceVolume?.(value),
+      }),
+      el('button', { type: 'button', class: 'btn small', text: t`管理背景音乐`, onclick: () => {
+        closePop()
+        deps.openSound()
+      } }),
     ]
   }
 
@@ -1471,8 +1453,9 @@ export function initVn(deps) {
    * Story lines become steps; a card's HTML between them is a step of its own;
    * HTML after the story waits behind 状态; the story's options (1️⃣ …) wait for the end.
    */
-  function stepsOf(text, partial) {
-    const parts = segments(text)
+  function stepsOf(text, partial, reasoningTags = []) {
+    // The thinking in a preset's own tags, which the transcript folds (splitLines knows the usual ones).
+    const parts = segments(reasoningTags?.length ? foldReasoning(text, reasoningTags, () => '', { open: true }) : text)
     const lines = parts.map((part, i) => (part.kind === 'story' ? splitLines(part.body, { names: state.names, partial: partial && i === parts.length - 1 }) : null))
     // The last part with a line to show: an options block after a variable-update card is not story.
     const lastStory = lines.findLastIndex(list => list?.some(line => line.kind !== 'option' && line.kind !== 'scene'))
@@ -1499,7 +1482,7 @@ export function initVn(deps) {
 
   /** A reply's story lines only: no status panels, code, options (the backlog, 画这一轮的场景). */
   function storyLines(chat, node, latest = false) {
-    return stepsOf(display(chat, node, latest).shown, false).steps.filter(step => step.type === 'line')
+    return stepsOf(display(chat, node, latest).shown, false, node.reasoningTags).steps.filter(step => step.type === 'line')
   }
 
   const rosterReader = createRosterReader({ api, roster: state.roster, accept: takeRoster })
@@ -1533,7 +1516,7 @@ export function initVn(deps) {
     }
     if (library?.open) renderLibrary()
   }
-  // Saved in 配图与朗读 (web/media.js): the cast here is that one from now on.
+  // Saved in 配图与声音 (web/media.js): the cast here is that one from now on.
   document.addEventListener('cicatavern:card-media', event => {
     const { cardId, media } = event.detail ?? {}
     rosterReader.saved(cardId, media)
@@ -1582,8 +1565,8 @@ export function initVn(deps) {
     const writing = job?.kind === 'turn'
     const node = latestReply(chat)
     const key = writing ? `live:${chat.id}` : `${chat.id}:${node?.id}`
-    const text = writing ? streamingText(job.text) : node ? display(chat, node, true).shown : ''
-    const { steps, trailing, options } = stepsOf(text, writing)
+    const text = writing ? deps.liveShown(chat, job) : node ? display(chat, node, true).shown : ''
+    const { steps, trailing, options } = stepsOf(text, writing, writing ? job.reasoningTags : node?.reasoningTags)
     // The reply that was streaming, now finished: the same reply, read on from where the player is.
     const finishing = !writing && state.key === `live:${chat.id}`
     const fresh = key !== state.key && !finishing
@@ -2357,15 +2340,18 @@ export function initVn(deps) {
       forward.disabled = busy || node.siblingIndex === node.siblingCount - 1
       tools.push(back, el('span', { class: 'vn-swipe', text: `${node.siblingIndex + 1}/${node.siblingCount}` }), forward)
     }
-    // With the player's message deleted there is nothing to write it from again.
-    if (node && node.id !== 'root' && getChat()?.path.some(other => other.id === node.parent)) {
-      const again = control(t`重新生成`, '', () => regenerate(node.parent))
+    // The last reply may have been deleted. Answer the waiting message, keeping the turn before it.
+    const path = getChat()?.path
+    const last = path?.[path.length - 1]
+    const waiting = last?.role === 'user'
+    if (waiting || (node && node.id !== 'root' && path?.some(other => other.id === node.parent))) {
+      const again = control(t`重新生成`, '', () => regenerate(waiting ? last.id : node.parent))
       again.disabled = busy
       tools.push(again)
     }
     // 重写选项, as under the reply in the transcript: not over a card's own options.
     const own = node && /<choices>/i.test(display(getChat(), node, true).raw ?? '')
-    if (node && node.id !== 'root' && !node.compaction && !thoughtOnly && !node.closed && !gate && getChat()?.asksChoices && (own || !currentChoices().length)) {
+    if (!waiting && node && node.id !== 'root' && !node.compaction && !thoughtOnly && !node.closed && !gate && getChat()?.asksChoices && (own || !currentChoices().length)) {
       const label = own ? t`换一组选项` : t`补写选项`
       const redo = control(label, t`只重写这一轮结尾的四个行动选项，正文不动`, async () => {
         await rewriteChoices(node.id)
@@ -4077,7 +4063,7 @@ export function initVn(deps) {
     if (state.cardId !== cardId) return ''
     state.names = namesFor(chat, cardId)
     const node = latestReply(chat)
-    const steps = node ? stepsOf(display(chat, node, true).shown, false).steps : []
+    const steps = node ? stepsOf(display(chat, node, true).shown, false, node.reasoningTags).steps : []
     const speakers = steps.filter(step => step.type === 'line' && step.kind === 'dialogue').map(step => step.speaker)
     await loadPictures(speakers)
     const player = state.names.find(entry => entry.player)
@@ -5407,7 +5393,7 @@ export function initVn(deps) {
     ])
     if (!roster.some(member => !member.player)) {
       return [head, el('div', { class: 'vn-library-head' }, [
-        el('p', { text: t`这张卡还没有角色名册。在「配图与朗读 → 角色名册」里列出角色和长相（可以让辅助模型从卡里列），每个角色就能有立绘；没有名册时，卡的头像是白底的也能直接用。` }),
+        el('p', { text: t`这张卡还没有角色名册。在「配图与声音 → 角色名册」里列出角色和长相（可以让辅助模型从卡里列），每个角色就能有立绘；没有名册时，卡的头像是白底的也能直接用。` }),
         deps.openMedia ? el('div', { class: 'row' }, [act(t`打开角色名册`, () => {
           library.close()
           deps.openMedia('roster')
@@ -5548,7 +5534,7 @@ export function initVn(deps) {
       // In another of the card's styles: uploaded or taken away, never drawn here (drawing is the card's own style).
       const others = styled && !slot ? Object.keys(stylesOf(own)).length : 0
       const tools = [
-        slot ? null : act(drawn ? t`重画` : t`画立绘`, () => drawSprite(cardId, entry), { disabled: !member.looks || busy, title: member.looks ? '' : t`先在「配图与朗读 → 角色名册」里写长相` }),
+        slot ? null : act(drawn ? t`重画` : t`画立绘`, () => drawSprite(cardId, entry), { disabled: !member.looks || busy, title: member.looks ? '' : t`先在「配图与声音 → 角色名册」里写长相` }),
         act(t`上传`, async () => {
           const file = await pickPicture()
           if (!file) return

@@ -8,7 +8,7 @@
  * CicaTavern.apiVersion: a whole number, apart from the app's version. One up, once, in each release that adds to the
  * interface or changes what a member does; a release that leaves it alone keeps the number.
  */
-export const API_VERSION = 2
+export const API_VERSION = 3
 
 /** The app version that first had writing presets, personas, cards and lorebooks, slash commands and CicaTavern.changes (plans/86). Out: it stays. */
 export const EXTEND_SINCE = '4.0.0'

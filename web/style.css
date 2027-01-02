@@ -206,6 +206,7 @@ svg { flex: none; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .row { display: flex; gap: 8px; align-items: center; }
+.reply-alert-actions { flex-wrap: wrap; }
 .row.end { justify-content: flex-end; }
 .row.between { justify-content: space-between; }
 
@@ -273,6 +274,11 @@ body.pane-resizing, body.pane-resizing * { cursor: col-resize !important; user-s
 .brand-version.unread { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
 .brand-version.unread::after { content: ""; position: absolute; top: -2px; right: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--lamp); box-shadow: 0 0 0 2px var(--pane, var(--bg)); }
 .brand-sub { font-size: 12px; color: var(--muted); }
+.brand-replies {
+  padding: 0; border: 0; background: none; cursor: pointer; color: var(--accent);
+  font: 600 12px/1.45 var(--ui); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.brand-replies:hover { text-decoration: underline; }
 
 .import {
   margin: 4px 14px 6px; display: flex; align-items: center; gap: 10px; padding: 11px 14px; background: transparent; font: inherit; text-align: start;
@@ -450,6 +456,8 @@ select.pill { appearance: none; padding-right: 28px; background-image: linear-gr
 }
 .empty { max-width: 30rem; margin: calc(18vh / var(--page-zoom)) auto; text-align: center; }
 .empty-title { font: 600 19px/1.6 var(--serif); margin: 0 0 8px; }
+.start-wait { padding: 0 20px; }
+.start-wait .btn { margin-top: 14px; }
 /* 三步开始 (web/start.js), and what a chat with no card says under it. */
 .start { max-width: 30rem; margin: calc(12vh / var(--page-zoom)) auto 0; }
 .start h2 { margin: 0 0 14px; font: 600 21px/1.4 var(--serif); }
@@ -679,7 +687,7 @@ select.pill { appearance: none; padding-right: 28px; background-image: linear-gr
 @media (hover: hover) {
   .msg:not(.latest) > .msg-tools { position: absolute; z-index: 3; top: 100%; left: 0; right: 0; margin: 1px 0 0 -7px; opacity: 0; transition: opacity .16s; }
   .msg.user:not(.latest) > .msg-tools { left: 16px; }
-  .msg:hover > .msg-tools, .msg:focus-within > .msg-tools, .msg > .msg-tools.held { opacity: 1; }
+  .msg:hover > .msg-tools, .msg:focus-within > .msg-tools, .msg > .msg-tools.held, :root[data-touched] .msg > .msg-tools { opacity: 1; }
 }
 /* A finger: bigger targets, and only ⋯ (with the versions and what there is to know) under an older message. */
 @media (hover: none) {
@@ -715,6 +723,7 @@ select.pill { appearance: none; padding-right: 28px; background-image: linear-gr
 .fix-text small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 1px; font-size: 12px; line-height: 1.5; color: var(--muted); white-space: pre-line; cursor: pointer; }
 .fix-text small.open { display: block; -webkit-user-select: text; user-select: text; }
 .fix-row > .btn { flex: none; }
+.fix-row > .btn + .btn { margin-left: -2px; }
 @media (hover: none) { .fix-row > .btn { min-height: 38px; } }
 .choices > .choices-again { grid-column: 1 / -1; justify-self: end; display: inline-flex; align-items: center; gap: 5px; margin: -2px -4px 0 0; padding: 3px 9px; border: 0; border-radius: 9px; background: none; color: var(--faint); font: 12.5px var(--ui); cursor: pointer; transition: background .14s, color .14s; }
 .choices-again .act-icon svg { width: 14px; height: 14px; }
@@ -3922,6 +3931,9 @@ button.frame-note-text:hover { color: var(--ink); }
 @keyframes caret-blink { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 
 /* ─── Composer: a floating slip ──────────────────────────────────── */
+.send-preparation { flex-wrap:wrap; gap:6px; padding:4px 0; }
+.send-preparation span { flex:1 1 9em; min-width:0; overflow-wrap:anywhere; }
+.send-preparation button { min-height:42px; }
 .composer { position: relative; padding: 0 24px 18px; display: flex; flex-direction: column; gap: 6px; }
 .composer::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 28px; background: linear-gradient(to top, var(--bg), transparent); pointer-events: none; }
 .composer-box {
@@ -3971,6 +3983,13 @@ button.frame-note-text:hover { color: var(--ink); }
 .branch-note { font-size: 12px; color: var(--accent); animation: rise .25s var(--ease); }
 /* Which plugins wrote into the input box (第十四次复核 F3), with × to say the text is the player's own now. */
 .branch-note.draft-writers { color: var(--muted); }
+/* What the player did in a card's picture, to go with the next message (app.js renderActs): each a press from not going. */
+.branch-note.acts-note { flex-wrap: wrap; gap: 6px; color: var(--muted); }
+.branch-note .act-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink); text-decoration: none; transition: border-color .15s, color .15s; }
+.act-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-chip b { color: var(--faint); font-weight: 400; }
+.act-chip:hover b, .act-chip:focus-visible b { color: var(--bad); }
+@media (pointer: coarse) { .branch-note .act-chip { min-height: 32px; padding: 5px 12px; } }
 /* 脚本按钮 (web/card-scripts.js): a card script's own buttons above the input box, and the window its frame shows in. */
 .cc-permit { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; font-size: 13px; color: var(--ink); cursor: pointer; }
 .script-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -3988,6 +4007,30 @@ button.frame-note-text:hover { color: var(--ink); }
 .script-window-body iframe.script-frame { position: absolute; inset: 0; width: 100%; height: 100% !important; margin: 0; border: 0; border-radius: 10px; background: var(--surface); visibility: hidden; }
 .script-window-body iframe.script-frame.shown { visibility: inherit; }
 .script-window-tools { display: flex; gap: 4px; }
+/* Beside the story, or over its upper half where the chat is narrow (web/split-pane.js): laid over the room the story
+   gives up by its margin. Under the app's own menus and dialogs, as the story is. */
+.reader.split > .transcript { margin-left: var(--pane-left, 0); margin-top: var(--pane-top, 0); min-width: 0; min-height: 0; }
+.reader.split > .read-edge { display: none; }
+.script-layer.split { inset: auto; z-index: 7; display: flex; place-items: stretch; padding: 6px; background: none; }
+.script-layer.split .script-window { flex: 1; display: flex; flex-direction: column; width: auto; min-width: 0; padding: 0; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.script-layer.split .script-window-head { flex: none; min-height: 34px; margin: 0; padding: 0 6px 0 12px; }
+.script-layer.split .script-window-title { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.script-layer.split .script-window-tools { flex: none; }
+.script-layer.split .script-window-body { flex: 1; height: auto; min-height: 0; }
+.script-layer.split .script-window-body iframe.script-frame { border-radius: 0; }
+/* The line between the window and the story (web/split-pane.js), as the column's edges are (.read-edge). */
+.split-grip { display: none; }
+.script-layer.split .split-grip { position: absolute; top: 0; bottom: 0; right: -8px; z-index: 1; display: grid; place-items: center; width: 16px; cursor: ew-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
+.script-layer.split .split-grip.across { top: auto; left: 0; right: 0; bottom: -8px; width: auto; height: 16px; cursor: ns-resize; }
+.split-grip i { width: 3px; height: 44px; border-radius: 3px; background: var(--line); transition: height .2s var(--ease), width .2s var(--ease), background .15s; }
+.split-grip.across i { width: 44px; height: 3px; }
+.split-grip:hover i, .split-grip:focus-visible i, .script-layer.dragging .split-grip i { height: 72px; background: var(--accent); }
+.split-grip.across:hover i, .split-grip.across:focus-visible i, .script-layer.dragging .split-grip.across i { width: 72px; height: 3px; }
+.split-grip:focus-visible { outline: none; }
+@media (pointer: coarse) {
+  .script-layer.split .split-grip { right: -12px; width: 24px; }
+  .script-layer.split .split-grip.across { right: 0; bottom: -12px; width: auto; height: 24px; }
+}
 /* What a script shows by itself (no button pressed): a small panel bottom right, the story still usable behind it. */
 /* Above the input box and the script buttons (--dock-bottom, web/card-scripts.js). */
 .script-layer.docked { background: none; place-items: end; padding: 12px 12px var(--dock-bottom, 124px); pointer-events: none; }
@@ -4006,6 +4049,8 @@ button.frame-note-text:hover { color: var(--ink); }
    behind a slim tab at the edge of the screen until it is pressed. The list hangs off the tab, which never moves by it. */
 .script-chips { position: fixed; right: env(safe-area-inset-right, 0px); bottom: var(--dock-bottom, 124px); z-index: 59; touch-action: none; }
 .script-chips[hidden] { display: none; }
+/* Out beside the docked panel (two windows open, a third put away): over its margin, clear of its corner. */
+.script-chips.by-panel:not(.moved) { z-index: 61; bottom: calc(var(--dock-bottom, 124px) + 24px); }
 .script-chips.moved { top: var(--chips-y); bottom: auto; }
 .script-chips.left { right: auto; left: env(safe-area-inset-left, 0px); }
 .script-chips-tab { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 18px; height: 46px; padding: 0; border: 1px solid var(--line); border-right: 0; border-radius: 10px 0 0 10px; background: var(--raised); color: var(--muted); font: 600 11px/1 var(--ui); cursor: pointer; box-shadow: 0 2px 10px rgba(0, 0, 0, .14); opacity: .8; user-select: none; -webkit-user-select: none; transition: opacity .15s, color .15s; }
@@ -4373,6 +4418,8 @@ button.msg-picture { cursor: zoom-in; }
 .dialog.diagnostics label.check-row { align-items: flex-start; }
 .dialog.diagnostics label.check-row input { margin-top: 3px; flex: none; }
 .dialog.diagnostics textarea.diag-text { width: 100%; box-sizing: border-box; min-height: 260px; height: min(calc(46 * var(--dvh) / var(--page-zoom)), 420px); resize: vertical; font: 12px/1.55 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre; overflow: auto; }
+.diag-discord { margin: 0; }
+.diag-discord a { color: var(--accent); }
 .dialog.diagnostics .diag-actions { margin-top: 12px; flex-wrap: wrap; gap: 8px; align-items: center; }
 .dialog.diagnostics .diag-count { margin: 0; }
 .dialog.diagnostics .grow { flex: 1; }
@@ -5006,7 +5053,7 @@ button.chip.on { background: var(--accent); border-color: var(--accent); color: 
   .plan-note:not([hidden]) ~ #composer-hint { display: none; }
 }
 
-/* ─── Pictures and voice ─────────────────────────────────────────── */
+/* ─── Pictures and sound ─────────────────────────────────────────── */
 .reply-images { display: flex; flex-wrap: wrap; gap: 12px; margin: 14px 0 4px; }
 /* Under the sentence it pictures (web/media.js placePictures): the page's own type, not the story's. */
 .reply-images.inline { margin: .3em 0 1.1em; font: 13px/1.6 var(--ui); letter-spacing: 0; }
@@ -5043,8 +5090,8 @@ button.chip.on { background: var(--accent); border-color: var(--accent); color: 
 .pic-sizes small { color: var(--faint); font-size: 11.5px; }
 .pop-menu .pic-sizes button.pic-size-default { display: inline-block; width: auto; min-height: 0; padding: 2px 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 @media (max-width: 560px) { .pic-size { display: none; } }
-@media (hover: hover) { .pic-size { opacity: 0; } .reply-art:hover .pic-size, .pic-size:focus-within, .pic-size.held { opacity: 1; } }
-@media (hover: hover) { .reply-acts { opacity: 0; } .reply-art:hover .reply-acts, .reply-art:focus-within .reply-acts, .reply-acts.held { opacity: 1; } }
+@media (hover: hover) { .pic-size { opacity: 0; } .reply-art:hover .pic-size, .pic-size:focus-within, .pic-size.held, :root[data-touched] .pic-size { opacity: 1; } }
+@media (hover: hover) { .reply-acts { opacity: 0; } .reply-art:hover .reply-acts, .reply-art:focus-within .reply-acts, .reply-acts.held, :root[data-touched] .reply-acts { opacity: 1; } }
 .reply-act { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; height: 34px; padding: 0 9px; border: 0; border-radius: 11px; background: rgb(12 16 18 / .62); color: #f4f5f2; font: 13px var(--ui); cursor: pointer; transition: background .14s; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 .reply-act:hover:not(:disabled), .reply-act[aria-expanded="true"] { background: rgb(12 16 18 / .82); }
 .reply-act:disabled { opacity: .5; cursor: default; }
@@ -5756,6 +5803,23 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .art-style-samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 4px; }
 .art-style-samples img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: top; border-radius: 6px; background: var(--surface); }
 .art-style-people summary { cursor: pointer; color: var(--muted); }
+/* 卡的文件 (web/card-files.js): a line each, its name to be written over. */
+.dialog.card-files { width: min(680px, calc(100vw - 24px)); }
+.dialog.card-files.dropping { outline: 2px dashed var(--accent); outline-offset: -8px; }
+.card-files h3 { margin: 18px 0 4px; font: 600 15px/1.4 var(--serif); }
+.card-files .row.between { align-items: baseline; }
+.card-files .row.end { margin-top: 14px; }
+.card-files-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line-soft); }
+.card-files-row:last-child { border-bottom: 0; }
+.dialog .card-files-name { flex: 1 1 8rem; min-width: 0; width: auto; margin: 0; padding: 5px 8px; border-color: transparent; background: none; }
+.dialog .card-files-name:hover, .dialog .card-files-name:focus { border-color: var(--line); background: var(--surface); }
+.card-files-kind { color: var(--faint); font: 12px var(--mono); }
+.card-files-row .card-pack-size { padding-top: 0; }
+.card-files-thumb { flex: none; width: 34px; height: 34px; border-radius: 6px; object-fit: contain; background: var(--surface); }
+@media (max-width: 560px) {
+  .card-files-row { flex-wrap: wrap; row-gap: 0; }
+  .dialog .card-files-name { flex-basis: 55%; }
+}
 /* 卡的画风 in the visual novel's library and 图库: which style a picture is in, and the switch under someone. */
 .vn-style-tag { display: inline-block; width: fit-content; justify-self: start; align-self: flex-start; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; line-height: 1.7; white-space: nowrap; }
 .vn-style-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; margin: 2px 0 4px; }
@@ -7909,12 +7973,43 @@ html[data-look="plain"] .vn.vn-flowing .vn-box .vn-line[data-kind="dialogue"]:no
 .vn-pop-page:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, var(--raised)); }
 .vn-pop-page b { font: 600 15px var(--ui); color: var(--accent); }
 .vn-pop-page small { font-size: 12px; color: var(--muted); }
-/* 声音: a name, its switch, its volume. */
+/* 声音: a name, its switch, its volume (the 音乐与音效 window too). */
 .vn-sound-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(90px, 1.2fr) 3em; align-items: center; gap: 10px; font: 14px var(--ui); color: var(--ink); }
 .vn-sound-name small { display: block; font-size: 12px; color: var(--muted); }
-.vn-pop .vn-sound-row input[type="range"] { width: 100%; min-width: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+:is(.vn-pop, .sound-window) .vn-sound-row input[type="range"] { width: 100%; min-width: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
 .vn-sound-level { text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .vn-sound .btn { align-self: flex-start; }
+/* 音乐与音效 (web/sound-window.js): what plays now, the switches and volumes, the tracks. */
+#chat-sound { flex: none; }
+.dialog.sound-window { padding-top: 0; }
+/* What plays and 关闭 stay in reach however long the list is. */
+.sound-head { position: sticky; top: 0; z-index: 3; margin: 0 -4px; padding: 20px 4px 8px; background: var(--raised); }
+.sound-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.sound-window .sound-title h2 { margin: 0; }
+.sound-now { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-radius: 10px; background: var(--line-soft); }
+.sound-now-line { flex: 1 1 14em; min-width: 0; margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.sound-now-line.on { color: var(--accent); }
+.sound-now-tools { display: flex; align-items: center; gap: 8px; }
+.sound-now-tools select { width: auto; }
+.sound-body > :is(.vn-sound-row, .sound-switch) { padding: 11px 2px; border-bottom: 1px solid var(--line-soft); }
+.sound-switch { display: flex; align-items: center; gap: 12px; font: 14px var(--ui); color: var(--ink); }
+.sound-switch .vn-sound-name { flex: 1; min-width: 0; }
+.sound-window h3 { margin: 20px 0 4px; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+.sound-window .hint { margin: 0 0 8px; }
+.sound-track { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+.sound-track + input + .btn { margin-top: 10px; }
+.sound-body > .btn + .hint { margin-top: 14px; }
+.sound-play { flex: 1; min-width: 0; padding: 7px 2px; border: 0; background: none; color: var(--ink); font: 14px/1.4 var(--ui); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.sound-play:disabled { cursor: default; }
+.sound-play:not(:disabled):hover, .sound-track.on .sound-play { color: var(--accent); }
+.sound-track.on .sound-play::before { content: "♪"; margin-right: 6px; }
+.sound-track select { flex: none; width: auto; max-width: 9em; }
+.sound-track .btn { flex: none; }
+@media (max-width: 560px) {
+  .sound-window .vn-sound-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .sound-window .vn-sound-row .switch { grid-column: 2; grid-row: 1; }
+  .sound-window .vn-sound-row input[type="range"] { grid-column: 1; }
+}
 /* 立绘大小: a name, the slider, how big, 还原; the menu fades while the slider is held (.peek), so the stage shows. */
 .vn-size-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 1.2fr) 3em auto; align-items: center; gap: 10px; font: 14px var(--ui); color: var(--ink); }
 .vn-pop .vn-size-row input[type="range"] { width: 100%; min-width: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
@@ -8356,6 +8451,7 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .manual-star { margin: 4px 0 16px; padding: 14px 18px; border: 1px solid var(--line-soft); border-radius: 14px; background: var(--surface); }
 .manual-star p { margin: 0; }
 .manual-star a { color: var(--accent); font-weight: 600; }
+.manual-star .manual-discord { margin-top: 10px; }
 .manual-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
 .manual-cards button { display: grid; align-content: start; gap: 2px; padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: 12px; background: none; color: var(--ink); font: 14px/1.6 var(--ui); text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
 .manual-cards button:hover { border-color: var(--line); background: var(--surface); }
@@ -8729,7 +8825,7 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .plot-points li > label { flex: 1; min-width: 0; }
 .plot-points .plot-point-push { flex: none; padding: 0 7px; font-size: 12px; color: var(--muted); }
 .plot-points .plot-point-push.on { color: var(--accent); background: var(--accent-soft); }
-@media (hover: hover) { .plot-points .plot-point-push:not(.on) { opacity: 0; } .plot-points li:hover .plot-point-push, .plot-point-push:focus-visible { opacity: 1; } }
+@media (hover: hover) { .plot-points .plot-point-push:not(.on) { opacity: 0; } .plot-points li:hover .plot-point-push, .plot-point-push:focus-visible, :root[data-touched] .plot-point-push { opacity: 1; } }
 .plot-ask { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .plot-ask input { margin: 0; accent-color: var(--accent); }
 .plot-stop { margin-left: auto; }
@@ -12228,6 +12324,10 @@ button.sim-rep-row[aria-expanded='true'] .sim-rep-name { font-weight: 700; }
 .extensions-bar > span:first-child { flex: 1 1 220px; }
 .extensions-bar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .extension-dialog { width: min(480px, calc(100vw - 32px)); }
+.addons-dialog a.btn { text-decoration: none; }
+.addons-dialog summary { font-size: 13px; color: var(--muted); cursor: pointer; }
+.dialog.addon-install label.check-row { margin: 14px 0; cursor: pointer; }
+@media (hover: none) { .addons-dialog summary, .dialog.addon-install label.check-row { min-height: 44px; } }
 .extension-dialog.wide { width: min(620px, calc(100vw - 32px)); }
 .extension-dialog h2 { margin: 0 0 8px; font-size: 17px; }
 .extension-dialog p { margin: 0 0 10px; }

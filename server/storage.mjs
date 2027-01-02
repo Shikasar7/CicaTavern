@@ -5,10 +5,11 @@
 import { lstat, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { DIRECT_CARD } from '../web/shared/basic.js'
+import { SHARED_MUSIC_FILE } from '../web/shared/game/sound.js'
 
 // What a card's folder holds, by name: the rest of it is the card itself (card.json, the avatar, small lists).
 const CARD_PARTS = {
-  scenes: 'scenes', sprites: 'sprites', cgs: 'cgs', foes: 'foes', skills: 'skills', look: 'look', images: 'images',
+  scenes: 'scenes', sprites: 'sprites', cgs: 'cgs', foes: 'foes', skills: 'skills', look: 'look', images: 'images', files: 'files',
   music: 'music', saves: 'saves', history: 'history', novel: 'novel',
 }
 // What the data folder holds besides cards, chats and their pictures, by name; the rest is 'other'.
@@ -17,6 +18,7 @@ const ROOT_PARTS = {
   'prompt-library': 'prompts', 'prompt-library.json': 'prompts', 'plot-drafts': 'forge', guides: 'forge',
   workspace: 'workspace', 'comfy-workflows': 'settings', 'backup-upload': 'backups', changes: 'bin', update: 'update', 'usage.jsonl': 'logs',
   extensions: 'extensions', 'extension-data': 'extensions', 'extensions.json': 'extensions', 'extensions-devices.json': 'extensions', 'extension-snapshots': 'extensions',
+  addons: 'addons', 'addons.json': 'addons', 'addon-data': 'addons',
 }
 
 /** Bytes under `target` (a file, or a folder and all it holds). Links are not followed: what they point at is elsewhere. */
@@ -139,6 +141,11 @@ export function createStorage(store, { summarize, measure = cardOwnBytes, now = 
     }
     for (const name of await readdir(root).catch(() => [])) {
       if (['cards', 'chats', 'media'].includes(name)) continue
+      // 所有卡通用的音乐 sits in ui/ with the small pictures: told apart, it may be most of it.
+      if (name === 'ui') {
+        for (const file of await readdir(path.join(root, name)).catch(() => [])) add(SHARED_MUSIC_FILE.test(file) ? 'music' : 'other', await sizeOf(path.join(root, name, file)))
+        continue
+      }
       add(ROOT_PARTS[name] ?? (/^update/.test(name) ? 'update' : /settings|providers|persona|regex|order|keys|key\.json|access|novelai|blockwords|scripts|comfy|context|stamp/.test(name) ? 'settings' : 'other'), await sizeOf(path.join(root, name)))
     }
     // A chat file whose chat could not be read is still on disk: under 'other'.

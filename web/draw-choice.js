@@ -32,7 +32,7 @@ function labelOf(method, model) {
 }
 
 /**
- * @param deps - { api, el, guard, openSettings(section) } (配图与朗读, where methods are set up).
+ * @param deps - { api, el, guard, openSettings(section) } (配图与声音, where methods are set up).
  */
 export function initDrawChoice({ api, el, guard, openSettings }) {
   let dialog = null
@@ -113,7 +113,7 @@ export function initDrawChoice({ api, el, guard, openSettings }) {
         note ? el('p', { class: 'hint', text: note }) : null,
         el('fieldset', { class: 'dc-methods' }, [el('legend', { text: t`画图方式` }), ...methods]),
         modelBox,
-        el('p', { class: 'hint', text: batch ? t`只用于这一批，不改「配图与朗读」里的设置。` : t`只用于这一张，不改「配图与朗读」里的设置。` }),
+        el('p', { class: 'hint', text: batch ? t`只用于这一批，不改「配图与声音」里的设置。` : t`只用于这一张，不改「配图与声音」里的设置。` }),
         el('div', { class: 'row end' }, [
           el('button', { type: 'button', class: 'btn ghost small dc-setup', text: t`设置画图方式…`, onclick: () => { finish(null); openSettings?.('image') } }),
           el('span', { class: 'grow' }),

@@ -4,15 +4,19 @@
 // API. A frame that runs scripts has `allow-same-origin` only when its address
 // is a `data:` one, whose origin is nobody's (frame-world.js).
 import { applyScripts, fencedBlocks, fenceSource, HTML_LIKE, PLACEMENT } from './shared/regex.js'
+import { swiftFor } from './shared/lookbehind.js'
 import { replaceVariableMacros, UPDATE_BLOCK } from './shared/vars.js'
 import { risuBlocks } from './shared/risu.js'
 import { CHOICES_BLOCK, REASONING, SELF_CHECK_BLOCK, TIME_BOX_BLOCK } from './shared/basic.js'
-import { frameCode, frameContext, frameHolds, frameKeys, frameLoaded, frameMade, frameShim, libraryTags, replaceViewportHeight, retellHeld, setWorldBroke } from './compat.js'
+import { frameCode, frameContext, frameHolds, frameKeys, frameLoaded, frameMade, frameShim, forgetFrameStream, libraryTags, replaceViewportHeight, retellHeld, setWorldBroke } from './compat.js'
 import { mayUseIndexedDb } from './frame-idb.js'
 import { reachHostHtml } from './shared/host-window.js'
 import { frameWorld, loadingAddress, pageAnswer, PAUSE, START } from './frame-world.js'
 import { worldNeed } from './shared/frame-world.js'
 import { readTheme, themeSheet } from './frame-theme.js'
+
+// Which engine runs the rules (shared/lookbehind.js); the page's tests have no browser.
+swiftFor(globalThis.navigator?.userAgent)
 
 const PLACEHOLDER = /<StatusPlaceHolderImpl\s*\/>/i
 // Written here, not imported from shared/plot.js: this file loads with the page, and a new file is only served once the
@@ -100,11 +104,68 @@ export function blockShown(text, partial = false) {
 }
 
 /** Text streamed so far, with finished bookkeeping blocks removed and an unfinished one hidden. */
-export function streamingText(text) {
+export const streamingText = text => blockShown(writtenText(text), true)
+
+/** The same before the 屏蔽词. */
+function writtenText(text) {
   const written = guarded(stripHidden(String(text ?? '')), out => out.replace(OPEN_HIDDEN, '').replace(OPEN_PLOT_MARK, '')).trimEnd()
   // What comes after a stop will not be kept: it does not show on the way either.
-  return blockShown(shownMarks ? shownMarks.strip(shownMarks.cut(written)) : written, true)
+  return shownMarks ? shownMarks.strip(shownMarks.cut(written)) : written
 }
+
+// A tag by any name (<审查>, </content>); those that only format a line, or never close, are no block.
+const NAMED_TAG = /<(\/?)([^\s<>/!?][^\s<>/]{0,39})(?:\s[^<>]*)?>/g
+const NO_BLOCK = /^(?:br|hr|img|input|wbr|p|b|i|u|s|q|em|strong|span|font|small|big|sub|sup|mark|del|ins|code|ruby|rt|rp|center|a)$/i
+const blockTags = text => [...text.matchAll(NAMED_TAG)].filter(match => !NO_BLOCK.test(match[2]))
+
+/** The closing tags that would end `text`'s open blocks where it stops, the innermost first: on a line of their own for a block of several lines. */
+function missingClosers(text) {
+  const open = []
+  for (const { 0: tag, 1: closing, 2: name, index } of blockTags(text)) {
+    if (!closing) open.push({ name, at: index + tag.length })
+    else if (open.some(one => one.name === name)) open.length = open.findLastIndex(one => one.name === name)
+  }
+  return open.reverse().map(({ name, at }) => `${text.includes('\n', at) ? '\n' : ''}</${name}>`)
+}
+
+/**
+ * A reply still coming in, after the card's and the preset's display regex. Such a regex finds a block by its closing
+ * tag: until that came, a self-check it hides (<审查>01: 通过…) stood there as the story, and the visual novel showed it
+ * line by line. So a block still open is read as if it ended here; one whose regex only takes its tags off (<content>
+ * round the whole reply) shows on as it comes.
+ * @param text - what has come so far.
+ * @param options - as displayOf's.
+ */
+export function liveDisplayOf(text, { state, ...options }) {
+  // A tag only half there is not text yet.
+  const written = writtenText(text).replace(/<[^\s<>]{0,40}$/, '').trimEnd()
+  const closers = missingClosers(written)
+  let shown = displayOf({ role: 'assistant', raw: written + closers.join(''), state }, { depth: 0, withStatus: false, ...options }).replace(/<%[\s\S]*?%>/g, '').trimEnd()
+  // The closing tags put there, where no regex took them.
+  for (const closer of closers.reverse()) if (shown.endsWith(closer.trim())) shown = shown.slice(0, -closer.trim().length).trimEnd()
+  return shown
+}
+
+/**
+ * Some presets mark only the end of what they hide: a self-check closing a tag it never opened, or a regex taking out
+ * all before <content>. Nothing in the text says so until that tag comes, but the reply before had it too.
+ * @param node - the reply before.
+ * @param options - as displayOf's.
+ * @returns {{ tag: string, length: number } | null} - the tag the story came after ('/审查', 'content') and how long what it hid was; null
+ *   when nothing was hidden, or liveDisplayOf keeps it back anyway.
+ */
+export function hiddenHead(node, options) {
+  const raw = String(node?.raw ?? node?.text ?? '')
+  const shown = displayOf({ role: 'assistant', raw, state: node?.state }, { depth: 0, withStatus: false, ...options })
+  const first = shown.split('\n').map(line => line.trim()).find(Boolean)
+  const at = first ? raw.indexOf(first) : -1
+  const mark = at > 0 ? blockTags(raw.slice(0, at)).at(-1) : null
+  if (!mark || !liveDisplayOf(raw.slice(0, mark.index), { ...options, state: node.state })) return null
+  return { tag: mark[1] + mark[2], length: mark.index }
+}
+
+/** Whether `text` is past such a head: its tag is there, whole; or it is well past where the reply before had it, and goes without. */
+export const pastHead = (text, head) => !head || text.length >= head.length * 2 + 400 || blockTags(text).some(([, closing, name]) => closing + name === head.tag)
 
 export function usesStatusPlaceholder(scripts) {
   return scripts.some(s => !s.disabled && /StatusPlaceHolderImpl/.test(s.findRegex))
@@ -892,6 +953,19 @@ function frameDocument(body, id, context, key = '', beside = null) {
 // The frames drawn, by id, for their height reports (a long chat's frames each report a few times as they load).
 const framesById = new Map()
 
+/**
+ * A script's window taken away for good (web/card-scripts.js). A message's frame may be taken out and put back; this one
+ * is not: what would keep it, its page and its script (megabytes, for some) lets go now, not when 400 frames are drawn.
+ */
+export function releaseScriptFrame(frame) {
+  const id = frame.dataset.frame
+  if (framesById.get(id) === frame) framesById.delete(id)
+  forgetFrameStream(frame)
+  framePages.delete(frame)
+  frameKeys.delete(frame)
+  frame.remove()
+}
+
 export function htmlFrame(body, context = null) {
   // A frame nobody owns (no card, no owner: a message not in the chat yet, anything made without saying whose) runs with
   // its scripts off and reaches no address (第十一次复核 Z1): what it could do would be nobody's, held to nothing.
@@ -979,11 +1053,12 @@ const needs = new Map() // code → what it needs, for the pages drawn over and 
 /** What a frame's code needs (shared/frame-world.js worldNeed): its page's, its scripts', and its 卡片界面代码's as the server says. */
 function needOf(body, context) {
   const code = String(context.scriptCode ?? body)
-  if (!needs.has(code)) {
+  // A scripts' window is made once, its code can be megabytes: looked at, not kept.
+  if (context.scriptCode == null && !needs.has(code)) {
     if (needs.size > 100) needs.clear()
     needs.set(code, worldNeed(code).why)
   }
-  const own = needs.get(code)
+  const own = needs.get(code) ?? worldNeed(code).why
   const ui = frameUiOf(body, context)?.need
   return own === 'secure' || ui === 'secure' ? 'secure' : own === 'none' || (own === 'apart' && ui === 'reaches') ? ui ?? own : own
 }

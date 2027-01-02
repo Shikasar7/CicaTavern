@@ -36,7 +36,8 @@ import { stylesInFile } from '../../web/shared/personas.js'
 import { ABYSS_OPEN, maxFileOf, runsCode, scriptSigns, TYPES } from './format.mjs'
 import { REASONED, scanCard, scanPromptCode, codeOfCard, loadsRemoteCode } from './scan.mjs'
 import { cardFileOfPack, checkCicapack, packCodeRaw, packManifestOf } from './publish.mjs'
-import { PACK_FORMAT } from '../card-pack.mjs'
+import { PACK_FORMAT, filesProblem } from '../card-pack.mjs'
+import { zipEntries } from '../../web/shared/zip.js'
 import { modAsCard, readModFile } from './mods.mjs'
 import { checkExtensionFile, EXTENSION_CODES } from './extension-checks.mjs'
 
@@ -51,6 +52,8 @@ export const CHECK_CODES = Object.freeze({
   'file-too-big': { level: 'error', fix: '减小文件：压缩图片、去掉用不到的素材；卡的文件包和 mod 的上限比单个文件大。' },
   'card-unreadable': { level: 'error', fix: '角色卡要是带 chara 或 ccv3 数据的 PNG、角色卡 JSON，或者用 pack 打出来的 .cicapack。' },
   'pack-manifest': { level: 'error', fix: '文件包里要有 cicatavern-pack.json，format 写 cicatavern-card-pack，card 写 card.json 或 card.png：pack 会补一个最小的。' },
+  'pack-files-wrong': { level: 'error', fix: '清单（cicatavern-pack.json）的 files 里每一行，左边是名字，右边是 files/ 文件夹里的文件名，只用英文字母、数字、点、- 和 _。文件要真的在那里，大小写也要一样。' },
+  'pack-files': { level: 'warn', fix: '带附带文件（清单里的 files）的包暂时不能投到官方工坊：可以把文件包直接发给别人；要投稿就去掉这一项，或者把小的内容写进脚本。' },
   'card-check-error': { level: 'error', fix: '照这一条的说明改卡；在 CicaTavern 里「检查这张卡」能看到同样的结果和修改建议。' },
   'card-check-warn': { level: 'warn', fix: '照这一条的说明看看要不要改：不影响投稿；在 CicaTavern 里「检查这张卡」的「可能有问题」是同样的结果，多数能一键修复。' },
   'remote-code': { level: 'error', fix: '把代码全部写进文件里，不从网上加载脚本（<script src>、import()、fetch 来的代码都不行）。' },
@@ -64,6 +67,7 @@ export const CHECK_CODES = Object.freeze({
   'plugin-requires': { level: 'warn', fix: '在插件文件顶层写 "requires": { "app": "x.y.z" }：比它旧的应用（认得这个字段的）不装这个插件，工坊也照它挡住旧版应用。不写也能装，只是在旧版应用里用到新能力的地方会失败。' },
   'plugin-provides': { level: 'warn', fix: 'provides 写成 [{ "type": "contacts.list", "about": "给玩家看的一句话" }]，最多 32 项。写错的那一项会被忽略，别的插件就问不到它。' },
   'plugin-compaction-mixed': { level: 'warn', fix: '把 CicaTavern.compaction 单独放一段脚本：和 transport.register、memory.provideRecall 或 background.register 写在同一段里，那一段只在服务器上运行，页面找不到它来写剧情存档。' },
+  'plugin-prepare-mixed': { level: 'warn', fix: '把 CicaTavern.sendPipeline.register 单独放在页面常驻脚本里，不能和服务器钩子或后台任务写在同一段里。' },
   'plugin-background-mixed': { level: 'warn', fix: '把 CicaTavern.background.register 单独放一段脚本：和 transport.register 或 memory.provideRecall 写在同一段里，后台任务不会登记。' },
   'plugin-code': { level: 'info', fix: '审核时会读全部脚本和页面，和写的理由对照。' },
   'json-unreadable': { level: 'error', fix: '这种作品的文件要是 UTF-8 的 JSON。' },
@@ -164,6 +168,12 @@ export async function checkItemFile({ type, name = '', data, item = null, max = 
           add('pack-manifest', msg`这个 zip 不是 CicaTavern 导出的角色卡`, 'cicatavern-pack.json')
           return out
         }
+        const manifest = packManifestOf(bytes)
+        if (manifest.parts?.includes?.('files')) {
+          add('pack-files', msg`包里有附带文件`, 'files')
+          const wrong = filesProblem(manifest.files, new Map(zipEntries(bytes).map(entry => [entry.name, entry])))
+          if (wrong) add('pack-files-wrong', wrong, 'files')
+        }
         const inner = cardFileOfPack(bytes)
         out.raw = parseCardFile(inner.name, inner.data).raw
       } else out.raw = parseCardFile(name || 'card.png', bytes).raw
@@ -237,6 +247,7 @@ export async function checkItemFile({ type, name = '', data, item = null, max = 
         add('plugin-requires', out.requires.file ? msg`用到了 ${codes}（${newer.version} 起），requires.app 写的 ${out.requires.file} 低了，建议写 ${newer.version}` : msg`用到了 ${codes}（${newer.version} 起），建议写 requires.app`, 'requires.app')
       }
       for (const script of out.plugin.scripts) {
+        if (/\bCicaTavern\s*(?:\?\.|\.)\s*sendPipeline\b/.test(script.content) && ['hooks','transport','recall','background'].includes(scriptKind(script.name, script.content))) add('plugin-prepare-mixed', msg`脚本「${script.name}」里的发送前准备不会运行：请单独放进页面脚本`, script.name)
         if (usesCompaction(script.content) && ['transport', 'recall', 'background'].includes(scriptKind(script.name, script.content))) add('plugin-compaction-mixed', msg`脚本「${script.name}」里的 CicaTavern.compaction 不会运行：要把它单独写成一段脚本`, script.name)
         if (registersBackground(script.content) && scriptKind(script.name, script.content) !== 'background') add('plugin-background-mixed', msg`脚本「${script.name}」里的后台任务不会运行：要把它单独写成一段脚本`, script.name)
       }

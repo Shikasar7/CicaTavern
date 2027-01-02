@@ -17,7 +17,7 @@ const styleAsked = from => {
   return typeof value === 'string' && STYLE_ID.test(value) ? value : ''
 }
 
-export function cardPictureRoutes({ views, scenes, gallery, cardImages, cardCgs, stickers, media, drawHistory, store, lookPictures, oneAtATime, rulebooks }) {
+export function cardPictureRoutes({ views, scenes, gallery, cardImages, cardFiles, cardCgs, stickers, media, drawHistory, store, lookPictures, oneAtATime, rulebooks }) {
   return [
     // 场景图库 (scenes.mjs): a card's backgrounds for the visual novel mode; drawing is a slow call below.
     ['GET', /^\/api\/cards\/([\w-]+)\/scenes$/, ([id]) => views.scenes(id)],
@@ -43,6 +43,11 @@ export function cardPictureRoutes({ views, scenes, gallery, cardImages, cardCgs,
     ['GET', /^\/api\/cards\/([\w-]+)\/images$/, async ([id]) => ({ images: await views.images(id) })],
     ['PUT', /^\/api\/cards\/([\w-]+)\/images$/, ([id], body) => cardImages.put(id, body?.name, body?.image)],
     ['DELETE', /^\/api\/cards\/([\w-]+)\/images\/([^/]+)$/, ([id, name]) => cardImages.remove(id, decodeURIComponent(name))],
+    ['POST', /^\/api\/cards\/([\w-]+)\/images\/rename$/, ([id], body) => cardImages.rename(id, body?.from, body?.to)],
+    // 附带文件 (card-files.mjs): one at a time by name (PUT, its bytes as they are, is in http.mjs).
+    ['GET', /^\/api\/cards\/([\w-]+)\/files$/, async ([id]) => ({ files: await cardFiles.list((await store.getCard(id)).id) })],
+    ['POST', /^\/api\/cards\/([\w-]+)\/files\/rename$/, async ([id], body) => ({ files: await cardFiles.rename(id, String(body?.from ?? ''), String(body?.to ?? '')) })],
+    ['DELETE', /^\/api\/cards\/([\w-]+)\/files\/([^/]+)$/, async ([id, name]) => ({ files: await cardFiles.remove(id, decodeURIComponent(name)) })],
     // 卡的 CG (card-cgs.mjs): groups of pictures the visual novel shows when a reply marks them.
     ['GET', /^\/api\/cards\/([\w-]+)\/cgs$/, ([id]) => views.cgs(id)],
     ['POST', /^\/api\/cards\/([\w-]+)\/cgs$/, ([id], body) => cardCgs.add(id, body ?? {})],

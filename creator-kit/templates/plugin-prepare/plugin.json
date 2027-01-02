@@ -1,0 +1,26 @@
+{
+  "$schema": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/plugin.schema.json",
+  "format": "cicatavern-plugin",
+  "version": 1,
+  "name": "场景线索",
+  "about": "每次普通发送前另调一次模型，可能计费。把本次输入和最近 12 条可见消息交给首个就绪的插件专用、辅助或对话模型，可能与正文使用不同供应商。只给本轮补充参考资料。",
+  "release": {
+    "id": "scene-notes",
+    "version": "1.0.0",
+    "changes": ""
+  },
+  "requires": {
+    "app": "4.1.0"
+  },
+  "scripts": [
+    {
+      "type": "script",
+      "id": "scene-notes",
+      "name": "整理场景线索",
+      "enabled": true,
+      "content": "@file src/prepare.js",
+      "info": "等待资料，跳过或取消时中止本次调用。",
+      "data": {}
+    }
+  ]
+}

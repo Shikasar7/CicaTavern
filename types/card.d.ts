@@ -188,7 +188,7 @@ export interface StyleLora {
   strength: number
 }
 
-/** 配图与朗读 of one card (server/media.mjs cleanCardMedia). */
+/** 配图与声音 of one card (server/media.mjs cleanCardMedia). */
 export interface CardMedia {
   /** '': the settings' voice. */
   voice: string
@@ -364,7 +364,7 @@ export interface Card {
   /** ISO 8601. */
   importedAt: string
 
-  /** 配图与朗读; absent: never set. Read it with cleanCardMedia: one kept by an older version lacks what came since. */
+  /** 配图与声音; absent: never set. Read it with cleanCardMedia: one kept by an older version lacks what came since. */
   media?: CardMedia
   /** 开场页的图 picked for the card: when, in milliseconds. Absent: none. */
   coverArt?: number

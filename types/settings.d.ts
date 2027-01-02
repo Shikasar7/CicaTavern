@@ -66,7 +66,7 @@ export interface Settings {
   /** The version of the 隐私与网络 notice seen last (store.mjs PRIVACY_NOTICE); 0: none. */
   privacyNotice: number
   /**
-   * 配图与朗读. null: never saved. The store keeps it as it was written, so a field newer than the last save is missing:
+   * 配图与声音. null: never saved. The store keeps it as it was written, so a field newer than the last save is missing:
    * only what media.mjs cleanMedia gives is a whole MediaSettings. `imageSize` ('WxH'): from before there was imageShape,
    * which cleanMedia reads it into.
    */
@@ -304,7 +304,7 @@ export interface Reading {
   reveal: 'fade' | 'ink' | 'type' | 'sentence' | 'none' | 'whole'
 }
 
-// ─── 配图与朗读 (server/media.mjs) ───────────────────────────────────────
+// ─── 配图与声音 (server/media.mjs) ───────────────────────────────────────
 
 export type ImageShape = 'square' | 'portrait' | 'landscape'
 
@@ -372,7 +372,7 @@ export interface DrawSettings {
 }
 
 /**
- * 配图与朗读 whole, as media.mjs cleanMedia gives it. No key is here: NovelAI's, the speech services' and 手动填地址's
+ * 配图与声音 whole, as media.mjs cleanMedia gives it. No key is here: NovelAI's, the speech services' and 手动填地址's
  * are in files of their own.
  */
 export interface MediaSettings extends DrawSettings {

@@ -90,7 +90,7 @@ function artNotes(spec, takes, info) {
   const notes = []
   if (spec.portrait) {
     if (takes.portrait) notes.push(takes.portrait)
-    if (info && !info.figure) notes.push(info.avatar ? t`角色名册里还没有立绘或人设图，先用卡的头像。` : t`这张卡还没有立绘、人设图或头像，立绘不会显示。在「设置 → 配图与朗读 → 角色名册」里画。`)
+    if (info && !info.figure) notes.push(info.avatar ? t`角色名册里还没有立绘或人设图，先用卡的头像。` : t`这张卡还没有立绘、人设图或头像，立绘不会显示。在「设置 → 配图与声音 → 角色名册」里画。`)
   }
   if (spec.scene) {
     if (takes.scene) notes.push(takes.scene)

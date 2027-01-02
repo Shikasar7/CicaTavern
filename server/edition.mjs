@@ -31,9 +31,11 @@ const APP_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 // get a file in or out of its own folder). extensions: 扩展 (extensions.mjs), code from a local file run in the app's own page;
 // an edition that does not say so has none (the iPhone's: its store's rules come first). syncServe: other devices may
 // connect for 多端同步 though the app itself is for this device only (server/sync/); not said, as `lan`.
+// addons: 官方附加包 (addons.mjs), model backends installed from a signed file, that run programs of the player's own: a
+// computer only; this machine's own install has its own in its folder.
 const EDITIONS = {
   personal: { subscription: true, lan: true, dshImport: true, xiaoya: true, proxy: true, defaultProxy: 'system', appName: 'CicaTavern', dataDir: '.agent-tavern', port: 8791, updates: null, privacyNotice: false, codexDrawing: true, phoneDrawing: false, chatgptLogin: true, files: 'any', extensions: true },
-  release: { subscription: false, lan: true, dshImport: false, xiaoya: false, proxy: true, defaultProxy: 'none', appName: 'CicaTavern', dataDir: '.cicatavern', port: 8790, updates: 'zip', privacyNotice: true, codexDrawing: true, phoneDrawing: false, chatgptLogin: true, files: 'any', extensions: true },
+  release: { subscription: false, lan: true, dshImport: false, xiaoya: false, proxy: true, defaultProxy: 'none', appName: 'CicaTavern', dataDir: '.cicatavern', port: 8790, updates: 'zip', privacyNotice: true, codexDrawing: true, phoneDrawing: false, chatgptLogin: true, files: 'any', extensions: true, addons: true },
   android: { subscription: false, lan: false, syncServe: true, dshImport: false, xiaoya: false, proxy: false, defaultProxy: 'none', appName: 'CicaTavern', dataDir: '.cicatavern', port: 0, updates: 'apk', privacyNotice: true, codexDrawing: false, phoneDrawing: true, chatgptLogin: false, files: '', extensions: true },
 }
 const BETA = { release: { dataDir: '.cicatavern-beta', port: 8793, updates: null }, android: { updates: null } }
@@ -47,7 +49,7 @@ export function editionName(value) {
 }
 
 /**
- * { edition, subscription, lan, syncServe, dshImport, xiaoya, proxy, defaultProxy, appName, dataDir, port, updates, privacyNotice, codexDrawing, phoneDrawing, chatgptLogin, files, extensions }
+ * { edition, subscription, lan, syncServe, dshImport, xiaoya, proxy, defaultProxy, appName, dataDir, port, updates, privacyNotice, codexDrawing, phoneDrawing, chatgptLogin, files, extensions, addons }
  * The release on macOS (CicaTavern.app) checks for updates but cannot install
  * them itself: the new .app is a download the user puts in 应用程序. A 内测包
  * (beta) has its own data folder and port and no updater.

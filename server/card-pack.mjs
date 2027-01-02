@@ -11,6 +11,8 @@ import { packGameplay } from './gameplay-pack.mjs'
 //   foes/<file>            the rule book's 敌人图   look/<file>      定制外观的图 (look-pictures.mjs)
 //   skills/<file>          the rule book's 技能图 (技能特写)
 //   images/<file>          界面图 (card-images.mjs): the card's own pictures by name, for its interface
+//   files/<file>           附带文件 (card-files.mjs): what its scripts read, by name (a model, a sound). An app before 4.1.0
+//                          passes them over and brings in the rest
 // 卡的画风 (plans/37): with 立绘, CG or 界面图 go the card's styles (`styles`, `styleVar`); a 立绘's, 表情's or outfit's
 // record has the same picture in another style under `styles: { id: { file, live? } }`, a CG group `styles: { id: [files] }`.
 // A record with no file of its own (a 画风包 mod) only adds its styles to the picture the card has.
@@ -42,6 +44,7 @@ import { keptArtStyles, pictureFiles, spriteFiles as filesInUse } from './art-st
 import { readStickers } from './stickers.mjs'
 import { readCardImages } from './card-images.mjs'
 import { IMAGE_FILE, MAX_IMAGE_BYTES, cleanImageIndex } from '../web/shared/card-images.js'
+import { MAX_CARD_FILES, MAX_FILE_BYTES, MAX_FILES_BYTES, PACKED_FILE, cleanFileName } from '../web/shared/card-files.js'
 import { cleanPack } from '../web/shared/stickers.js'
 import { httpError, readJsonFile, writeJson } from './store.mjs'
 import { msg } from './i18n.mjs'
@@ -65,6 +68,7 @@ import { isDiskFile, zipProblem, zipSource } from './workshop/zip-source.mjs'
  * @property {FileJson} manifest
  * @property {{ filename: string, buffer: Buffer }} card
  * @property {(name: string, max: number) => Promise<Buffer | null>} file
+ * @property {() => Promise<void>} checkFiles
  * @property {() => Promise<void>} close
  */
 /** An entry of the zip, by either reader. @typedef {{ name: string, size: number, compressed: number, encrypted?: boolean }} ZipEntry */
@@ -75,7 +79,7 @@ export const PACK_MANIFEST = 'cicatavern-pack.json'
  * What can be ticked, in the order shown. 立绘和表情 belong to roster entries, so they take the roster along; 敌人图
  * and 技能图 belong to the rule book's foes and skills, so they take the rules.
  */
-export const PARTS = ['roster', 'sprites', 'scenes', 'cgs', 'stickers', 'cover', 'look', 'images', 'rules', 'foes', 'skills', 'regex', 'settings']
+export const PARTS = ['roster', 'sprites', 'scenes', 'cgs', 'stickers', 'cover', 'look', 'images', 'files', 'rules', 'foes', 'skills', 'regex', 'settings']
 export const MAX_PACK = 500 * 1024 * 1024
 const MAX_ENTRIES = 4000
 const MAX_MANIFEST = 8 * 1024 * 1024
@@ -173,6 +177,29 @@ function mergeMoods(mine, packed) {
   return { moods, idOf: id => ids.get(id) ?? (mine.some(item => item.id === id) ? id : '') }
 }
 
+/**
+ * 附带文件 a pack says it has, looked at before anything of it is put in: a card without the model it draws is no card, so
+ * a pack that lacks one is turned down with its name, and the card it would update stays as it is. → what is wrong, or ''.
+ * @param {unknown} files - the manifest's.
+ * @param {Map<string, { size: number, encrypted?: boolean }>} byName - the zip's entries.
+ */
+export function filesProblem(files, byName) {
+  const list = record(files)
+  const names = Object.keys(list)
+  if (!names.length || names.some(name => typeof list[name] !== 'string')) return msg`这个卡包写着带附带文件，清单里却没有写清是哪些。别人给的包，请告诉作者；自己做的，在清单的 files 里写上「名字: 文件名」，或者从 parts 里去掉 files`
+  if (names.length > MAX_CARD_FILES) return msg`附带文件太多：最多 ${MAX_CARD_FILES} 个`
+  let total = 0
+  for (const name of names) {
+    const packed = list[name]
+    if (!name || cleanFileName(name) !== name) return msg`附带文件的名字不能用：${name.slice(0, 80)}`
+    const entry = PACKED_FILE.test(packed) ? byName.get(`files/${packed}`) : null
+    if (!entry || entry.encrypted || !entry.size) return msg`包里没有附带文件「${name}」（files/${packed.slice(0, 80)}）`
+    if (entry.size > MAX_FILE_BYTES) return msg`附带文件「${name}」太大：每个最多 ${MAX_FILE_BYTES / 1048576} MB`
+    total += entry.size
+  }
+  return total > MAX_FILES_BYTES ? msg`附带文件合计太大：一张卡最多 ${MAX_FILES_BYTES / 1048576} MB` : ''
+}
+
 /** The parts asked for that exist as parts, sprites with their roster. @param {unknown} include */
 export function cleanParts(include) {
   const wanted = new Set((Array.isArray(include) ? include : []).filter(part => PARTS.includes(part)))
@@ -190,9 +217,10 @@ export function cleanParts(include) {
  * @param {ReturnType<typeof import('./look-pictures.mjs').createLookPictures> | null} [beside.look] - createLookPictures(): the pictures a 定制外观 names.
  * @param {ReturnType<typeof import('./card-cgs.mjs').createCardCgs> | null} [beside.cgs] - createCardCgs(): the card's CG.
  * @param {ReturnType<typeof import('./card-images.mjs').createCardImages> | null} [beside.images] - createCardImages(): the card's 界面图.
+ * @param {ReturnType<typeof import('./card-files.mjs').createCardFiles> | null} [beside.files] - createCardFiles(): the card's 附带文件.
  * @param {ReturnType<typeof import('./art-styles.mjs').createArtStyles> | null} [beside.artStyles] - createArtStyles(): 卡的画风.
  */
-export function createCardPacks(store, { rulebooks, simbooks = null, regex, look = null, cgs = null, images = null, artStyles = null }) {
+export function createCardPacks(store, { rulebooks, simbooks = null, regex, look = null, cgs = null, images = null, files: cardFiles = null, artStyles = null }) {
   const gameplayBooks = packGameplay(rulebooks, simbooks, record)
   const cardDir = (/** @type {string} */ cardId) => path.dirname(store.avatarPath(cardId))
   const at = (/** @type {string} */ cardId, /** @type {string[]} */ ...parts) => path.join(cardDir(cardId), ...parts)
@@ -395,6 +423,15 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
       named[name] = kept
     }
     if (imageFiles.length) found.images = { count: imageFiles.length, files: imageFiles, images: named }
+    const brought = cardFiles ? await cardFiles.list(cardId) : []
+    if (brought.length) {
+      found.files = {
+        count: brought.length,
+        // Two names of one file: once in the zip.
+        files: [...new Map(brought.map(one => [one.file, { name: `files/${one.file}`, file: at(cardId, 'files', one.file), size: one.size }])).values()],
+        names: Object.fromEntries(brought.map(one => [one.name, one.file])),
+      }
+    }
 
     const { rules, sim } = await gameplayBooks.portable(cardId)
     if (rules || sim) found.rules = { count: 1, files: [], rules, sim }
@@ -480,6 +517,7 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
       ...(has('cover') ? { cover: true } : {}),
       ...(has('look') ? { look: found.look.pictures } : {}),
       ...(has('images') ? { images: found.images.images } : {}),
+      ...(has('files') ? { files: found.files.names } : {}),
       ...(has('rules') ? gameplayBooks.fields(/** @type {FoundPart & { rules: any, sim: any }} */ (found.rules)) : {}),
       ...(has('foes') ? { foes: found.foes.foes } : {}),
       ...(has('skills') ? { skills: found.skills.skills } : {}),
@@ -540,7 +578,12 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
     } catch (error) {
       throw httpError(400, zipProblem(error, msg`这个 zip 读不出来`))
     }
-    return readFrom(entries, async (/** @type {any} */ entry, max) => Buffer.from(await zipData(buffer, entry, bytes => inflateRaw(bytes, { maxOutputLength: max }))), async () => {})
+    return readFrom(entries, async (/** @type {any} */ entry, max) => {
+      const data = Buffer.from(await zipData(buffer, entry, bytes => inflateRaw(bytes, { maxOutputLength: max })))
+      // The reader on disk already checks both.
+      if (entry.name.startsWith('files/') && (data.length !== entry.size || crcOf(data) !== entry.crc)) throw new Error('checksum')
+      return data
+    }, async () => {})
   }
 
   /**
@@ -573,13 +616,26 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
     const filename = manifest.card === 'card.json' ? 'card.json' : 'card.png'
     const card = await file(filename, MAX_CARD_FILE)
     if (!card) throw httpError(400, msg`这个 zip 里没有角色卡`)
-    return { manifest, card: { filename, buffer: card }, file, close }
+    const attached = cleanParts(manifest.parts).includes('files')
+    const wrong = attached ? filesProblem(manifest.files, byName) : ''
+    if (wrong) throw httpError(400, wrong)
+    // Before saving the card, read each attachment once without holding the set in memory.
+    const checkFiles = async () => {
+      if (!attached) return
+      const checked = new Set()
+      for (const [name, packed] of Object.entries(manifest.files)) {
+        if (checked.has(packed)) continue
+        if (!(await file(`files/${packed}`, MAX_FILE_BYTES))) throw httpError(400, msg`附带文件「${name}」读不出来，包可能坏了`)
+        checked.add(packed)
+      }
+    }
+    return { manifest, card: { filename, buffer: card }, file, checkFiles, close }
   }
 
   /**
    * What a pack brought, put on a card just imported from its card file. What the card already has under the same
    * id or name (a version updated in place) gives way to the pack's; the rest of what it has stays.
-   * → what arrived: { roster, sprites, scenes, cover, look, images, rules, foes, skills, regexSets, settings }
+   * → what arrived: { roster, sprites, scenes, cover, look, images, files, rules, foes, skills, regexSets, settings }
    * @param {string} cardId
    * @param {Pick<OpenPack, 'manifest' | 'file'>} pack
    * @param {object} [options]
@@ -589,7 +645,7 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
   async function restore(cardId, pack, { workshopPrint = '' } = {}) {
     const { manifest, file } = pack
     const parts = new Set(cleanParts(manifest.parts))
-    const arrived = { roster: 0, sprites: 0, scenes: 0, cgs: 0, stickers: 0, cover: false, look: 0, images: 0, rules: false, foes: 0, skills: 0, regexSets: 0, settings: false, styles: 0 }
+    const arrived = { roster: 0, sprites: 0, scenes: 0, cgs: 0, stickers: 0, cover: false, look: 0, images: 0, files: 0, rules: false, foes: 0, skills: 0, regexSets: 0, settings: false, styles: 0 }
     const image = async (/** @type {string} */ name, /** @type {number} */ max, kinds = ['png', 'jpg', 'webp']) => {
       const data = await file(name, max)
       return data && kinds.includes(imageKind(data)) ? data : null
@@ -829,6 +885,19 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
         if (IMAGE_FILE.test(picture)) entries.push({ name, read: () => image(`images/${picture}`, MAX_IMAGE_BYTES) })
       }
       arrived.images = await images.replace(cardId, entries)
+    }
+
+    // 附带文件: the same, each there (checkFiles).
+    if (parts.has('files') && cardFiles) {
+      arrived.files = await cardFiles.replace(cardId, Object.entries(record(manifest.files)).map(([name, packed]) => ({
+        name,
+        ext: packed.slice(packed.lastIndexOf('.') + 1).toLowerCase(),
+        read: async () => {
+          const data = await file(`files/${packed}`, MAX_FILE_BYTES)
+          if (!data) throw httpError(400, msg`附带文件「${name}」读不出来，包可能坏了`)
+          return data
+        },
+      })))
     }
 
     if (parts.has('rules') && await gameplayBooks.apply(cardId, manifest)) arrived.rules = true

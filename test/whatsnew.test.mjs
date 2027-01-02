@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { compareVersions, notesToShow, seriesNotes, shelfOf } from '../web/shared/whatsnew.js'
+import { compareVersions, notesForEdition, notesToShow, seriesNotes, shelfOf } from '../web/shared/whatsnew.js'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -55,6 +55,20 @@ test('a page recapping an earlier series stands for its pages; the picker lists 
   assert.deepEqual(shelfOf(versions, '1.9.0'), [{ series: '1.9', version: '1.9.0' }, { series: '1.8', version: '1.8.1' }, { series: '1.7', version: '1.7.0' }])
   assert.deepEqual(shelfOf(versions, '1.8.0'), [{ series: '1.8', version: '1.8.0' }, { series: '1.7', version: '1.7.0' }])
   assert.deepEqual(seriesNotes(versions, shelfOf(versions, '1.9.0')[1].version).map(entry => entry.version), ['1.8.1', '1.8.0'], 'picking 1.8 reads it whole, newest first')
+})
+
+test('an update with no pages for this edition leaves no unread dot and the previous notes still open', () => {
+  const all = [
+    { version: '4.0.1', items: [{ zh: { title: '共用' } }] },
+    { version: '4.1.0', items: [{ not: ['ios'], zh: { title: '写完提醒' } }] },
+  ]
+  const options = { current: '4.1.0', seen: '4.0.1', returning: true }
+  const ios = notesForEdition(all, 'ios')
+  assert.deepEqual(notesToShow(ios, options), [])
+  assert.deepEqual(shelfOf(ios, options.current), [{ series: '4.0', version: '4.0.1' }])
+  for (const edition of ['release', 'android']) {
+    assert.deepEqual(notesToShow(notesForEdition(all, edition), options), [all[1]])
+  }
 })
 
 test('the shipped notes: both languages on every page, every picture there', () => {

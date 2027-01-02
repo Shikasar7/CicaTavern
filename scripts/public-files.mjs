@@ -9,9 +9,14 @@ const PRIVATE = [
   // Its tests depend on that source and on the local SillyTavern fixtures.
   // st-chat and st-variable-macros test the app's import compatibility.
   /(^|\/)test\/st-(?:e2e\/|(?!(?:chat|variable-macros)\.test\.mjs$)[\w-]+\.test\.mjs$)/,
+  // Our test app for Android reply notifications stays out of the public source.
+  /(^|\/)android\/reply-test(\/|$)/,
   // The private signing / promotion tooling is never shipped in public snapshots.
   /(^|\/)test\/patch-release\.test\.mjs$/,
   /(^|\/)server\/subscription(\/|$)/,
+  // 官方附加包 (server/addons.mjs) are given out on their own, signed; what makes them stays with the key.
+  /(^|\/)addons\/[^/]/,
+  /(^|\/)scripts\/addon-pack\.mjs$/,
   /(^|\/)bin\/login\.mjs$/,
   /\.(vbs|vbe|wsf|ps1)$/i,
   /(^|\/)Login-AgentTavern\.cmd$/,

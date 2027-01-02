@@ -10,6 +10,7 @@ import { pluginRunnable } from '/shared/plugin-state.js'
 import { compareVersions } from '/shared/whatsnew.js'
 import { fileKind, kindNames, notHere } from '/shared/file-kind.js'
 import { ABILITIES, abilityWords, wordsOf } from '/shared/abilities.js'
+import { DISCORD } from '/shared/manual.js'
 import { authorName, avatarEl, initCommunity, when } from '/workshop-community.js'
 import { initProposals } from '/workshop-proposals.js'
 import { initDownloads } from '/workshop-downloads.js'
@@ -672,6 +673,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       featured.length ? el('div', { class: 'ws-featured' }, featured.map(tile)) : null,
       featured.length ? el('h3', { class: 'ws-section', text: t`全部` }) : null,
       list.length ? el('div', { class: 'ws-grid' }, list.map(tile)) : browseEmpty(),
+      el('p', { class: 'muted small ws-discord-end' }, [t`Discord 服务器：`, el('a', { href: DISCORD, target: '_blank', rel: 'noopener noreferrer', text: t`CicaTavern 小酒馆` }), ' ', t`求助、提意见、找卡、聊做卡，都可以来这里。`]),
     ])
   }
 
@@ -2262,6 +2264,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     plus: '<path d="M10 4.5v11M4.5 10h11"/>',
     download: '<path d="M10 3.5v9M6.4 9.2 10 12.8l3.6-3.6M4 16.2h12"/>',
     search: '<circle cx="9" cy="9" r="5"/><path d="m13 13 3.5 3.5"/>',
+    chat: '<path d="M4 4.5h12v8.6H9.4L6 16v-2.9H4z"/><path d="M7.4 8.8h.01M10 8.8h.01M12.6 8.8h.01"/>',
     megaphone: '<path d="M4 8.2h2.6L13 4.8v10.4L6.6 11.8H4z"/><path d="M6.6 11.8 7.6 15.5h1.8l-.6-3.2"/><path d="M15.5 8.2a2.4 2.4 0 0 1 0 3.6"/>',
   }
   const icon = name => el('span', { class: 'ws-icon', 'aria-hidden': 'true', html: `<svg viewBox="0 0 20 20">${ICONS[name] ?? ''}</svg>` })
@@ -2398,6 +2401,8 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
         search,
         el('button', { type: 'button', class: 'btn small ghost ws-filter-toggle', title: t`筛选和排序`, 'aria-label': t`筛选和排序`, onclick: toggleFilters }, [toolIcon('filter'), el('span', { class: 'ws-tool-text', text: t`筛选` }), el('span', { class: 'ws-filter-count', hidden: true })]),
         el('button', { type: 'button', class: 'btn small primary ws-publish-open', title: t`把自己的角色卡、插件或内容包发到工坊`, onclick: openPublish }, [icon('send'), el('span', { text: t`发布` })]),
+        // On a phone the row has no room for one more: 我的发布 and the end of 浏览 have it there.
+        el('a', { class: 'btn small ghost ws-discord-open', href: DISCORD, target: '_blank', rel: 'noopener noreferrer', title: t`Discord 服务器：求助、提意见、找卡、聊做卡`, 'aria-label': 'Discord' }, [toolIcon('chat'), el('span', { class: 'ws-tool-text', text: 'Discord' })]),
         el('button', { type: 'button', class: 'btn small ghost ws-sources-open', title: t`官方源、成人内容、第三方源`, 'aria-label': t`源`, onclick: () => go({ kind: 'sources' }) }, [toolIcon('layers'), el('span', { class: 'ws-tool-text', text: t`源` })]),
         el('button', { type: 'button', class: 'btn small ghost ws-refresh', title: t`刷新`, 'aria-label': reading ? t`刷新中…` : t`刷新`, disabled: reading, onclick: guard(() => load({ force: true })) }, [toolIcon('refresh'), el('span', { class: 'ws-tool-text', text: reading ? t`刷新中…` : t`刷新` })]),
         // 下载: what is being installed and updated, like a browser's (the user, 2026-12-19).
@@ -3021,6 +3026,98 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
   let login = { ticket: null, polling: null }
 
   /**
+   * Discord / GitHub: the sign-in page shows a code once the player has said yes there, typed here to finish (a link
+   * sent to someone else then logs no one in: the backend wants the code its page showed).
+   * @param say - where the next step is told.
+   * @param done - with the answer, once finished.
+   * @param link - not a login: that account joined to the one logged in here (linkDiscord).
+   * @param kept - the sign-in under way and its timer. The login's own outlives the page drawn again.
+   * @returns confirmRow (the code's field, hidden until it is asked for) and open(provider) (the page, then the wait).
+   */
+  function oauthSteps({ say, done, link = false, kept = login }) {
+    const poll = body => api('/api/workshop/login/oauth/poll', { method: 'POST', body: { ...body, ...(link ? { link } : {}) } })
+    const confirmCode = el('input', { type: 'text', placeholder: t`网页上的确认码`, maxlength: 9, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'characters', 'aria-label': t`确认码` })
+    const confirmRow = el('div', { class: 'ws-login-row', hidden: !kept.oauth?.confirm }, [
+      confirmCode,
+      el('button', {
+        type: 'button', class: 'btn primary', text: link ? t`确认关联` : t`确认登录`, onclick: guard(async () => {
+          const answer = await poll({ state: kept.oauth?.state, code: confirmCode.value })
+          if (answer.waiting || answer.confirm) return
+          kept.oauth = null
+          await done(answer)
+        }),
+      }),
+    ])
+    const open = async provider => {
+      const started = await api('/api/workshop/login/oauth', { method: 'POST', body: { provider, ...(link ? { link } : {}) } })
+      window.open(started.url, '_blank', 'noopener')
+      const attempt = kept.oauth = { state: started.state, confirm: false }
+      confirmRow.hidden = true
+      say.textContent = t`在打开的网页里登录。登录好后网页上会显示一个确认码，回到这里填进去。`
+      clearInterval(kept.polling)
+      const until = Date.now() + 10 * 60 * 1000
+      const expired = () => {
+        clearInterval(kept.polling)
+        kept.oauth = null
+        say.textContent = t`这次登录已失效，请再点一次按钮。`
+      }
+      kept.polling = setInterval(async () => {
+        // Asked while this is on screen: the workshop's window, or the sheet over another one.
+        if (!confirmRow.isConnected) return clearInterval(kept.polling)
+        if (Date.now() >= until) return expired()
+        const answer = await poll({ state: started.state }).catch(error => {
+          if (kept.oauth === attempt && (error.status === 400 || error.status === 403)) expired()
+          return null
+        })
+        if (answer?.confirm && kept.oauth === attempt) {
+          clearInterval(kept.polling)
+          kept.oauth = { state: started.state, confirm: true }
+          confirmRow.hidden = false
+          say.textContent = t`把登录网页上显示的确认码填在上面。如果你没在这里点过登录，别填，也别把码告诉别人。`
+          confirmCode.focus()
+        }
+      }, 2000)
+    }
+    return { confirmRow, open }
+  }
+
+  /**
+   * 关联 Discord: for an account that signs in by e-mail or GitHub, whose level can then be shown there. Over the page:
+   * 我的发布 is drawn again as its parts come, which would take the code's field away while it is filled in.
+   */
+  function linkDiscord() {
+    const kept = {}
+    const say = el('p', { class: 'hint ws-login-say', role: 'status' })
+    const sheet = el('dialog', { class: 'dialog ws-login-sheet ws-link-sheet', 'aria-label': t`关联 Discord` })
+    const { confirmRow, open } = oauthSteps({
+      say, kept, link: true, done: async () => {
+        sheet.close()
+        toast(t`Discord 关联好了`)
+        await readCreator()
+        renderBody()
+      },
+    })
+    sheet.addEventListener('close', () => {
+      clearInterval(kept.polling)
+      sheet.remove()
+    })
+    sheet.append(
+      el('div', { class: 'ws-sheet-head' }, [
+        el('h2', { text: t`关联 Discord` }),
+        el('button', { type: 'button', class: 'btn small ghost ws-close', text: '×', title: t`关闭`, 'aria-label': t`关闭`, onclick: () => sheet.close() }),
+      ]),
+      el('div', { class: 'ws-login sheet' }, [
+        el('p', { class: 'ws-login-lede', text: t`关联后，你在 Discord 服务器里会显示工坊等级，升级或拿到荣誉时喜报频道也会发一条，不想要的都能关掉。以后也能用 Discord 登录这个工坊账号。关联后不能自己换成别的，先看清网页上登录的是哪个 Discord 账号。` }),
+        el('button', { type: 'button', class: 'btn ws-login-provider', text: t`打开 Discord 授权`, onclick: guard(() => open('discord')) }),
+        confirmRow,
+        say,
+      ]),
+    )
+    document.body.append(sheet)
+    sheet.showModal()
+  }
+
+  /**
    * 登录: 邮箱验证码, GitHub or Discord. In 我的发布, or over the page when an action needs it (askLogin: `sheet`).
    * @param onDone - once logged in (here: the page drawn again).
    */
@@ -3043,42 +3140,9 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       }),
     ])
     const resend = el('button', { type: 'button', class: 'btn-link small', hidden: !login.ticket, text: t`没收到？换一条路重发`, onclick: guard(async () => { await api('/api/workshop/login/resend', { method: 'POST', body: { ticket: login.ticket } }); say.textContent = t`换了一条路重发，再等一两分钟；也看看垃圾箱` }) })
-    // Discord / GitHub: the sign-in page shows a code once the player has said yes there, typed here to finish (a link
-    // sent to someone else then logs no one in: the backend wants the code its page showed).
-    const confirmCode = el('input', { type: 'text', placeholder: t`网页上的确认码`, maxlength: 9, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'characters', 'aria-label': t`确认码` })
-    const confirmRow = el('div', { class: 'ws-login-row', hidden: !login.oauth?.confirm }, [
-      confirmCode,
-      el('button', {
-        type: 'button', class: 'btn primary', text: t`确认登录`, onclick: guard(async () => {
-          const done = await api('/api/workshop/login/oauth/poll', { method: 'POST', body: { state: login.oauth?.state, code: confirmCode.value } })
-          if (done.waiting || done.confirm) return
-          login.oauth = null
-          welcome(done)
-        }),
-      }),
-    ])
+    const { confirmRow, open: openOauth } = oauthSteps({ say, done: welcome })
     const oauth = provider => el('button', {
-      type: 'button', class: 'btn ws-login-provider', text: provider === 'discord' ? t`用 Discord 登录` : t`用 GitHub 登录`, onclick: guard(async () => {
-        const started = await api('/api/workshop/login/oauth', { method: 'POST', body: { provider } })
-        window.open(started.url, '_blank', 'noopener')
-        login.oauth = { state: started.state, confirm: false }
-        confirmRow.hidden = true
-        say.textContent = t`在打开的网页里登录。登录好后网页上会显示一个确认码，回到这里填进去。`
-        clearInterval(login.polling)
-        const until = Date.now() + 10 * 60 * 1000
-        login.polling = setInterval(async () => {
-          // Asked while this login is on screen: the workshop's window, or the sheet over another one.
-          if (Date.now() > until || !confirmRow.isConnected) return clearInterval(login.polling)
-          const done = await api('/api/workshop/login/oauth/poll', { method: 'POST', body: { state: started.state } }).catch(() => null)
-          if (done?.confirm) {
-            clearInterval(login.polling)
-            login.oauth = { state: started.state, confirm: true }
-            confirmRow.hidden = false
-            say.textContent = t`把登录网页上显示的确认码填在上面。如果你没在这里点过登录，别填，也别把码告诉别人。`
-            confirmCode.focus()
-          }
-        }, 2000)
-      }),
+      type: 'button', class: 'btn ws-login-provider', text: provider === 'discord' ? t`用 Discord 登录` : t`用 GitHub 登录`, onclick: guard(() => openOauth(provider)),
     })
     return el('div', { class: `ws-login${sheet ? ' sheet' : ' ws-block'}` }, [
       sheet ? el('p', { class: 'ws-login-lede', text: t`这一步要登录。登录好后会接着做完刚才的事。` }) : el('div', { class: 'ws-login-head' }, [
@@ -3644,7 +3708,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       const added = more ? moreLines(more) : []
       const notes = !here ? [el('span', { text: t`装好以后，它的发布就是「${record.itemId}」的新版本，从 ${record.version} 往上加。` })]
         : added.length ? [el('span', { text: t`设置、权限和数据都留着，旧的那份留备份。新版能做的事多了这些：` }), el('ul', { class: 'ask-replace-more' }, added.map(text => el('li', { text })))]
-          : [el('span', { text: zip ? t`对话都保留，压缩包里带的图片和设置会盖到这张卡上。旧的卡文件留备份。` : record.type === 'card' ? t`对话、配图与朗读设置、角色名册和人设图都保留，旧的卡文件留备份。` : t`旧的那份留备份。` })]
+          : [el('span', { text: zip ? t`对话都保留，压缩包里带的图片和设置会盖到这张卡上。旧的卡文件留备份。` : record.type === 'card' ? t`对话、配图与声音设置、角色名册和人设图都保留，旧的卡文件留备份。` : t`旧的那份留备份。` })]
       box.append(
         el('h2', { id: 'ws-ask-update-title', text: here ? (here.label === name ? t`用新文件换掉「${here.label}」？` : t`用「${name}」换掉「${here.label}」？`) : t`本机没有「${record.name}」，把「${name}」装进来？` }),
         el('div', { class: 'ask-replace-choices' }, [
@@ -4086,20 +4150,19 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     creatorDot()
     return state.creator
   }
+  const putCreator = guard(async body => {
+    state.creator = await api('/api/workshop/creator', { method: 'PUT', body })
+    creatorDot()
+    renderBody()
+  })
 
   /**
    * 我的发布's 等级与成就: the level and how far to the next, new unlocks as small cards (seen once in
    * view, there until the window is opened again), every
-   * achievement with its date, the 称号 to show, and, when the backend has Discord set up, the switch that shows the level
-   * there (off until turned on) and the 喜报 one.
+   * achievement with its date and the 称号 to show.
    */
   function creatorPanel(data) {
     if (!data) return null
-    const put = guard(async body => {
-      state.creator = await api('/api/workshop/creator', { method: 'PUT', body })
-      creatorDot()
-      renderBody()
-    })
     const fresh = data.achievements.filter(one => !one.seen || state.unlocksShown.has(one.code))
     const cards = fresh.map(one => el('div', { class: 'ws-unlock', role: 'status', 'data-code': one.code }, [
       el('span', { class: 'ws-here', 'aria-hidden': 'true' }),
@@ -4116,11 +4179,10 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       state.creator = answer
       creatorDot()
     })
-    const titleBox = el('select', { 'aria-label': t`称号`, onchange: event => put({ title: event.target.value || null }) }, [
+    const titleBox = el('select', { 'aria-label': t`称号`, onchange: event => putCreator({ title: event.target.value || null }) }, [
       el('option', { value: '', text: t`不挑（显示等级「${data.level.name}」）`, selected: !data.title }),
       ...data.titles.map(one => el('option', { value: one.code, text: one.name, selected: data.title?.code === one.code })),
     ])
-    const discord = data.discord ?? {}
     return el('section', { class: 'ws-block ws-creator' }, [
       el('h3', { text: t`等级与成就` }),
       ...cards,
@@ -4143,21 +4205,39 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
           el('details', { class: 'ws-all-achievements' }, [el('summary', { text: t`全部成就（${data.achievements.filter(one => isBadge(one.code)).length}）` }), medals.list(data.achievements.filter(one => isBadge(one.code)), { itemOf: mineOf, openItem: browseDetail })]),
         ])
         : el('p', { class: 'muted small', text: t`还没有成就。第一个条目审核通过就有「开张大吉」。` }),
-      discord.available ? el('div', { class: 'ws-discord' }, [
+    ])
+  }
+
+  /**
+   * 我的发布's Discord: the way into the server, for everyone. Logged in, and with Discord set up on the backend: this
+   * account joined to its Discord one, the switch that shows the level there and the 喜报 one (both on once linked, as the
+   * backend has it, until turned off).
+   * `data`: the level's answer, or null (logged out, or not read).
+   */
+  function discordPanel(data, { loggedIn = true } = {}) {
+    const discord = data?.discord ?? {}
+    return el('section', { class: 'ws-block ws-discord' }, [
+      el('h3', { text: 'Discord' }),
+      el('p', { class: 'ws-discord-join' }, [
+        el('span', { text: t`求助、提意见、找卡、聊做卡，都可以来这里。` }),
+        el('a', { class: 'btn small', href: DISCORD, target: '_blank', rel: 'noopener noreferrer', text: t`加入服务器` }),
+      ]),
+      loggedIn ? null : el('p', { class: 'hint', text: t`登录工坊后能关联 Discord，在服务器里显示你的等级。` }),
+      ...(discord.available ? [
         el('label', { class: 'check-row' }, [
-          el('input', { type: 'checkbox', checked: discord.on === true, disabled: !discord.linked && !discord.on, onchange: event => put({ discord: event.target.checked }) }),
+          el('input', { type: 'checkbox', checked: discord.on === true, disabled: !discord.linked && !discord.on, onchange: event => putCreator({ discord: event.target.checked }) }),
           t`在 Discord 显示我的等级`,
         ]),
-        !discord.linked ? el('p', { class: 'hint', text: t`要用 Discord 登录的账号才能打开。` }) : null,
-        discord.on && discord.inServer === false ? el('p', { class: 'ws-note' }, [
-          t`先加入服务器，等级才显示得出来。`,
-          /^https:\/\//.test(discord.invite ?? '') ? el('a', { href: discord.invite, target: '_blank', rel: 'noopener noreferrer', text: t`加入服务器` }) : null,
+        !discord.linked ? el('p', { class: 'hint ws-discord-link' }, [
+          t`先关联 Discord 账号才能打开。`,
+          el('button', { type: 'button', class: 'btn small', text: t`关联 Discord…`, onclick: linkDiscord }),
         ]) : null,
+        discord.on && discord.inServer === false ? el('p', { class: 'ws-note', text: t`先加入服务器，等级才显示得出来。` }) : null,
         discord.on ? el('label', { class: 'check-row' }, [
-          el('input', { type: 'checkbox', checked: discord.congrats === true, onchange: event => put({ congrats: event.target.checked }) }),
+          el('input', { type: 'checkbox', checked: discord.congrats === true, onchange: event => putCreator({ congrats: event.target.checked }) }),
           t`升级或拿到荣誉时，在 Discord 的喜报频道发一条`,
         ]) : null,
-      ]) : null,
+      ] : []),
     ])
   }
 
@@ -4194,11 +4274,11 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     const page = el('div', { class: 'ws-list ws-mine' }, [
       account.addresses?.length ? null : el('p', { class: 'ws-note', text: t`工坊后端还没有开放：现在只能「只导出文件」交给作者。` }),
       account.loggedIn ? profilePanel(account) : loginPanel(),
-      account.loggedIn ? later(state.creator ? creatorPanel(state.creator) : pending(t`等级与成就`), async () => {
+      account.loggedIn ? later(state.creator ? creatorPanels(state.creator) : pending(t`等级与成就`), async () => {
         const fresh = await readCreator()
         levelOnProfile(page, fresh)
-        return creatorPanel(fresh)
-      }) : null,
+        return creatorPanels(fresh)
+      }) : discordPanel(null, { loggedIn: false }),
       publishPanel(),
       // 共同更新: the updates handed in to my items (each of my items' switch), and mine.
       account.loggedIn ? later(pending(t`更新提交`), () => proposals.minePanel({
@@ -4218,6 +4298,8 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     ])
     return page
   }
+
+  const creatorPanels = creator => el('div', { class: 'ws-later' }, [creatorPanel(creator), discordPanel(creator)])
 
   /** The level beside my name, once it is read (none, or another, since the page was drawn). */
   function levelOnProfile(page, creator) {

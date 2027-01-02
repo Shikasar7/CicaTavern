@@ -124,6 +124,7 @@ final class NodeRuntime {
             "--log", logFile.getAbsolutePath(),
             "--error-file", errorFile.getAbsolutePath(),
             "--networks", networksFile(context).getAbsolutePath(),
+            "--reply-fd", String.valueOf(ReplyNotifications.get(context).openPipe()),
         };
         String log = logFile.getAbsolutePath();
         try (OutputStream out = new FileOutputStream(new File(files, STARTING))) {

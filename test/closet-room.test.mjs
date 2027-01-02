@@ -337,7 +337,7 @@ test('an outfit and a 动作 added, worn from the first line of new chats, chang
   await allWell(page)
 })
 
-/** 配图与朗读 on its 角色名册, from the card's ⋯, with the first of the cast open. */
+/** 配图与声音 on its 角色名册, from the card's ⋯, with the first of the cast open. */
 async function openRosterForm(page, name = '雨宿') {
   await page.clickWhen(`document.querySelector('.item-more[aria-label^="「${name}」"]')`)
   await page.clickWhen(`[...document.querySelectorAll('[role=menuitem]')].find(one => one.textContent.startsWith('角色名册'))`)

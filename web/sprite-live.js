@@ -3,6 +3,7 @@
 // marks and shifts by depth after the pointer or the phone's tilt. One canvas a picture, standing in for its <img>;
 // one animation loop for all of them, running only while one can be seen. Pictures without extra pictures, or a
 // device that cannot (or should not), breathe as a whole in CSS instead (.vn-actor img.breathing); see liveMode.
+import { inputQuery } from '/finger.js'
 import { blinkWeights, bodyByEyes, bodyRows, createTracks, easePull, eyeBand, liveMode, liveStrengths, lookPull, mouthColumns, mouthFrame, sameShape, springTo } from '/shared/sprite-live.js'
 
 const VERTEX = `
@@ -211,7 +212,7 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
   const prepared = new Map()
   const env = { webgl: canMakeGl(), lost: 0, slow: false, saveData: Boolean(navigator.connection?.saveData), battery: null, memory: navigator.deviceMemory }
   const reducedQuery = matchMedia('(prefers-reduced-motion: reduce)')
-  const fine = matchMedia('(pointer: fine)').matches
+  const fine = inputQuery('(pointer: fine)').matches
   let lastMode = mode()
   let frame = 0
   let last = 0

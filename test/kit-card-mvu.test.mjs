@@ -34,7 +34,7 @@ test('the sample card with variables: nothing to mend, two openings with values 
 })
 
 test('every sample card names its world book for SillyTavern (extensions.world): without it nothing in the book works there', async () => {
-  for (const name of ['card-basic', 'card-frame-ui', 'card-game-rules', 'card-mvu']) {
+  for (const name of ['card-basic', 'card-frame-ui', 'card-stage', 'card-game-rules', 'card-mvu']) {
     const { data } = JSON.parse(await readFile(new URL(`../creator-kit/templates/${name}/card.json`, import.meta.url), 'utf8'))
     assert.equal(data.extensions.world, data.character_book.name, name)
   }

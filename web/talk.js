@@ -6,12 +6,13 @@
 // (server/forge/index.mjs) and runs the model in the background; the talk polls
 // it while a job runs. The window around it belongs to whoever made it.
 import { t } from '/i18n.js'
+import { inputQuery } from '/finger.js'
 import { withFix } from '/manual-links.js'
 import { catalog, fillToolModels, loadCatalog, modelPart, watchModels } from '/model-catalog.js'
 import { decodeTextFile, diffLines, foldSame } from '/shared/card-edit.js'
 
 // On a phone the keyboard's Enter key starts a new line (it has no Shift+Enter); the button sends.
-const touchKeyboard = matchMedia('(hover: none) and (pointer: coarse)')
+const touchKeyboard = inputQuery('(hover: none) and (pointer: coarse)')
 
 const MANAGE_PROVIDERS = '__manage__'
 

@@ -42,7 +42,7 @@
 选哪一家，Key 怎么填，连不上怎么查。
 
 <details>
-<summary>39 个功能</summary>
+<summary>40 个功能</summary>
 
 - [添加模型供应商](model.md#provider-add)
 - [供应商模板一览](model.md#provider-templates)
@@ -67,6 +67,7 @@
 - [ChatGPT 会员额度的三个开关](model.md#chatgpt-plan-switches)
 - [ChatGPT 会员额度不能做什么](model.md#chatgpt-plan-limits)
 - [退出 ChatGPT 登录、换账号、断开](model.md#chatgpt-plan-sign-out)
+- [官方附加包](model.md#official-addons)
 - [Gemini API（AI Studio）](model.md#provider-gemini)
 - [Gemini Agent Platform（原 Vertex AI）](model.md#provider-gemini-agent-platform)
 - [Kimi（月之暗面）](model.md#provider-kimi)
@@ -331,7 +332,7 @@
 什么时候该开；检定、战斗、成长和收服。
 
 <details>
-<summary>40 个功能</summary>
+<summary>39 个功能</summary>
 
 - [游戏规则](battle.md#game-rules)
 - [契约共鸣](battle.md#game-resonance)
@@ -371,7 +372,6 @@
 - [秘籍：用了学会技能的物品](battle.md#game-teach)
 - [资质：高阶位保底和提升资质的道具](battle.md#game-talent-items)
 - [两种钱](battle.md#game-money)
-- [游戏声音](battle.md#game-sound)
 - [切磋和试招](battle.md#game-spar)
 
 </details>
@@ -433,8 +433,8 @@
 <details>
 <summary>36 个功能</summary>
 
-- [配图与朗读设置窗口](pictures.md#media-settings)
-- [从角色卡「⋯」改配图与朗读](pictures.md#card-media-shortcuts)
+- [配图与声音设置窗口](pictures.md#media-settings)
+- [从角色卡「⋯」改配图与声音](pictures.md#card-media-shortcuts)
 - [给回复配图](pictures.md#draw-reply)
 - [从图库选配图或上传本地图片](pictures.md#reply-pick-picture)
 - [配图框：改提示词、重写、换个画法](pictures.md#draw-prompt-dialog)
@@ -492,12 +492,12 @@
 
 </details>
 
-### [朗读和语音输入](voice.md)
+### [朗读、音乐和语音输入](voice.md)
 
-先用免费的；再给每个人配一个音色。
+先用免费的；再给每个人配一个音色，放自己的背景音乐。
 
 <details>
-<summary>20 个功能</summary>
+<summary>21 个功能</summary>
 
 - [朗读回复](voice.md#tts-read)
 - [点一句对白单独听](voice.md#tts-click-line)
@@ -513,6 +513,7 @@
 - [通义千问朗读](voice.md#tts-qwen)
 - [Gemini 朗读](voice.md#tts-gemini)
 - [本地语音桥接](voice.md#tts-bridge)
+- [音乐与音效](voice.md#game-sound)
 - [语音输入](voice.md#stt-dictation)
 - [录音交给谁转写](voice.md#stt-sources)
 - [供应商的语音转写（SenseVoice、whisper）](voice.md#stt-provider)
@@ -564,7 +565,7 @@
 整理、更新、素材包、导出；状态栏、变量和卡脚本。
 
 <details>
-<summary>38 个功能</summary>
+<summary>39 个功能</summary>
 
 - [下载和更新角色卡素材包](cards.md#card-asset-pack)
 - [更新角色卡的新版本](cards.md#card-update-version)
@@ -580,6 +581,7 @@
 - [导出角色卡](cards.md#card-export)
 - [导出成 .charx](cards.md#card-export-charx)
 - [导出角色卡时带上图片和设置](cards.md#card-export-pack)
+- [卡的文件：给卡加附带文件和界面图](cards.md#card-files)
 - [角色卡头像](cards.md#card-avatar)
 - [右栏的角色卡信息](cards.md#card-info-panel)
 - [MVU 变量](cards.md#mvu-variables)
@@ -731,7 +733,7 @@
 安装、更新、退回和授权；发布自己的作品。
 
 <details>
-<summary>24 个功能</summary>
+<summary>25 个功能</summary>
 
 - [发布到工坊](workshop.md#workshop-publish)
 - [发布更新](workshop.md#workshop-publish-update)
@@ -749,6 +751,7 @@
 - [工坊的评论](workshop.md#workshop-comments)
 - [作者主页和关注](workshop.md#workshop-follow)
 - [创作者等级和成就](workshop.md#workshop-levels)
+- [Discord 服务器和关联账号](workshop.md#discord)
 - [工坊的投票和错误报告](workshop.md#workshop-polls)
 - [工坊里的 mod](workshop.md#workshop-mods)
 - [做成 mod](workshop.md#workshop-make-mod)
@@ -783,7 +786,7 @@
 手机访问、多端同步、备份搬家，三种怎么选。
 
 <details>
-<summary>12 个功能</summary>
+<summary>13 个功能</summary>
 
 - [手机访问（手机打开电脑上的酒馆）](devices.md#lan-access)
 - [添加到主屏幕](devices.md#lan-home-screen)
@@ -791,6 +794,7 @@
 - [手机打不开链接](devices.md#lan-troubleshoot)
 - [手机和电脑自动同步](devices.md#chat-multi-device-sync)
 - [多端同步（局域网）](devices.md#lan-sync)
+- [写完提醒](devices.md#reply-alerts)
 - [手机切到后台时回复被掐断](devices.md#phone-background)
 - [对话包：整段对话搬到另一台设备](devices.md#chat-package)
 - [备份和换设备](devices.md#data-backup-move)

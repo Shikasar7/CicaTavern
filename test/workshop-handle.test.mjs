@@ -24,6 +24,7 @@ register(`data:text/javascript,${encodeURIComponent(`
       if (specifier === '/shared/whatsnew.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/whatsnew.js', import.meta.url).href)} }
       if (specifier === '/shared/file-kind.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/file-kind.js', import.meta.url).href)} }
       if (specifier === '/shared/abilities.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/abilities.js', import.meta.url).href)} }
+      if (specifier === '/shared/manual.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/manual.js', import.meta.url).href)} }
     }
     return next(specifier, context)
   }

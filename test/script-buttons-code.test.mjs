@@ -19,8 +19,9 @@ register(`data:text/javascript,${encodeURIComponent(`
   export function resolve(specifier, context, next) {
     if (context.parentURL === ${JSON.stringify(cardScripts.href)}) {
       if (specifier === '/i18n.js') return { shortCircuit: true, url: 'data:text/javascript,export const t = (parts, ...values) => parts.reduce((all, part, i) => all + part + (i < values.length ? values[i] : ""), "")' }
-      if (specifier === '/render.js') return { shortCircuit: true, url: 'data:text/javascript,export const htmlFrame = () => null' }
+      if (specifier === '/render.js') return { shortCircuit: true, url: 'data:text/javascript,export const htmlFrame = () => null; export const releaseScriptFrame = () => {}' }
       if (specifier === '/compat.js') return { shortCircuit: true, url: 'data:text/javascript,export const frameListens = () => false; export const librariesOn = () => false; export const storedScriptVariables = () => ({}); export const moveScriptVariables = () => {}' }
+      if (specifier === '/split-pane.js') return { shortCircuit: true, url: 'data:text/javascript,export const splitPane = () => ({ set() {}, possible: () => false, above: () => false })' }
       if (specifier === '/shared/th-api.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/th-api.js', import.meta.url).href)} }
       if (specifier === '/shared/plugin-state.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/plugin-state.js', import.meta.url).href)} }
     }

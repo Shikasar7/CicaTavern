@@ -1,6 +1,6 @@
 # 报错
 
-CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什么时候出现、为什么、怎么办。按 启动与安装、模型与供应商、网络与代理、角色卡/世界书/预设导入、对话与生成、配图与朗读、手机访问、更新、其他 排列。
+CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什么时候出现、为什么、怎么办。按 启动与安装、模型与供应商、网络与代理、角色卡/世界书/预设导入、对话与生成、配图与声音、手机访问、更新、其他 排列。
 
 ## 打开时提示找不到 runtime\node.exe 或 Node.js {#err-launch-node-missing}
 
@@ -210,7 +210,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：{0} has no channel that runs this model ({1}): most likely the relay's group for your key doesn't include it, or the channel is down. Switch to another model, or check on the relay which models your key's group can use. ({2})
 - 出现在：发出一轮对话、创作角色卡、写剧本、配图写提示词时
 - 原因：中转站说这个 Key 所在的分组里没有渠道能跑这个模型。等一会儿没有用。聊天正常、别处才报，多半是那里用的是另一个模型：聊天页顶栏的模型只管那一段对话，创作角色卡用创作页右上角的，配图写提示词等小活用辅助模型，没选过的用默认模型。
-- 解决：看看报错的地方用的是哪个模型，换成能用的：创作页右上角、「设置 → 模型 → 默认模型」，或「设置 → 配图与朗读」里的辅助模型。
+- 解决：看看报错的地方用的是哪个模型，换成能用的：创作页右上角、「设置 → 模型 → 默认模型」，或「设置 → 配图与声音」里的辅助模型。
 
 ## 中转站和 Responses 接口对不上 {#err-provider-responses}
 
@@ -522,7 +522,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：Codex hadn't finished after ten minutes, so it was stopped.
 - 出现在：画图方式选了「Codex（本机）」时，设置里和画图时
 - 原因：这台电脑上没装 Codex CLI、没登录或登录过期了，或者 ChatGPT 账号的用量到了上限。
-- 解决：按「设置 → 配图与朗读 → 配图 → 画图方式」里 Codex 下面的「使用说明」装好、登录，再点「重新检查」。用量到上限就等额度恢复，或者先换别的画图方式。见「用 Codex 画图」。
+- 解决：按「设置 → 配图与声音 → 配图 → 画图方式」里 Codex 下面的「使用说明」装好、登录，再点「重新检查」。用量到上限就等额度恢复，或者先换别的画图方式。见「用 Codex 画图」。
 
 ## 手机上本地画图连不上、画不出来 {#err-phone-drawing}
 
@@ -533,7 +533,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：没连上 Nightmare Mobile：打开它，在它的设置里打开 API，再画。
 - 原文：{0} 没有回应：它在后台被系统冻住了。要是一退到后台就这样，在手机的「设置 → 应用」里找到它，在耗电管理里允许它在后台运行；要是画了几张才这样，多半是手机太热，放凉一会再画。
 - 原文：{0} 端口上是别的应用（比如 Local Dream），不是 Metheus：在 Metheus 的 API 设置里换一个端口，再把「Metheus 端口」改成一样的。
-- 原文：Nightmare 的令牌没填或者不对：在它设置里的 API 那一栏点「复制令牌」，粘贴到「配图与朗读 → 画图方式」里。
+- 原文：Nightmare 的令牌没填或者不对：在它设置里的 API 那一栏点「复制令牌」，粘贴到「配图与声音 → 画图方式」里。
 - 原文：Metheus 没有交出图：可能被它自己的内容过滤拦下了（成年人可以在它的设置里打开「显示成人内容」），也可能画的时候出了错，打开它的界面能看到原因。
 - 原文：{0} 画到一半断开了：多半是内存不够，被系统关掉了。重新打开它，关掉别的大应用，或者换个小一点的模型再试。
 - 原文：{0} 一直在画别的图，等了几分钟还没轮到：等它画完再试。
@@ -542,7 +542,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：Can't reach Nightmare Mobile: open it, turn on the API in its settings, then draw again.
 - 英文：{0} isn't answering: the system has frozen it in the background. If that happens as soon as it leaves the screen, find it under Apps in the phone's settings and allow it to run in the background in its battery settings. If it happens after a few pictures, the phone is most likely too hot: let it cool down, then draw again.
 - 英文：Port {0} belongs to another app (Local Dream, for example), not Metheus: pick another port in Metheus's API settings, then set Metheus port to the same number.
-- 英文：The Nightmare token is missing or wrong: tap Copy token under API in its settings, and paste it in Pictures & voice → Image backend.
+- 英文：The Nightmare token is missing or wrong: tap Copy token under API in its settings, and paste it in Pictures & sound → Image backend.
 - 英文：Metheus handed over no picture: its own content filter may have stopped it (adults can turn on Adult content in its settings), or something went wrong while drawing. Open it to see why.
 - 英文：{0} disconnected partway: most likely the system closed it for lack of memory. Open it again, close other large apps, or try a smaller model.
 - 英文：{0} has been drawing something else for minutes: try again once it finishes.
@@ -870,7 +870,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：A look picture must be a PNG, JPG or WebP
 - 出现在：定制外观 → 装饰图，画好一张装饰图之后；或者外观第一次用到卡里的场景、立绘时
 - 原因：存进外观的图由页面先缩小再存，正常不会超过 2 MB。超出或格式不对，多半是画图接口返回的不是图片，或者浏览器没能把它缩小。
-- 解决：再画一次；还是这样，换一种画图方式（「配图与朗读」里设）再试。场景和立绘本身不受影响，外观在没有这张图时显示它写好的后备样子。
+- 解决：再画一次；还是这样，换一种画图方式（「配图与声音」里设）再试。场景和立绘本身不受影响，外观在没有这张图时显示它写好的后备样子。
 
 ## 检查这张卡采用之后撤销不了 {#err-check-undo}
 
@@ -922,6 +922,21 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：创作角色卡 → 用已有的世界书
 - 原因：带给向导的资料有上限，一份最多 6 万字，连同附件一共最多 10 万字。书太长或附件太多就放不下。整理结果为空，是模型那次没有写出东西。
 - 解决：把阅读方式换成「智能阅读」，或者去掉几份附件。读到一半停下的，点「重试」会接着读，读过的不再读。
+
+## 写完提醒没有弹出来 {#err-reply-alerts}
+
+- 原文：浏览器没能显示通知，仍会在标签页标题提醒。请检查浏览器和电脑的通知设置。
+- 原文：当前地址不能发系统通知，只在标签页标题提醒。请用本机地址或 HTTPS 打开。
+- 原文：这个浏览器不支持桌面通知，只在标签页标题提醒。
+- 原文：浏览器不能保存选择，写完提醒只对本页生效。
+- 原文：浏览器已阻止通知。请在地址栏旁的网站设置里允许通知，或只看标签页标题。
+- 原文：系统已关闭应用通知。请在系统通知设置里允许通知。
+- 原文：系统已关闭「写完提醒」这个通知类别，请在系统通知设置里打开。
+- 原文：未能发送测试通知，请检查系统通知设置。
+- 原文：通知服务未连接，请重新启动应用。
+- 出现在：设置 → 更多 → 写完提醒
+- 原因：电脑浏览器受网址、网站权限和本地存储设置限制。手机上，应用通知、写完提醒和实时活动可以分开关。
+- 解决：先点「发送测试通知」。电脑上从本机打开酒馆，允许网站通知和本地存储，检查系统是否允许浏览器发通知。安卓上点「系统通知设置」，检查应用和写完提醒类别。只有进度没显示时，检查「在后台显示生成进度」和手机的实时活动设置。如果提示通知服务未连接，等当前回复写好，彻底退出应用再打开。
 
 ## 阅读位置或草稿可能没存上 {#err-reading-place-storage}
 
@@ -1098,17 +1113,17 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 ## 整理记忆没成功 {#err-memory-tidy}
 
 - 也叫：整理记忆失败、记忆簿没更新、边玩边整理失败、没有写出记忆条目
-- 原文：边玩边整理要用供应商的模型：在「配图与朗读」里选一个辅助模型，或在顶栏选一个供应商的模型
+- 原文：边玩边整理要用供应商的模型：在「配图与声音」里选一个辅助模型，或在顶栏选一个供应商的模型
 - 原文：{0} · {1} 没有写出记忆条目，下次到了间隔再试
 - 原文：还没有可以整理的剧情
 - 原文：正在整理记忆
-- 英文：Tidying memory needs a provider's model: pick a helper model under Pictures & voice, or a provider's model in the top bar
+- 英文：Tidying memory needs a provider's model: pick a helper model under Pictures & sound, or a provider's model in the top bar
 - 英文：{0} · {1} wrote no memory entries; it tries again at the next interval
 - 英文：There's no story to tidy yet
 - 英文：Already tidying memory
 - 出现在：边玩边整理之后（最新回复下的「⚠ 整理记忆没成功」，记忆簿里写着原因）；记忆簿里点「现在整理」时
 - 原因：没有能用的供应商模型；模型没按格式写出记忆条目（推理型模型可能把输出额度花在了思考上）；对话里还没有剧情；上一次整理还没完。
-- 解决：在「配图与朗读」里选一个辅助模型（不带推理的快模型最合适）；到下一个间隔会自动再试，也可以在记忆簿里点「现在整理」。
+- 解决：在「配图与声音」里选一个辅助模型（不带推理的快模型最合适）；到下一个间隔会自动再试，也可以在记忆簿里点「现在整理」。
 
 ## 剧本用不了 {#err-plot}
 
@@ -1145,14 +1160,14 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 ## 剧情向导没有回答 {#err-story-guide}
 
 - 也叫：剧情向导报错、向导没反应、问向导失败
-- 原文：剧情向导要用供应商的模型：在「配图与朗读」里选一个辅助模型，或在顶栏选一个供应商的模型
+- 原文：剧情向导要用供应商的模型：在「配图与声音」里选一个辅助模型，或在顶栏选一个供应商的模型
 - 原文：向导还在写，等它写完或先停下
 - 原文：上次还没写完服务就停了，再试一次。
-- 英文：The story guide needs a provider's model: pick a helper model under Pictures & voice, or a provider's model in the top bar
+- 英文：The story guide needs a provider's model: pick a helper model under Pictures & sound, or a provider's model in the top bar
 - 英文：The guide is still writing: wait for it or stop it first
 - 出现在：剧情向导窗口里发问、重试时
 - 原因：对话用的是订阅模型，又没有配辅助模型或别的供应商模型；上一句还没答完；回答写到一半时后台服务停了。
-- 解决：在「设置 → 配图与朗读」里选一个辅助模型，或在顶栏选一个供应商的模型；等上一句写完，或点「停止」再问；服务重启后点「重试」。
+- 解决：在「设置 → 配图与声音」里选一个辅助模型，或在顶栏选一个供应商的模型；等上一句写完，或点「停止」再问；服务重启后点「重试」。
 
 ## 剧情向导的引导改不了 {#err-story-guide-plan}
 
@@ -1237,6 +1252,42 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：插件或卡片界面自己的提示里，它调用模型、给最新的回复加版本、写记忆簿时
 - 原因：第一条：这段对话没有选供应商的模型，或者选的那个供应商已经删掉了。第二条：这个插件刚被关掉、更新或卸载，它的页面还开着。第三条：最新的回复后面刚做过压缩，剧情存档记在这条回复上，换一版会和存档对不上。第四条：你自己改过、固定过或限定了谁知道的记忆，插件不能改也不能删。
 - 解决：第一条在对话顶栏选一个供应商的模型。第二条到 设置 → 更多 → 插件 看它是不是开着，再重新打开它的页面。第三条接着写一轮，再让插件改新的那条回复。第四条是有意这样的；想让插件管这一条，就在记忆簿里取消固定或限定，你改过的只能自己接着改。
+
+## 插件问：允许它在发送前读取对话吗 {#err-prepare-ask}
+
+- 也叫：发送前准备、插件要读我的聊天、补充临时参考资料、每次都可能计费、sendPipeline
+- 原文：允许「{0} · {1}」在本页每次发送前读取{2}，并给正文模型补充临时参考资料吗？它可能自动另调模型，每次都可能计费。跳过或取消不能退回已产生的费用。拒绝仍可正常发送。
+- 英文：Allow “{0} · {1}” to read {2} before each send on this page and add temporary references for the main model? Automatic extra calls may cost money. Skipping or canceling cannot refund charges already incurred. You can still send if you decline.
+- 出现在：打开页面后第一次发送时，用着带「发送前准备」的插件或扩展（4.1.0 起）
+- 原因：不是出错。这个插件会在你每次发送前，先读你这次写的话和最近几条看得见的消息，整理一份参考资料给写正文的模型。最多读几条写在这句话里，也可能一条都不读。它有时要另调一次模型，那次单独计费，所以先问你。
+- 解决：想用就同意，不想用就点「取消」，照样能发送。
+
+资料只给这一轮用，不写进聊天记录。回答只管这一页：刷新页面、重开应用，或者把插件关掉再打开，下次发送会再问。拒绝以后，每次发送都会提示一句「没有允许，本轮不带这份资料」。不想再看到，到 设置 → 更多 → 插件 → 展开插件 → 权限… 里关掉「发送前读取最近的对话并给本轮补充资料」，或者关掉整个插件。
+
+## 发送前准备没有带上资料，或者取消了发送 {#err-prepare-skipped}
+
+- 也叫：发送前准备失败、准备超时、插件正在准备、本轮不带这份资料、点了发送却没发出去
+- 原文：{0} · {1}：{2}，本轮不带这份资料
+- 英文：{0} · {1}: {2}. Sending without this reference.
+- 原文：等待超时
+- 英文：timed out
+- 原文：准备失败
+- 英文：preparation failed
+- 原文：资料不完整或超过上限
+- 英文：reference incomplete or over the limit
+- 原文：当前模型可能保留会话，已跳过发送前准备
+- 英文：Skipped preparation because this model may retain its session.
+- 原文：正在生成，稍后再试
+- 英文：Still generating, try again shortly
+- 原文：已取消发送，请核对草稿
+- 英文：Send canceled. Check your draft.
+- 原文：分支已变化，请核对后再发送
+- 英文：The branch changed. Review your draft before sending.
+- 出现在：聊天页，点了发送以后，用着带「发送前准备」的插件或扩展时（4.1.0 起）
+- 原因：「等待超时」是插件在限定时间里没做完，一般是 30 秒，插件作者最长能设到 2 分钟。「准备失败」是插件自己出错，或者它调用的模型出错。「资料不完整或超过上限」是它给的内容断了，或者这一轮各插件的资料加起来超过 32000 字符。「当前模型可能保留会话」是这段对话的模型会自己记住发过去的内容，临时资料不适合给它。「正在生成」是上一条还在准备或生成时，快捷回复或脚本又想发送。最后两条是准备的时候你点了「取消发送」、改了文字或附件，或者换了对话、分支、模型。
+- 解决：写着「本轮不带这份资料」或「已跳过」的不用处理，你的话照常发出。最后两条是没有发出去，你写的字还在输入框里，看一遍再点发送。
+
+准备的时候，输入框上方写着「正在准备…」。不想等就点「跳过」，这一轮不带它的资料，照常发送。跳过或取消之前已经调用的模型，费用退不回来。总是超时或失败，就把这句话告诉插件作者；不想用它，在插件的「权限…」里关掉这一项。
 
 ## 模型没有返回正文、被审查拦下 {#err-no-text}
 
@@ -1478,16 +1529,16 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：The helper model couldn't label expressions ({0}); this turn goes by the narration.
 - 出现在：视觉小说模式
 - 原因：给立绘挑表情要用辅助模型读台词，这次调用失败了（括号里是原因，多是辅助模型的供应商连不上或密钥不对）。
-- 解决：这一轮表情按叙述猜，不影响剧情。经常出现的话，在 设置 → 配图与朗读 的「画面提示词」里检查辅助模型能不能用。
+- 解决：这一轮表情按叙述猜，不影响剧情。经常出现的话，在 设置 → 配图与声音 的「画面提示词」里检查辅助模型能不能用。
 
 ## 画图被拒绝：没过内容审核 {#err-image-refused}
 
 - 也叫：生图失败、画不出来、moderation、content policy、nsfw、flagged
-- 原文：{0} 拒绝画这张：多半是提示词或参考图没过它的内容审核。改掉敏感的描述再画，或者在「配图与朗读」里关掉参考图试试。（{1}）
-- 英文：{0} refused to draw this one: the prompt or reference image most likely failed its content moderation. Remove anything sensitive and draw again, or try turning off the reference image in "Pictures & voice". ({1})
+- 原文：{0} 拒绝画这张：多半是提示词或参考图没过它的内容审核。改掉敏感的描述再画，或者在「配图与声音」里关掉参考图试试。（{1}）
+- 英文：{0} refused to draw this one: the prompt or reference image most likely failed its content moderation. Remove anything sensitive and draw again, or try turning off the reference image in "Pictures & sound". ({1})
 - 出现在：配图、画头像、画人设图时
 - 原因：生图服务自己的内容审核拦下了提示词或参考图（角色头像）。gpt-image 已经用的是 OpenAI 最宽松的一档审核，Gemini 生图的安全过滤也是关的，再被拦就是服务那边关不掉的检查。
-- 解决：点「配图」后弹出的提示词确认框里，改掉敏感的描述再画；或者在 设置 → 配图与朗读 的「画图方式」里关掉参考图再画；也可以换一种画图方式。
+- 解决：点「配图」后弹出的提示词确认框里，改掉敏感的描述再画；或者在 设置 → 配图与声音 的「画图方式」里关掉参考图再画；也可以换一种画图方式。
 
 ## Gemini 画图或朗读返回 404 {#err-gemini-404}
 
@@ -1497,7 +1548,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：(a wrong model name, or "{0}" isn't Google's address{1})
 - 出现在：用 Gemini 画图、Gemini 朗读时，跟在供应商的报错后面
 - 原因：Gemini 的画图和朗读只能走 Google 自己的接口：模型名写错，或者选的供应商不是用「Gemini API」或「Gemini Agent Platform」模板建的（普通中转站多半没有这个接口）。
-- 解决：在 设置 → 配图与朗读 里，给 Gemini 画图或朗读选用「Gemini API」或「Gemini Agent Platform」模板建的供应商，模型名从下拉提示里选。
+- 解决：在 设置 → 配图与声音 里，给 Gemini 画图或朗读选用「Gemini API」或「Gemini Agent Platform」模板建的供应商，模型名从下拉提示里选。
 
 ## 连不上 ComfyUI {#err-comfy-unreachable}
 
@@ -1558,13 +1609,13 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：生图接口地址里不要带账号密码，密钥填在 API Key 里
 - 原文：生图接口的 API Key 格式不对：只能是一串不带空格的字母、数字和符号
 - 原文：先填生图接口的地址，再填它的 API Key
-- 原文：还没填生图接口的地址：在「配图与朗读」里填
+- 原文：还没填生图接口的地址：在「配图与声音」里填
 - 原文：选了手动填地址，还没填接口地址
 - 英文：The image API address must start with http:// or https:// and go up to /v1
 - 英文：Leave the account and password out of the image API address; put the key in API Key
 - 英文：The image API key doesn't look right: it should be one run of letters, digits and symbols without spaces
 - 英文：Enter the image API address first, then its API key
-- 英文：No image API address yet: enter one in Pictures & voice
+- 英文：No image API address yet: enter one in Pictures & sound
 - 英文：You chose to enter the address by hand but have not entered it
 - 出现在：保存配图设置、点「获取」、画图时（画图方式选了 OpenAI 兼容图片接口，供应商选了「手动填地址和 Key」）
 - 原因：接口地址空着或不是网址，或者 Key 里带了空格、换行等。
@@ -1574,13 +1625,13 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 也叫：NAI、Anlas、Opus、pst 令牌
 - 原文：NovelAI 令牌格式不对：在 NovelAI 网页「设置 → Account → Get Persistent API Token」复制（pst- 开头）
-- 原文：NovelAI 不认这个令牌：在 NovelAI 网页重新生成持久令牌，再到「配图与朗读」里粘贴。（{0}）
+- 原文：NovelAI 不认这个令牌：在 NovelAI 网页重新生成持久令牌，再到「配图与声音」里粘贴。（{0}）
 - 原文：NovelAI 要求付费：订阅没生效，或者这张超出了 Opus 的免费范围而 Anlas 不够。（{0}）
 - 原文：NovelAI 一个账号同时只画一张，上一张还没画完，稍等再画。
 - 原文：NovelAI 读不了一起发去的人设图或立绘：把那张图重新上传一次（会存成 PNG）再画。（{0}）
 - 原文：（已过期）
 - 英文：The NovelAI token doesn't look right: copy it from "Settings → Account → Get Persistent API Token" on the NovelAI website (it starts with pst-)
-- 英文：NovelAI didn't accept this token: generate a new persistent token on the NovelAI website and paste it in "Pictures & voice". ({0})
+- 英文：NovelAI didn't accept this token: generate a new persistent token on the NovelAI website and paste it in "Pictures & sound". ({0})
 - 英文：NovelAI asks for payment: your subscription isn't active, or this picture is outside Opus's free range and you don't have enough Anlas. ({0})
 - 英文：NovelAI draws only one picture at a time per account, and the last one isn't done yet. Wait a moment and try again.
 - 英文：NovelAI couldn't read the reference image or sprite sent along: upload that picture again (it is saved as a PNG), then draw. ({0})
@@ -1592,15 +1643,15 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 ## NovelAI 中转站不认 Key 或要求付费 {#err-novelai-relay}
 
 - 也叫：NAI 中转、第三方中转、中转站 Key、积分不够、402、401
-- 原文：中转站不认这个 Key：检查「配图与朗读 → 画图方式」里填的 Key 和接口地址。（{0}）
+- 原文：中转站不认这个 Key：检查「配图与声音 → 画图方式」里填的 Key 和接口地址。（{0}）
 - 原文：中转站要求付费：{0}
-- 英文：The relay doesn't accept this key: check the key and address under Pictures & voice → Image backend. ({0})
+- 英文：The relay doesn't accept this key: check the key and address under Pictures & sound → Image backend. ({0})
 - 英文：The relay asks for payment: {0}
 - 出现在：NovelAI 的「连到」选了「第三方中转」，画图或点「检查」时
 - 原因：括号里和冒号后面是中转站自己的原话。不认 Key：Key 填错、过期，或者 Key 不是这个地址的。要求付费：中转站的积分或额度不够，或者这张超出了它免费的范围（很多中转按 1MP、28 步、带不带参考图算）。
 - 解决：Key 的问题到中转站重新复制 Key，填进「中转站的 Key」再保存。付费问题照中转站说的办：充值，或者在「尺寸」里选「都在 1MP 以内」，关掉照人设图画。
 
-## 配图与朗读的设置保存不了 {#err-media-settings}
+## 配图与声音的设置保存不了 {#err-media-settings}
 
 - 原文：{0}地址不对
 - 原文：模型名不对：{0}
@@ -1627,7 +1678,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：Third-party relay chosen, but no relay address yet
 - 英文：Everything else is saved. Only this one is not: {0}
 - 英文：Everything else is saved; {0} are not: {1}
-- 出现在：设置 → 配图与朗读、语音输入里保存，或者画图前选模型时
+- 出现在：设置 → 配图与声音、语音输入里保存，或者画图前选模型时
 - 原因：填的地址或名字格式不对：地址要以 http:// 或 https:// 开头、中间不能有空格；模型名只能有字母、数字和 . _ - : / @ + 这些符号，不能有空格和中文。「ComfyUI地址不对」「SD WebUI地址不对」「本地语音桥接地址不对」都是这一类。3.1.0 和更早的版本里，一栏不对整页都存不了，哪怕它在别的页、看不见：改朗读设置却报「生图接口地址」，多半是浏览器把保存过的用户名和密码自动填进了配图的「接口地址」和「API Key」；这时窗口常常一打开就显示「有改动还没保存」，而且只有存过密码的那个浏览器（比如客户端用的 Edge）会这样。
 - 解决：3.1.0 以后的版本，其他设置照常保存，窗口会跳到没存的那一栏并写明原因，改好再点一次「保存」。3.1.0 和更早的版本报「生图接口地址」时，到「配图 → 画图方式」选「OpenAI 兼容图片接口」，「供应商」选「手动填地址和 Key」，把「接口地址」和「API Key」清空，再换回原来的选择保存；也可以在浏览器的密码管理里删掉为 127.0.0.1 保存的密码。其他的照括号里的例子改。模型名最好从下拉提示里选，或者点「读取模型」「从接口获取」让它填。自定义尺寸写成 832x1216 这样，每边 256 到 4096。NovelAI 选了「第三方中转」就要填「中转站地址」，不用中转就把「连到」改回「NovelAI 官方」。
 
@@ -1715,17 +1766,17 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 也叫：没声音、读不出来、浏览器音色
 - 平台：安卓、手机浏览器、Windows、Mac
-- 原文：这个浏览器不能朗读：换 Edge 或 Chrome 打开，或者在「配图与朗读 → 朗读来源」里设一个本地语音桥接或云端服务
+- 原文：这个浏览器不能朗读：换 Edge 或 Chrome 打开，或者在「配图与声音 → 朗读来源」里设一个本地语音桥接或云端服务
 - 原文：这个浏览器不能朗读：设一个云端服务或本地语音桥接，或者换 Edge / Chrome 打开。
 - 原文：这个浏览器不能朗读
 - 原文：浏览器朗读出错：{0}
-- 英文：This browser can't read aloud: open the app in Edge or Chrome, or set up a local voice bridge or a cloud service in "Pictures & voice → Voice sources"
+- 英文：This browser can't read aloud: open the app in Edge or Chrome, or set up a local voice bridge or a cloud service in "Pictures & sound → Voice sources"
 - 英文：This browser can't read aloud: set up a cloud service or a local voice bridge, or open this in Edge / Chrome.
 - 英文：This browser can't read aloud
 - 英文：Browser speech error: {0}
 - 出现在：点朗读、试听时
 - 原因：选的是浏览器自带的音色，但这个浏览器（或安卓应用里的系统网页组件）没有朗读功能，或者朗读时出错。安卓版里一般没有浏览器音色。
-- 解决：在 设置 → 配图与朗读 的「朗读来源」里设一个云端服务（Fish Audio、MiniMax、MOSS、通义千问、Gemini 或供应商的朗读接口）；电脑上可以换 Edge 或 Chrome 打开。
+- 解决：在 设置 → 配图与声音 的「朗读来源」里设一个云端服务（Fish Audio、MiniMax、MOSS、通义千问、Gemini 或供应商的朗读接口）；电脑上可以换 Edge 或 Chrome 打开。
 
 ## 朗读失败、试听失败 {#err-tts-failed}
 
@@ -1746,13 +1797,13 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 也叫：Qwen TTS、阿里云百炼、InvalidParameter、音色不属于这个模型
 - 原文：（模型名不对，或者音色不属于这个模型：换了模型要换成它自己的音色，qwen-audio-3.1 的系统音色以 _v3.1 结尾）
 - 原文：（「{0}」不是阿里云百炼的地址：要选用「通义千问」模板建的供应商）
-- 原文：还没选通义千问朗读用的供应商：在「配图与朗读 → 朗读来源」里选用「通义千问」模板建的那个
+- 原文：还没选通义千问朗读用的供应商：在「配图与声音 → 朗读来源」里选用「通义千问」模板建的那个
 - 英文：(the model name is wrong, or the voice does not belong to this model: qwen-audio-3.1's system voices end in _v3.1)
 - 英文：("{0}" is not an Alibaba Cloud Bailian address: pick the provider made from the "Qwen" template)
-- 英文：No provider for Qwen speech yet: in Pictures & voice → Voice sources, pick the one made from the "Qwen" template
+- 英文：No provider for Qwen speech yet: in Pictures & sound → Voice sources, pick the one made from the "Qwen" template
 - 出现在：用通义千问的音色朗读、试听时
 - 原因：百炼的每个模型只认自己的一组音色，3.0 的音色（比如 longanhuan_v3.6）配 3.1 的模型会被拒；或者选的供应商不是百炼的地址；或者还没选供应商。
-- 解决：在 设置 → 配图与朗读 → 朗读来源 → 通义千问 里，选「通义千问」模板建的供应商，音色写这个模型的音色列表里的 voice 参数（留空用 4 个系统音色）。
+- 解决：在 设置 → 配图与声音 → 朗读来源 → 通义千问 里，选「通义千问」模板建的供应商，音色写这个模型的音色列表里的 voice 参数（留空用 4 个系统音色）。
 
 ## 云端朗读服务报错 {#err-cloud-voice}
 
@@ -1835,7 +1886,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：{0} can't be reached: {1}
 - 英文：The local voice bridge ({0}) isn't running
 - 英文：Can't connect
-- 出现在：设置 → 配图与朗读 的「朗读来源」→ 本地语音桥接（标题旁显示「连不上」）
+- 出现在：设置 → 配图与声音 的「朗读来源」→ 本地语音桥接（标题旁显示「连不上」）
 - 原因：「桥接地址」填的服务没开，或者借另一台电脑上的酒馆朗读时，那台电脑没开、不在同一个 Wi-Fi，或者链接里的口令不对。提示里说的「局域网访问」就是现在的「手机访问」。
 - 解决：借电脑朗读：在电脑上打开 设置 → 连接 → 手机访问，把显示的链接整条（带 # 后面的口令）复制，粘贴到手机上的「桥接地址」；确认电脑开着酒馆、两边在同一个 Wi-Fi。用不上这个功能的话，把「桥接地址」清空。
 
@@ -1850,7 +1901,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：The browser's speech recognition failed: {0}
 - 出现在：点输入框旁的麦克风说话时
 - 原因：选的是浏览器自带的语音识别，它要把录音发给 Google（Chrome）或微软（Edge）。在国内 Chrome 的识别服务通常连不上。
-- 解决：在 设置 → 配图与朗读 → 语音输入 里改用供应商的转写接口或本地 whisper 服务；或者电脑上换 Edge。
+- 解决：在 设置 → 配图与声音 → 语音输入 里改用供应商的转写接口或本地 whisper 服务；或者电脑上换 Edge。
 
 ## 网页不能用麦克风（要 https） {#err-dictation-https}
 
@@ -2065,17 +2116,19 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 ## 重启更新没成功 {#err-update-restart}
 
 - 平台：Windows
+- 原文：正在安装或卸载附加包，等它做完再重启
 - 原文：重启没能开始：{0}
 - 原文：缺少 bin/update-apply.mjs
 - 原文：更新没成功：{0}
 - 原文：服务没有回应：从桌面图标重新打开 CicaTavern
+- 英文：An add-on is being installed or removed. Restart once it's done
 - 英文：Couldn't start the restart: {0}
 - 英文：bin/update-apply.mjs is missing
 - 英文：Update failed: {0}
 - 英文：The service isn't responding: reopen CicaTavern from its desktop icon
 - 出现在：点「重启并更新」「回到上一版」之后
 - 原因：切换版本的程序没能启动（程序文件夹不完整，常见于被杀毒软件删了文件），或者新版本没能启动。新版本起不来时会自动回到原来的版本。
-- 解决：从桌面图标重新打开 CicaTavern 看现在是哪个版本；还不行就到发布页手动下载新版本解压运行。
+- 解决：说正在安装或卸载附加包的，等它做完再点一次。别的情况，从桌面图标重新打开 CicaTavern 看现在是哪个版本；还不行就到发布页手动下载新版本解压运行。
 
 ## 安卓更新下载没成功 {#err-update-android}
 
@@ -2156,23 +2209,45 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 2. 更新后把 CicaTavern 从后台划掉，重新打开。
 3. 还是不行，请记录手机系统版本和页面报错。若显示缺少某个文件，见「看得到界面但角色卡空白，设置也打不开」。
 
+## 打开后只有输入框，角色卡和对话都不出来 {#err-start-wait}
+
+- 也叫：启动卡住、空白、黑屏、只有输入框、一直不出来、切回来就卡住
+- 原文：还在读取角色卡和对话，比平时久
+- 原文：再等一会儿，或者重新载入。对话和设置都不会丢。
+- 英文：Still reading your cards and chats, longer than usual
+- 英文：Wait a little longer, or reload. Your chats and settings are safe.
+- 出现在：刚打开应用，或者打开到一半切去别的应用再回来时，手机上更容易遇到
+- 原因：启动时要读的内容有一份没有回音，多半是手机把应用暂停了一会儿。4.0.1 及以前页面会一直空等，什么也不说。
+- 解决：4.1.0 起会自己再读几次，iPhone 和 iPad 上切回来还没动静会自动重新载入。等了 25 秒左右还不行就显示上面的提示，点「重新载入」。更早的版本，从后台划掉应用再打开，对话和设置都不会丢。
+
+## 页面没有加载完整（iPhone、iPad） {#err-page-incomplete}
+
+- 也叫：切回来打不开、页面加载不完整、只有一行字、要划掉后台、反复重新载入
+- 原文：页面没有加载完整。从后台划掉 CicaTavern 再打开，对话和设置都不会丢。
+- 出现在：iPhone、iPad 上切到别的应用一会儿再回来时
+- 平台：iPhone、iPad
+- 原因：页面被系统收走后重新载入，连着几次都没载入完。4.0.1 及以前，手机忙、脚本读得慢一点也会被当成没载入完，更容易出现；4.1.0 起只要还在读就会等。
+- 解决：从后台划掉应用再打开，对话和设置都不会丢。更新到 4.1.0。还是常出现，请把「设置 → 更多 → 错误日志」里的「页面载入记录」发来。
+
 ## 打开对话时整个页面没反应 {#err-chat-froze}
 
 - 也叫：卡死、点什么都没反应、界面不动、打开就卡住、重启也没用
 - 原文：之前打开「{0}」时页面没有反应，正在检查原因…
 - 原文：正则「{0}」在这段对话上跑不完，卡住了页面，这台设备上显示时先跳过它。可以在 设置 → 写作 → 正则 里关掉或修改。
-- 原文：之前打开「{0}」时页面没有反应，这次没有自动打开它。可能是这张卡的界面脚本卡住了：可以先导出或删掉这段对话，或者再试一次。
+- 原文：之前打开「{0}」时页面没有反应，可能是这张卡的界面脚本卡住了。这次没有自动打开它，其他卡和对话照常能用。
 - 英文：The page stopped responding when "{0}" was opened before. Checking why…
 - 英文：The regex "{0}" never finishes on this chat and froze the page, so this device skips it when showing the chat. You can turn it off or change it in Settings → Writing → Regex.
-- 英文：The page stopped responding when "{0}" was opened before, so it wasn't opened this time. A script in the card's interface may be stuck: you can export or delete this chat first, or try again.
+- 英文：The page stopped responding when "{0}" was opened before; a script in the card's interface may be stuck. It wasn't opened this time. Your other cards and chats work as usual.
+- 原文：打开「{0}」后页面接连崩溃，可能是这张卡的界面太占内存。这次没有自动打开它，其他卡和对话照常能用。
+- 英文：The page crashed again and again after "{0}" was opened; the card's interface may use too much memory. It wasn't opened this time. Your other cards and chats work as usual.
 - 出现在：上次打开某段对话时页面卡死、被强行关掉之后，再次打开应用时
 - 原因：角色卡或预设的显示正则在这段对话的文字上一直算不完，或者角色卡界面里的脚本陷入死循环。页面在这时停住，点什么都没反应；而应用每次启动都会打开最近的对话，所以重启后还是卡住。手机和平板上更容易遇到：应用里的网页视图让卡片界面和页面共用一个线程。
-- 解决：更新到最新版再打开应用，卡住的那段对话不会再自动打开，应用会自己找原因，见下面。
+- 解决：更新到最新版再打开应用，卡住的那段对话不会再自动打开，应用会自己找原因，见下面。iPhone、iPad 和 Mac 上，4.0.1 及以前有些卡的显示正则算得特别慢（开头是 `(?<=` 的那种），4.1.0 起不慢了；还没更新的，在「设置 → 写作 → 正则」里先关掉它们。
 
 卡住的那段对话下次启动时不会自动打开，应用会先在后台逐条试这段对话的显示正则：
 
 1. 找到跑不完的正则：这台设备显示时跳过它，然后照常打开对话。之后可以在「设置 → 写作 → 正则」里关掉或修改它，改过的正则会重新启用。
-2. 正则都没问题：多半是卡片界面的脚本卡住了。这段对话先不打开，其他卡和对话照常能用。可以先导出或删掉它，也可以点「仍然打开」再试。
+2. 正则都没问题：多半是卡片界面的脚本卡住了。这段对话先不打开，其他卡和对话照常能用。想再试就点「仍然打开」，也可以在对话列表里点它；不想要了再导出或删掉。
 3. 卡住和找到的正则都记在「设置 → 更多 → 错误日志」里，反馈问题时附上日志和卡，方便查原因。
 
 ## 错误日志复制不了 {#err-error-log-copy}
@@ -2205,7 +2280,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 原文：文件太长，只读入了前 {0} 个字，保存后生效
 - 英文：The file is too long; only its first {0} characters were read. Takes effect when you save
-- 出现在：设置 → 配图与朗读 的「画面提示词」里「从文件读入」
+- 出现在：设置 → 配图与声音 的「画面提示词」里「从文件读入」
 - 原因：读入的生图规则文件超过了这一栏的长度上限，后面的部分没读进来。
 - 解决：把文件里用不上的部分删掉再读入，或者读入后手动精简。
 
@@ -2218,6 +2293,38 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：导出角色卡 →「带上图片和设置…」点导出时；「导入角色卡」选了一个 zip 时
 - 原因：一张卡连图片一起的压缩包最多 500MB。导出时勾选的图片加起来超过了，或者导入的 zip 超过了。
 - 解决：导出时去掉几项（场景图和立绘最占地方）再导出；导入的 zip 太大时，请对方少勾几项重新导出。
+
+## 卡的附带文件加不上或装不了 {#err-card-file}
+
+- 原文：附带文件的名字不能用：{0}
+- 原文：附带文件「{0}」太大：每个最多 {1} MB
+- 原文：附带文件合计太大：一张卡最多 {0} MB
+- 原文：附带文件太多：最多 {0} 个
+- 原文：附带文件「{0}」读不出来，包可能坏了
+- 原文：这个卡包写着带附带文件，清单里却没有写清是哪些。别人给的包，请告诉作者；自己做的，在清单的 files 里写上「名字: 文件名」，或者从 parts 里去掉 files
+- 原文：包里没有附带文件「{0}」（files/{1}）
+- 原文：太大了，每个最多 {0}
+- 英文：This name can't be used for an attached file: {0}
+- 英文：The attached file “{0}” is too big: at most {1} MB each
+- 英文：The attached files are too big together: at most {0} MB for a card
+- 英文：Too many attached files: at most {0}
+- 英文：The attached file “{0}” can't be read. The pack may be damaged.
+- 英文：This card pack says it has attached files, but its manifest doesn't say which. If someone gave it to you, tell its author; if it's yours, list them under files as “name: file name”, or take files out of parts
+- 英文：The pack is missing its attached file “{0}” (files/{1})
+- 英文：Too big: at most {0} each
+- 出现在：左栏 → 卡片「⋯」→ 卡的文件… 里添加或改名时；导入带附带文件的卡包时
+- 原因：附带文件（模型、动作、声音这类）每个最多 64 MB，一张卡最多 200 个、合计 256 MB。名字最多 80 个字，不能有 \ : * ? " < > | 这些符号，也不能以空格开头或结尾。导入时缺了文件或文件坏了，整个包都不装，原有的卡不变。
+- 解决：自己做的卡，把模型的贴图缩小或减面、声音转成 MP3 再加，用不上的先删掉，名字里的符号去掉。别人给的卡包报错，重新下载一次；还是不行就把这句话发给作者，请对方重新打包。
+
+## 附带文件不能投到工坊 {#err-card-file-workshop}
+
+- 原文：附带文件暂时不能投到工坊：去掉这一项再发，或者把文件包直接发给对方
+- 原文：这张卡的附带文件（模型、声音等）还不能投到工坊，这次不会带上。
+- 英文：Attached files can't go to the workshop yet: leave them out, or send the pack to people directly
+- 英文：This card's attached files (models, sounds and so on) can't go to the workshop yet and won't be included.
+- 出现在：把带附带文件的卡发布到创意工坊时
+- 原因：工坊现在不收附带文件，审核时还看不了里面的内容。卡本身和图片照常能投。
+- 解决：卡离了这些文件就玩不了的话，先别投工坊，用「导出角色卡 → 带上图片和设置…」勾上「附带文件」，把压缩包直接发给别人。
 
 ## 压缩包读不出来 {#err-zip-unreadable}
 
@@ -2457,8 +2564,8 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：Chapter {0} failed: {1}. Trying again shortly.
 - 原文：模型没有按格式回答
 - 英文：The model didn't answer in the right format
-- 原文：还没有能整理章节的模型：在「设置 → 模型」或「配图与朗读」的辅助模型里选一个供应商的模型
-- 英文：No model to prepare chapters with: pick a provider's model in Settings → Models, or as the helper model in Pictures & voice
+- 原文：还没有能整理章节的模型：在「设置 → 模型」或「配图与声音」的辅助模型里选一个供应商的模型
+- 英文：No model to prepare chapters with: pick a provider's model in Settings → Models, or as the helper model in Pictures & sound
 - 出现在：「读小说」整理章节时，视觉小说的「目录」里
 - 原因：整理章节要发给模型：供应商限流、断线、暂时不可用时会等一会儿自动再试（每章最多 3 次）；模型回的不是要的格式也会再问一次；都不成，这一章在目录里标「没整理成」。没设默认模型也没设辅助模型时整理不了。
 - 解决：在「目录」里点那一章的「再试」，或在「整理设置」里换一个模型再试。没整理成的章照样能读，只是说话人靠程序认。没有模型时，先在「设置 → 模型」里添加供应商、选默认模型。
@@ -2479,8 +2586,8 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 原文：没能按你的角色定开局（{0}），先用卡上的。游戏菜单「角色」里可以再试
 - 英文：Couldn't set your start from your character ({0}), so the card's start is used. You can try again in Game menu → Character
-- 原文：按角色定开局要用供应商的模型：在顶栏选一个，或在「配图与朗读」里选一个辅助模型
-- 英文：Setting your start from your character needs a provider's model: pick one in the top bar, or pick a helper model under Pictures & voice.
+- 原文：按角色定开局要用供应商的模型：在顶栏选一个，或在「配图与声音」里选一个辅助模型
+- 英文：Setting your start from your character needs a provider's model: pick one in the top bar, or pick a helper model under Pictures & sound.
 - 出现在：卡的「开局数值」是「按我的角色定」，开新对话之后
 - 原因：括号里是具体原因。常见的是没有可用的供应商模型（用的是订阅、又没选辅助模型）、供应商连不上，或者模型的回答不是要的格式（「辅助模型的回答读不出来，再试一次」）。
 - 解决：这时故事按卡上设的开局走，什么都没坏。修好模型以后，打开 游戏菜单 → 角色，在最下面的「开局」点「按我的角色定」再试一次；第一场战斗之前都能改。
@@ -2503,8 +2610,8 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 ## 不能照着图改，做不了眨眼 {#err-live-eyes-edit}
 
-- 原文：这种画图方式不能照着图改，做不了眨眼；在「配图与朗读」里换一个能改图的（OpenAI 兼容、Gemini、带参考图的 ComfyUI 工作流）
-- 英文：this drawing method can't edit a picture, so it can't make blinking; in Pictures & voice pick one that can (OpenAI-compatible, Gemini, a ComfyUI workflow with a reference picture)
+- 原文：这种画图方式不能照着图改，做不了眨眼；在「配图与声音」里换一个能改图的（OpenAI 兼容、Gemini、带参考图的 ComfyUI 工作流）
+- 英文：this drawing method can't edit a picture, so it can't make blinking; in Pictures & sound pick one that can (OpenAI-compatible, Gemini, a ComfyUI workflow with a reference picture)
 - 原文：{0} 不能照着图改，换一个能改图的模型或画图方式
 - 英文：{0} can't edit a picture; pick a model or drawing method that can
 - 原文：现在的画图方式（{0}）不能照着图改眼睛，所以「生成」只做呼吸、轻摆和立体感。要眨眼，二选一：
@@ -2696,10 +2803,12 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 ## 第三方登录的确认码不对 {#err-workshop-login-code}
 
 - 也叫：Discord 登录不上、GitHub 登录不上、确认码、登录码
+- 原文：这次登录已失效，请再点一次按钮。
+- 英文：This sign-in has expired. Press the button again.
 - 原文：确认码不对：照登录网页上显示的 6 位码再填一次
 - 英文：That code is wrong: type the 6 characters the sign-in page shows
-- 出现在：工坊登录框里用 Discord 或 GitHub 登录、填确认码时
-- 原因：确认码是登录网页上显示的 6 位字母和数字，填错 5 次这次登录就作废。注销后可以马上重新注册；之前的封禁和禁言会带回来。
+- 出现在：工坊登录框里用 Discord 或 GitHub 登录、等待网页确认或填确认码时
+- 原因：工坊拒绝了这次登录，或等待网页确认超过了 10 分钟。确认码是登录网页上显示的 6 位字母和数字，填错 5 次这次登录就作废。注销后可以马上重新注册；之前的封禁和禁言会带回来。
 - 解决：照网页上显示的码再填（大小写都行）；作废了就重新点「用 Discord 登录」或「用 GitHub 登录」。如果你没在 CicaTavern 里点过登录，却有人让你打开登录链接、把网页上的码告诉他，那是想登录你的账号，别给。
 
 ## 邮箱验证码登录不上 {#err-workshop-login-email}
@@ -2956,7 +3065,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：第一条：上传的底图存成这张卡的场景时没成功（后台服务没响应、磁盘满了、这张卡的场景已经有 200 个），冒号后面是具体原因。第二条：选的场景图文件读不出来，多半是文件被删了或坏了。第三、四条：没读到这张卡的场景图清单，多半是后台服务没响应。第五条：粘贴的这几行地名超过 40 字，或者片区超过 16 字。
 - 解决：
   1. 摆好的地点和位置都还在，不用重来。第一条按冒号后面的原因处理后再点「应用」；暂时不要图就在「底图…」里选「不用图」。
-  2. 第二条：在「底图…」里换一张，或者去「配图与朗读 → 场景」重新画、重新上传那张，回来点「重新读取」。
+  2. 第二条：在「底图…」里换一张，或者去「配图与声音 → 场景」重新画、重新上传那张，回来点「重新读取」。
   3. 第三、四条：点「重新读取」。还是不行，关掉应用等一分钟再打开。
   4. 第五条：这几行留在框里，改短后再点「放进地图」。
 
@@ -3245,6 +3354,49 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：把 .cicaext 拖进窗口，在 设置 → 更多 → 扩展 里安装、更新，或者从工坊安装、更新扩展时
 - 原因：文件不是扩展、没传完整，或者要更新版本的应用；iPhone 版不能装扩展。第三方源没有人替你审核，那里的扩展不能从工坊装。「没能存下现在的样子」是装之前的快照没存成，多半是磁盘空间不够。
 - 解决：文件的问题找作者要一份完整的；要更新版本的先更新应用；快照没存成就腾出磁盘空间再装，也可以点「仍然安装」，但以后不能退回到装它之前。
+
+## 官方附加包装不上或用不了 {#err-addon}
+
+- 也叫：.cicaaddon 装不上、补丁装不上、附加包没能启动、附加包停用了
+- 原文：这个附加包不是 CicaTavern 官方发布的，或者文件被改过，不能安装。到官方发布页重新下载。
+- 英文：This add-on wasn't published by CicaTavern, or the file was changed, so it can't be installed. Download it again from the official releases page.
+- 原文：这不是官方附加包的文件，或者没有下载完整
+- 英文：This isn't an official add-on file, or it didn't download completely
+- 原文：这个附加包要更新版本的 CicaTavern，先更新应用
+- 英文：This add-on needs a newer CicaTavern. Update the app first
+- 原文：这个附加包是给旧版 CicaTavern 做的，到官方发布页下载新的
+- 英文：This add-on was made for an older CicaTavern. Download the new one from the official releases page
+- 原文：这个附加包不能在这台电脑的系统上用
+- 英文：This add-on doesn't work on this computer's system
+- 原文：「{0}」是官方附加包，只有电脑上的 CicaTavern 能装
+- 英文："{0}" is an official add-on. Only CicaTavern on a computer can install it
+- 原文：附加包只能在运行 CicaTavern 的电脑上安装和改动
+- 英文：Add-ons can only be installed or changed on the computer running CicaTavern
+- 原文：附加包「{0}」和供应商「{1}」用了同一个编号「{2}」，请在「模型供应商」里给供应商换个名字重新添加，再删除原来的供应商
+- 英文：The add-on "{0}" and the provider "{1}" share the ID "{2}". In "Model providers", add the provider again under a different name, then delete the original provider
+- 原文：卸载了附加包「{0}」，但它用的程序里还有 {1} 个会话没能删除。
+- 英文：Uninstalled the add-on "{0}", but {1} of its sessions couldn't be deleted from the program it uses.
+- 原文：附加包「{0}」停用了：到 设置 → 更多 → 官方附加包 里打开它，或者换一个模型
+- 英文：The add-on "{0}" is off: turn it on in Settings → More → Official add-ons, or pick another model
+- 原文：附加包「{0}」已经卸载，换一个模型再试
+- 英文：The add-on "{0}" was uninstalled. Pick another model and try again
+- 原文：附加包「{0}」现在用不了：{1}
+- 英文：The add-on "{0}" can't be used now: {1}
+- 原文：没能启动：{0}
+- 英文：It couldn't start: {0}
+- 原文：新的这一版没能启动，还用原来的：{0}
+- 英文：This new version couldn't start, so the one you had is still in use: {0}
+- 原文：你自己添加的一个供应商占用了它的编号「{0}」，先在「模型供应商」里删掉那个，再点「重新检查」
+- 英文：A provider you added uses its id "{0}". Delete that one in "Model providers", then press "Check again"
+- 原文：附加包的文件不见了，重新安装一次
+- 英文：The add-on's file is gone. Install it again
+- 原文：附加包的文件不对，重新安装一次
+- 英文：The add-on's file isn't the right one. Install it again
+- 原文：正在写回复，等它写完再改附加包
+- 英文：A reply is being written. Change add-ons once it's done
+- 出现在：把 .cicaaddon 拖进窗口，或在 设置 → 更多 → 官方附加包 里安装、开关、卸载时；对话选的是附加包的模型，它却没开着时（4.1.0 起）
+- 原因：文件不是从官方发布页下载的、没下完整，或者和你的应用版本、系统对不上；附加包停用、卸载了，或者它要用的程序没准备好。
+- 解决：到官方发布页重新下载，和应用版本对不上的按提示更新应用或附加包。对话用不了它的模型时，打开 设置 → 更多 → 官方附加包，照它下面写的补好，点「重新检查」；不想用了就在对话里换一个模型。编号和供应商相同时，只改供应商的显示名没有用：用新名字另加一个，能用了再删掉旧的，回到附加包点「重新检查」。卸载后还有会话没删掉的，到附加包用的那个程序里自己删。
 
 ## 插件的后台任务连不上网 {#err-plugin-background-net}
 

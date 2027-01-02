@@ -275,7 +275,7 @@ async function fakeMirror(t, github, key) {
  * @param noticeSeen - the 隐私与网络 notice already confirmed (the daily check
  *   waits for it in the public builds); false for a first start.
  */
-async function tavern(t, { version = '1.0.0', feed, edition = 'release', update = {}, root: givenRoot, noticeSeen = true } = {}) {
+async function tavern(t, { version = '1.0.0', feed, edition = 'release', update = {}, addons, root: givenRoot, noticeSeen = true } = {}) {
   const base = await scratch(t)
   const root = givenRoot ?? (await makeInstall(path.join(base, packageFolder(version)), version))
   const dataRoot = path.join(base, 'data')
@@ -285,6 +285,7 @@ async function tavern(t, { version = '1.0.0', feed, edition = 'release', update 
     dataRoot,
     proxy: 'off',
     edition,
+    addons,
     onShutdown: () => { shutdowns++ },
     // The Windows package's updater, whatever this machine is (featuresOf('release') is 'mac' on macOS).
     update: { features: featuresOf(edition, update.platform ?? 'win32'), root, feed, platform: 'win32', check: async () => 'v24.22.0', spawnSwitch: async args => { switches.push(args) }, ...update },
@@ -977,6 +978,34 @@ test('update: no restart while a turn is being written', async t => {
   await assert.rejects(updater.apply(), /正在生成/)
   busy = false
   await updater.apply()
+  assert.equal(switches.length, 1)
+})
+
+test('update: restarting waits for an add-on being installed', async t => {
+  const { ADDON_API, packAddon } = await import('../server/addon-format.mjs')
+  const key = testKey()
+  const words = { name: 'Echo', about: '', notice: [] }
+  const data = packAddon({
+    schema: 1, id: 'echo', provider: 'echo', release: '1.0.0', api: ADDON_API, platforms: [process.platform], words: { zh: words, en: words },
+    main: 'index.mjs', files: { 'index.mjs': "export const createBackend = () => ({ api: 'echo', providers: () => [], complete() {} })" },
+  }, key.pem).toString('base64')
+  let entered, finish
+  const started = new Promise(resolve => { entered = resolve })
+  const hold = new Promise(resolve => { finish = resolve })
+  const { call, base, root, switches } = await tavern(t, { addons: { publicKey: key.publicKey, taken: async () => { entered(); await hold; return false } } })
+  const target = await makeInstall(path.join(base, packageFolder('1.1.0')), '1.1.0')
+  await mkdir(path.join(root, 'update'), { recursive: true })
+  await writeFile(path.join(root, 'update', 'state.json'), JSON.stringify({ staged: { version: '1.1.0', path: target } }))
+  const apply = () => call('/api/update/apply', { method: 'POST', body: {} })
+  const installing = call('/api/addons', { method: 'POST', body: { data } })
+  await Promise.race([started, installing])
+  const blocked = await apply()
+  finish()
+  assert.equal((await installing).status, 200)
+  assert.equal(blocked.status, 409)
+  assert.match(blocked.body.error, /正在安装或卸载附加包/)
+  assert.equal(switches.length, 0)
+  assert.equal((await apply()).status, 200)
   assert.equal(switches.length, 1)
 })
 

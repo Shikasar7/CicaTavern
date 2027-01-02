@@ -1044,7 +1044,7 @@ test('a fight\'s foes and chance, and a skill set for the card', () => {
 
 test('a card\'s music: uploaded, listed, played in pieces, and gone with the delete', async t => {
   const { call, card, base } = await tavern(t, [])
-  assert.deepEqual((await call(`/api/cards/${card.id}/music`)).body, { tracks: [] })
+  assert.deepEqual((await call(`/api/cards/${card.id}/music`)).body, { tracks: [], shared: [] })
   const bytes = Buffer.from('ID3 not really a song, but bytes all the same')
   const refused = await call(`/api/cards/${card.id}/music`, { name: '歌', data: 'data:text/plain;base64,aGk=' })
   assert.equal(refused.status, 400)
@@ -1064,7 +1064,7 @@ test('a card\'s music: uploaded, listed, played in pieces, and gone with the del
   assert.equal((await call(`/api/cards/${card.id}/music/${track.id}`, { use: '茶馆' }, 'PUT')).body.use, '茶馆')
   assert.equal((await call(`/api/cards/${card.id}/music/nope`, { use: '茶馆' }, 'PUT')).status, 404)
   assert.equal((await call(`/api/cards/${card.id}/music/${track.id}`, {}, 'DELETE')).status, 200)
-  assert.deepEqual((await call(`/api/cards/${card.id}/music`)).body, { tracks: [] })
+  assert.deepEqual((await call(`/api/cards/${card.id}/music`)).body, { tracks: [], shared: [] })
   assert.equal((await fetch(`${base}/api/music/${card.id}/${track.file}`)).status, 404)
 })
 

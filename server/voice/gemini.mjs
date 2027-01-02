@@ -1,7 +1,7 @@
 // @ts-check
 // Gemini's speech models (generateContent answering with audio) through a
 // provider holding Google's key, the one the Gemini template sets up for chat.
-// 配图与朗读 picks the provider, the model and, if wanted, which voices to offer;
+// 配图与声音 picks the provider, the model and, if wanted, which voices to offer;
 // none listed = Google's prebuilt voices. A reply's [emotion] tags become the
 // line's style (geminiSpeechPart).
 import { googleRequest, isGoogle, providerError } from '../providers.mjs'
@@ -66,7 +66,7 @@ export function createGeminiSource() {
     async synth({ voice, text }, ctx) {
       const { media, proxy, signal } = ctx
       const provider = providerOf(ctx)
-      if (!provider) throw httpError(400, msg`还没选 Gemini 朗读用的供应商：在「配图与朗读 → 朗读来源」里选用「Gemini API」或「Gemini Agent Platform」模板建的那个`)
+      if (!provider) throw httpError(400, msg`还没选 Gemini 朗读用的供应商：在「配图与声音 → 朗读来源」里选用「Gemini API」或「Gemini Agent Platform」模板建的那个`)
       const model = media.geminiTtsModel
       let json
       try {

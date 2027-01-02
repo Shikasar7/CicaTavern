@@ -2,6 +2,7 @@
 // What a card is played by: 游戏规则, 模拟经营, music, saves, 剧本, its scripts' permissions, and the preset, 你的角色, 文风 and regex it starts with.
 import { cleanPlots } from '../../web/shared/plot.js'
 import { BASIC_ID, VN_ID } from '../basic.mjs'
+import { laterCode } from '../card-scripts.mjs'
 import { cardRaw, cardSummary } from '../cards.mjs'
 import { childrenOf, rollbackTo, selectNode } from '../chats.mjs'
 import { msg } from '../i18n.mjs'
@@ -27,7 +28,11 @@ export function cardPlayRoutes({ views, rulebooks, simbooks, store, engine, musi
     ['POST', /^\/api\/cards\/([\w-]+)\/sim\/suggest$/, ([id], body) => engine.suggestSim(id, typeof body?.chatId === 'string' ? body.chatId : '', { batch: body?.batch, book: body?.book, note: body?.note })],
     // 辅助模型配置: a proposal the rule window shows; taking it is a PUT like any other.
     ['POST', /^\/api\/cards\/([\w-]+)\/game\/suggest$/, ([id], body) => engine.suggestRules(id, typeof body?.chatId === 'string' ? body.chatId : '')],
-    // 背景音乐 (music.mjs): the player's own tracks for a card.
+    // 背景音乐 (music.mjs): the player's own tracks, those for every card and a card's own (its list says both).
+    ['GET', /^\/api\/music$/, () => music.listShared()],
+    ['POST', /^\/api\/music$/, (_, body) => music.addShared(body ?? {})],
+    ['PUT', /^\/api\/music\/([\w-]+)$/, ([trackId], body) => music.updateShared(trackId, body ?? {})],
+    ['DELETE', /^\/api\/music\/([\w-]+)$/, ([trackId]) => music.removeShared(trackId)],
     ['GET', /^\/api\/cards\/([\w-]+)\/music$/, ([id]) => music.list(id)],
     ['POST', /^\/api\/cards\/([\w-]+)\/music$/, ([id], body) => music.add(id, body ?? {})],
     ['PUT', /^\/api\/cards\/([\w-]+)\/music\/([\w-]+)$/, ([id, trackId], body) => music.update(id, trackId, body ?? {})],
@@ -80,8 +85,18 @@ export function cardPlayRoutes({ views, rulebooks, simbooks, store, engine, musi
     // What the player lets the card's scripts on the server do (检查这张卡): { model }.
     ['GET', /^\/api\/cards\/([\w-]+)\/script-permissions$/, async ([id]) => engine.cardScripts.permissions((await store.getCard(id)).id)],
     ['PUT', /^\/api\/cards\/([\w-]+)\/script-permissions$/, async ([id], body) => engine.cardScripts.permit((await store.getCard(id)).id, { model: body?.model === true })],
-    // 脚本按钮: the card's scripts with buttons of their own (card-scripts.mjs buttonsOf).
-    ['GET', /^\/api\/cards\/([\w-]+)\/script-buttons$/, async ([id]) => engine.cardScripts.buttonsOf(await store.getCard(id))],
+    // 脚本按钮: the card's scripts with buttons of their own (card-scripts.mjs buttonsOf). ?later=1: the code of the ones
+    // that wait for their button is asked for when it is pressed, by the script's name there.
+    ['GET', /^\/api\/cards\/([\w-]+)\/script-buttons$/, async ([id], _, url) => {
+      const list = await engine.cardScripts.buttonsOf(await store.getCard(id))
+      return url.searchParams.get('later') === '1' ? laterCode(list) : list
+    }],
+    ['GET', /^\/api\/cards\/([\w-]+)\/script-code$/, async ([id], _, url) => {
+      const { page } = await engine.cardScripts.buttonsOf(await store.getCard(id))
+      const script = page.find((/** @type {{ name: string }} */ one) => one.name === url.searchParams.get('name'))
+      if (!script) throw httpError(404, msg`这张卡没有这段脚本了，请重新打开对话`)
+      return { content: script.content, onDemand: script.onDemand ?? '' }
+    }],
     // The card's extensions as SillyTavern keeps them (characters[i].data.extensions), read from the picture it came in
     // (the card kept here has only what the app uses): for its page scripts that keep their data there (一箫一剑平生意's
     // fp_card, its whole program). Asked only by a card's script window whose code reads them (card-scripts.js).

@@ -94,7 +94,7 @@ You don't have to leave just to see the full text, a table or the status bar: �
 - **No choices appear**: this reply has none. If the text box shows “Write choices”, click it. If not, click “✎ Act” and write your own.
 - **There is dialogue but nobody on screen**: this character has no sprite yet. See [Pictures for the visual novel](stage.md).
 - **A whole panel pops up and interrupts your reading**: the preset or the card drew it. In the “Sprites” window, set “Panels in a reply” to “Into Status”. [Details](../reference/visual-novel.md#vn-reply-panels)
-- **You would rather listen**: turn on “Read aloud” at the top right. It reads each line as it appears. Choose the voice in the ▾ next to it, see [Read aloud and voice input](voice.md).
+- **You would rather listen**: turn on “Read aloud” at the top right. It reads each line as it appears. Choose the voice in the ▾ next to it, see [Read aloud, music and voice input](voice.md).
 
 <!-- nav -->
 

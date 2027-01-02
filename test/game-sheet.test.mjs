@@ -196,8 +196,8 @@ test('a long story does not slow the map down', () => {
 })
 
 test('the sound settings: what is missing is the default, music waits to be asked for', () => {
-  assert.deepEqual(cleanSound(null), { on: true, effects: 0.7, ambience: 0.5, music: 0, off: [], musicMode: 'all' })
-  assert.deepEqual(cleanSound({ on: false, effects: 9, ambience: -1, music: 'x', musicMode: 'loud' }), { on: false, effects: 1, ambience: 0, music: 0, off: [], musicMode: 'all' })
+  assert.deepEqual(cleanSound(null), { on: true, effects: 0.7, ambience: 0.5, music: 0, off: [], musicMode: 'all', chatMusic: false, plainAmbience: false })
+  assert.deepEqual(cleanSound({ on: false, effects: 9, ambience: -1, music: 'x', musicMode: 'loud', chatMusic: 1 }), { on: false, effects: 1, ambience: 0, music: 0, off: [], musicMode: 'all', chatMusic: false, plainAmbience: false })
   assert.equal(cleanSound({ musicMode: 'shuffle' }).musicMode, 'shuffle')
   assert.deepEqual(cleanSound({ off: ['music', 'nothing'] }).off, ['music'])
   assert.equal(layerLevel(cleanSound({ music: 0.8, off: ['music'] }), 'music'), 0, 'switched off, whatever its volume')

@@ -68,8 +68,10 @@ if (createApp) {
   try {
     const { runtimeContent } = await import('../server/update/content/runtime.mjs')
     const { networksFrom } = await import('../server/sync/channel.mjs')
+    const { replyPipe } = await import('../server/reply-activity.mjs')
     const edition = option('edition') === 'ios' ? 'ios' : 'android'
     const app = createApp({
+      onReplyActivity: edition === 'android' ? replyPipe(Number(option('reply-fd')), log) : null,
       contentUpdates: await runtimeContent({
         edition, mobilePlatform: edition, runtimeRoot: option('content-root'), nativeBuild: option('content-build'),
       }),

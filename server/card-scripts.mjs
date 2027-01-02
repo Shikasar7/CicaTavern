@@ -47,7 +47,7 @@ import { API_VERSION, hasMember } from '../web/shared/plugin-api.js'
 import { writerOf } from '../web/shared/regex.js'
 import { applyDeclared, declaredKey } from './macros.mjs'
 import { replaceVariableMacros } from '../web/shared/vars.js'
-import { IFRAME_EVENTS, MVU_EVENTS, TAVERN_EVENTS, isHostEvent, mayRunOnPage, mirrorAnchors, olderLorebooks, runsOnPage, sandboxNeed } from '../web/shared/th-api.js'
+import { IFRAME_EVENTS, MVU_EVENTS, TAVERN_EVENTS, isHostEvent, mayRunOnPage, mirrorAnchors, olderLorebooks, runsOnPage, sandboxNeed, windowMarks } from '../web/shared/th-api.js'
 
 export { MVU_EVENTS, TAVERN_EVENTS }
 
@@ -85,6 +85,9 @@ export { MVU_EVENTS, TAVERN_EVENTS }
  * @property {Record<string, any>} data
  * @property {boolean} [onServer] - it runs here too: on the page only for its slash commands.
  * @property {string} [plugin]
+ * @property {boolean} [own] - it has a window of its own (th-api.js windowMarks).
+ * @property {string} [onDemand] - it starts at a press of one of its buttons; this is the print of its code, which the
+ *   page asks for only then (laterCode).
  */
 /** 脚本按钮 of the scripts run here: whose, and its name. @typedef {{ script: string, name: string, plugin?: string }} ServerButton */
 /** @typedef {{ page: PageScript[], server: ServerButton[] }} ScriptButtons */
@@ -306,11 +309,26 @@ function buttonsFromScripts(scripts) {
       // A plugin's (plugins.mjs) says so: the page holds it to what its plugin may do.
       const name = unique(info.name)
       const keptAs = uniqueKept(script.keptAs ? listedName(script.keptAs) : info.name)
-      value.page.push({ name, ...(keptAs !== name ? { keptAs } : {}), id, content: script.content, remote: info.remote === true, buttons: info.kind === 'hooks' ? [] : info.buttons, events, data, ...(info.kind === 'hooks' ? { onServer: true } : {}), ...(script.plugin ? { plugin: String(script.plugin) } : {}) })
+      const buttons = info.kind === 'hooks' ? [] : info.buttons
+      const marks = windowMarks(script.content)
+      value.page.push({
+        name, ...(keptAs !== name ? { keptAs } : {}), id, content: script.content, remote: info.remote === true, buttons, events, data,
+        ...(info.kind === 'hooks' ? { onServer: true } : {}), ...(script.plugin ? { plugin: String(script.plugin) } : {}),
+        ...(marks.own ? { own: true } : {}),
+        // With no button on the bar nothing would ever start it: it starts with the chat, as the others do.
+        ...(marks.onDemand && buttons.length ? { onDemand: createHash('sha256').update(script.content).digest('hex').slice(0, 24) } : {}),
+      })
     }
   })
   return value
 }
+
+/**
+ * The list without the code of the scripts that wait for their button (`onDemand`), for a page that will ask for it then
+ * (GET /api/cards/:id/script-code). The list itself is kept and read by others: a copy.
+ * @param {ScriptButtons} list
+ */
+export const laterCode = list => ({ ...list, page: list.page.map(script => (script.onDemand ? { ...script, content: '' } : script)) })
 
 /**
  * A JSON card imported before its scripts were kept (only the buttons it had then): its scripts as near as they can be

@@ -72,4 +72,4 @@
 
 [这一章的功能详解](reference/looks.md)
 
-[← 朗读和语音输入](voice.md) · [目录](../guide.md) · [管理角色卡 →](cards.md)
+[← 朗读、音乐和语音输入](voice.md) · [目录](../guide.md) · [管理角色卡 →](cards.md)

@@ -1,6 +1,7 @@
 // @ts-check
 // DOM adapter only: a row dispatches an action, it never selects a chat itself.
 import { t } from '/i18n.js'
+import { inputQuery } from '/finger.js'
 import { DIRECT_CARD } from '/shared/basic.js'
 
 /** --card-row (style.css): how high a row is inside its padding, from the first one, which the list opens on. */
@@ -18,7 +19,7 @@ export function renderCardList(list, { rows, count }, {
   // section: the part of the list the card sits in (置顶, ungrouped, a group, the archive), which dragging stays inside.
   // The browser's own drag (拖拽排序 with a mouse, out to a folder) only where a mouse is the pointer: on a phone a long
   // press would start it too, in place of the card following the finger.
-  const mouseDrag = () => matchMedia('(pointer: fine)').matches
+  const mouseDrag = () => inputQuery('(pointer: fine)').matches
 
   function cardItem(card, section, nested = false) {
     // A pinned card out of its group says which one it belongs to.

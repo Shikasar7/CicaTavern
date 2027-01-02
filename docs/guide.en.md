@@ -47,7 +47,7 @@ Chapters by what you want to do: each starts with the shortest way, then helps y
 | --- | --- |
 | [Pictures](guide/en/pictures.md) | Choosing a way to draw and getting the first picture |
 | [What characters look like](guide/en/roster.md) | The character roster, reference pictures, wardrobe and art style |
-| [Read aloud and voice input](guide/en/voice.md) | Start with the free options, then give each character a voice |
+| [Read aloud, music and voice input](guide/en/voice.md) | Start with the free options, give each character a voice, play your own music |
 | [Appearance and reading](guide/en/looks.md) | Themes, fonts, interface size, and full screen on a phone |
 
 ## Cards and lorebooks

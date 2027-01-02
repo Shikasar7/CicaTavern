@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.1 的代码生成（web/compat.js 的 @api 注释、独立悬浮页接口），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.1.0 的代码生成（web/compat.js 的 @api 注释、独立悬浮页接口），不要手改：改应用代码再生成。 -->
 
 # CicaTavern 对象
 
@@ -25,8 +25,8 @@
 | `compat` | `CicaTavern.compat → { app, target, functions }` | 都可以 |  | 1.9.3 |  |  | 这是哪个应用；target 写明只兼容酒馆助手 4.x 的一部分；functions 是这里有的酒馆助手函数名 |
 | `openSlab` | `CicaTavern.openSlab() → Promise<boolean>` | 都可以 | `game` | 2.8.0 | 要 | 没打开（没点过、没开游戏规则、在战斗里）返回 false | 打开当前这张卡的随身册（养成）；只在玩家刚在这个框架里点过之后有效，返回打开了没有。插件 4.0.0 起能用 |
 | `spar` | `CicaTavern.spar(name, { practice?, tier? }) → Promise<{ ok, error? }>` | 都可以 | `game` | 2.9.1 | 试招要 | 不抛错：失败返回 { ok: false, error } | 和当前这张卡的敌人图鉴里叫 name 的那个切磋；practice 为 true 是试招（不记结果，要先在框架里点一下）；tier 是 'normal'、'elite'（默认）或 'boss'；不会抛错。插件 4.0.0 起能用；不是试招的会发出一轮，插件还要声明 `send`，没点过就按「自己发送」问玩家 |
-| `assetUrl` | `CicaTavern.assetUrl(ask) → string` | 卡 |  | 2.9.1 |  | 没有这张图返回空字符串 | 卡自己的一张图的地址，没有就是空字符串。ask 是 { sprite, expression?, outfit? }、{ scene }、{ cg, index? }、{ image }、{ avatar: true } 之一；只给一个字符串时先找人物的立绘、再找场景。expression 也可以是自己加的表情或动作的名字；和 outfit 一起写时，那套衣服有这个表情的图就给那张（4.0.0 起）。卡有几种画风时，立绘和 CG 按这一条消息上的画风给（这种画风没有的退回默认那张） |
-| `assetIndex` | `CicaTavern.assetIndex() → { avatar, characters, scenes, cgs, images, style, styles }` | 卡 |  | 2.9.1 |  |  | 卡的全部图，按人物、场景、CG、界面图列出地址，给人物志、地图、CG 画廊用；有自己加的表情和动作的人物多一项 moods（id、name、kind、url），画过表情的衣服多 expressions 和 moods（4.0.0 起）；卡有几种画风时 style 是这一条消息上整体用的画风 id，styles 是卡的画风（id、name、note、samples 例图地址），立绘和 CG 都按这条消息上的画风给 |
+| `assetUrl` | `CicaTavern.assetUrl(ask) → string` | 卡 |  | 2.9.1 |  | 没有这张图返回空字符串 | 卡自己的一张图或一个附带文件的地址，没有就是空字符串。ask 是 { sprite, expression?, outfit? }、{ scene }、{ cg, index? }、{ image }、{ file }、{ avatar: true } 之一；只给一个字符串时先找人物的立绘、再找场景。expression 也可以是自己加的表情或动作的名字；和 outfit 一起写时，那套衣服有这个表情的图就给那张（4.0.0 起）。卡有几种画风时，立绘和 CG 按这一条消息上的画风给（这种画风没有的退回默认那张）。要当 WebGL 贴图，或者要在画布上读像素：先写 image.crossOrigin = 'anonymous'，再设 src（4.1.0 起，更早的版本只能显示）。{ file: '名字' } 是文件包里的附带文件（4.1.0 起，模型、动作、声音、字体、表格都行），用 fetch 读，声音和视频也能直接放进 audio、video；地址只在这一次打开里有效，不要存起来 |
+| `assetIndex` | `CicaTavern.assetIndex() → { avatar, characters, scenes, cgs, images, style, styles }` | 卡 |  | 2.9.1 |  |  | 卡的全部图，按人物、场景、CG、界面图列出地址，给人物志、地图、CG 画廊用；有自己加的表情和动作的人物多一项 moods（id、name、kind、url），画过表情的衣服多 expressions 和 moods（4.0.0 起）；卡有几种画风时 style 是这一条消息上整体用的画风 id，styles 是卡的画风（id、name、note、samples 例图地址），立绘和 CG 都按这条消息上的画风给。卡有附带文件时多一项 files（name、type、size、url，4.1.0 起） |
 | `frameUi` | `CicaTavern.frameUi → boolean` | 卡 |  | 2.9.1 |  |  | 应用有没有把卡片界面代码（标题为 @frame-ui 的世界书条目）放进这个框架；为 true 时卡自己不用再读那个条目 |
 | `sheet` | `CicaTavern.sheet() → object 或 null` | 都可以 |  | 2.9.1 |  | 没开游戏规则是 null | 玩家的角色表（等级、属性、技能、装备、队伍、钱），和游戏菜单里看到的一样，每次给一份拷贝；卡没开游戏规则时是 null。只读：要改就改卡的变量 |
 | `onSheet` | `CicaTavern.onSheet(fn) → stop()` | 都可以 |  | 2.9.1 |  |  | 角色表每次变了就调用 fn；返回的函数用来停止 |
@@ -59,15 +59,24 @@
 | `commands.register` | `CicaTavern.commands.register({ name, help?, aliases?, args?, run }) → Promise<remove()>` | 都可以 |  | 4.0.0 |  | 看 error.code：taken（和自带命令重名，或别人先登记了）、invalid（没写 name 或 run；名字里有空格或 \|，或以 / # : 开头）。run 抛错：那一串命令停下，把你的错误告诉玩家 | 登记一个斜杠命令：玩家在输入框里打「/名字」就能用（打 / 会列出来，写明是谁的），triggerSlash 和快捷回复也能调，能用 `\|` 和自带命令接起来。run({ args, text, chatId, by }) 里 args 是写成 key=值 的参数，text 是其余的字（写成闭包的是闭包里的原文，用 triggerSlash(text) 执行），by 是 'player'（玩家打的，算刚点过你）或 'script'；返回的文字交给下一个命令，可以返回 Promise，不限时。args 写 [{ name, about }]，只用来提示用法，不写 name 的那条说明其余的字。命令按登记它的那一方的权限执行。框架没了命令就没了，回复里的卡面每次出现都登记一次就行 |
 | `commands.list` | `CicaTavern.commands.list() → Promise<[{ name, aliases, help, from, builtIn }]>` | 都可以 |  | 4.0.0 |  | 不会失败 | 现在能用的斜杠命令：登记的（from 是谁的）和应用自带、能直接打的（builtIn 为 true） |
 
+<a id="sendPipeline"></a>
+### CicaTavern.sendPipeline
+
+| 名字 | 写法 | 谁能用 | 要声明的能力 | 从哪版起 | 要玩家刚点过 | 失败时 | 做什么 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `sendPipeline.register` | `CicaTavern.sendPipeline.register({ id, priority?, timeoutMs?, historyLimit?, prepare }) → () => void` | 插件 | `prepare` | 4.1.0 |  | 参数不合法抛错；玩家拒绝、失败或超时跳过，不改输入 | 玩家普通发送时，扩展改字之后，按 priority 由小到大依次调用 prepare({ chatId, turnId, input, messages, signal, reportProgress })。historyLimit 默认 12，0–50 条；reportProgress(current, total) 只显示数字。返回 { context: 临时参考文字 } 或 null，可异步。建议在插件常驻脚本登记；只支持无持久会话的 API 正文模型。调用模型还要声明 model 并把 signal 传给 generate。返回注销函数 |
+
 <a id="model"></a>
 ### CicaTavern.model
 
 | 名字 | 写法 | 谁能用 | 要声明的能力 | 从哪版起 | 要玩家刚点过 | 失败时 | 做什么 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `model.quota` | `CicaTavern.model.quota() → Promise<ModelQuota>` | 都可以 | `model` | 4.1.0 |  | undeclared、not-allowed、unavailable | 只查本页自己的本地额度，不询问授权，不调用模型，不是供应商余额。limit 为每 windowMs 毫秒最多几次，remaining 为剩余次数，concurrency 为并发上限，inFlight 已发出，queued 在等待。resetInMs 是最早一笔额度释放还需的毫秒（无记录为 0），nextInMs 是当前有空位还需的毫秒（并发满或等候前序核对时可能为 null、可用为 0，不预留）。queueSupported 为 true 才可传 queue:true。后台任务没有此方法 |
+| `model.budget` | `CicaTavern.model.budget({ model?, maxTokens? }) → Promise<{ model, maxTokens, upstreamMaxTokens: null }>` | 都可以 | `model` | 4.1.0 |  | no-model（未就绪）、invalid（参数不合法）、undeclared、unavailable、no-chat | 只估算本次请求在酒馆内的输出上限，不发模型请求。与 generate 使用同样的选择和上限；上游真实上限未知。普通框架、独立悬浮页和原生扩展可用 |
 | `model.list` | `CicaTavern.model.list() → Promise<[{ id, label, ready }]>` | 都可以 | `model` | 4.0.0 |  | 看 error.code：undeclared、unavailable、no-chat | 能用哪几个模型：id 是 'chat'（这段对话的模型）、'helper'（玩家选的辅助模型）、'own'（玩家给这个插件单独选的，只有插件有）；label 是模型的名字，ready 为 false 就是没选或用不了。看不到供应商、地址和密钥 |
 | `model.pick` | `CicaTavern.model.pick() → Promise<{ label } 或 null>` | 插件 | `model` | 4.0.0 | 玩家刚点过这个插件 | 看 error.code：need-gesture（没有刚点过）、undeclared、unavailable | 请玩家给这个插件单独选一个模型（应用弹出选择框），以后用 model: 'own' 调它；不选是 null。玩家也能在插件的「权限」里改 |
-| `model.generate` | `CicaTavern.model.generate({ prompt, system?, context?, model?, maxTokens?, onText?, id? }) → Promise<{ text, model, cut, usage }>` | 都可以 | `model` | 4.0.0 |  | 看 error.code：no-model（选的那个没有，不会改用别的）、not-allowed（玩家没允许）、busy、too-many、stopped、invalid、chat-changed、failed | 调一次模型，内容不进对话。context 是 'chat'（默认，带角色卡、世界书和剧情）或 'none'（只发 system 和 prompt）；model 是 model.list 里的 id，默认 'chat'；maxTokens 不写是 32000（玩家在供应商里填的「最大输出 token」更大就按玩家的，更小也按玩家的），最多 65536。思考也算在里面。4.0.x 默认 8192，最多 32768。onText(目前为止的全文) 边写边调用。cut 为 true 是写到上限被截断；usage 是 { input, output }。回复正在写时也能调。每个插件（或卡）同时 2 次、每分钟 10 次，各算各的 |
-| `model.stop` | `CicaTavern.model.stop(id?) → Promise<number>` | 都可以 | `model` | 4.0.0 |  | 没有在写的返回 0 | 停下自己用 model.generate 发出的调用，写 id 只停那一个；返回停了几个 |
+| `model.generate` | `CicaTavern.model.generate({ prompt, system?, context?, model?, maxTokens?, onText?, id?, signal?, queue? }) → Promise<{ text, model, cut, usage }>` | 都可以 | `model` | 4.0.0 |  | 看 error.code：no-model（选的那个没有，不会改用别的）、not-allowed（玩家没允许）、busy、too-many、stopped、invalid、chat-changed、model-changed（排队期间更换模型）、failed | 调一次模型，内容不进对话。普通框架从 4.1.0 起可传 AbortSignal 取消，也可传 queue:true 按调用方先到先等空位（悬浮页和后台任务不支持排队）。默认不排队。等待不扣次数，失败不重试。准备阶段要传当轮 signal，等待也算超时。context 是 'chat'（默认，带角色卡、世界书和剧情）或 'none'（只发 system 和 prompt）；model 是 model.list 里的 id，默认 'chat'；maxTokens 不写是 32000（玩家在供应商里填的「最大输出 token」更大就按玩家的，更小也按玩家的），最多 65536。思考也算在里面。4.0.x 默认 8192，最多 32768。onText(目前为止的全文) 边写边调用。cut 为 true 是写到上限被截断；usage 是 { input, output }。回复正在写时也能调。每个插件（或卡）同时 2 次、每分钟 10 次，各算各的 |
+| `model.stop` | `CicaTavern.model.stop(id?) → Promise<number>` | 都可以 | `model` | 4.0.0 |  | 没有在写的返回 0 | 停下自己的 model.generate 调用（包括排队的），写 id 只停那一个；返回停了几个 |
 
 <a id="chat"></a>
 ### CicaTavern.chat
@@ -75,7 +84,8 @@
 | 名字 | 写法 | 谁能用 | 要声明的能力 | 从哪版起 | 要玩家刚点过 | 失败时 | 做什么 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `chat.info` | `CicaTavern.chat.info() → Promise<{ id, title, cardId, card, user, messages, turns, preset, style, model }>` | 都可以 | `system` | 4.0.0 |  | 看 error.code：no-chat、undeclared、unavailable | 这段对话是什么：标题、卡名、玩家名、楼层数、轮数、预设名、模型名；style 是正在用的文风 { name, text } |
-| `chat.messages` | `CicaTavern.chat.messages({ from?, limit? }?) → Promise<{ total, from, next, messages }>` | 都可以 | `history` | 4.0.0 |  | 看 error.code：invalid、no-chat、undeclared、unavailable | 读当前分支的整段对话，一次最多 100 楼（合计约 30 万字）；from 是从第几楼读起，负数从末尾数；next 是下一页的 from，读完是 null。每楼 { messageId, nodeId, role, text, hidden, version, versions } |
+| `chat.messages` | `CicaTavern.chat.messages({ from?, limit? }?) → Promise<{ total, from, next, messages }>` | 都可以 | `history` | 4.0.0 |  | 看 error.code：invalid、no-chat、undeclared、unavailable | 读当前分支的整段对话，一次最多 100 楼（合计约 30 万字）；from 是从第几楼读起，负数从末尾数；next 是下一页的 from，读完是 null。每楼 { messageId, nodeId, role, text, hidden, version, versions }。玩家那一楼做过检定时多一项 check { roll, stat, modifier, total, dc, tier }（4.1.0 起），是已经存下的结果，拿来重放骰子，不要再掷 |
+| `chat.injections` | `CicaTavern.chat.injections() → Promise<{ waiting, sent }>` | 都可以 | `inject` | 4.1.0 |  | 看 error.code：no-chat、undeclared、unavailable | 自己用 injectPrompts 放进这段对话的提示词，只有编号，没有内容。waiting 是玩家接着最新一楼说话时会带上的：[{ id, once, withMessage }]。sent 是当前分支上随玩家的消息发出去过的：[{ nodeId, id }]，从早到晚，nodeId 是玩家那一楼；只有放的时候写了 withMessage: true 的才记。换分支、删消息、编辑重发以后重新读一次，就知道玩家在这条线上做过什么 |
 | `chat.addVersion` | `CicaTavern.chat.addVersion(text, { nodeId }?) → Promise<{ nodeId, versions }>` | 都可以 | `messages` | 4.0.0 |  | 看 error.code：changed（最新的回复换了）、busy（正在生成）、no-reply、folded、archived、subscription（这条回复不支持加版本，改用 setChatMessages）、invalid | 给最新的回复加一个版本并翻到它：变量和游戏照原来那版，原来那版还在，玩家左右翻就能换回。写 nodeId（开始时最新回复的）就只在它还是最新一楼、还显示着时才加。4.0.1 起，最新一楼只有思考、没有正文时，放进去的就是这一轮的正文，变量和游戏按它算 |
 | `chat.showVersion` | `CicaTavern.chat.showVersion(nodeId) → Promise<{ nodeId }>` | 都可以 | `messages` | 4.0.0 |  | 同 chat.addVersion | 最新的回复翻到它的另一个版本，nodeId 是那一版的 |
 
@@ -227,10 +237,10 @@
 
 | 名字 | 写法 | 谁能用 | 要声明的能力 | 从哪版起 | 要玩家刚点过 | 失败时 | 做什么 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `scriptWindow.open` | `CicaTavern.scriptWindow.open({ size }?) → Promise<{ ok, mode, reason? }>` | 插件 |  | 4.0.0 | 玩家收起过才要 | 不抛错：玩家收起过又没点过 reason 是 'dismissed'；没有打开的对话 'no-chat'；插件没有在页面上跑的脚本 'no-script' | 打开这个插件自己的脚本窗（脚本、面板、设置页里都能调）。size 是 'big'（默认）、'docked'（右下角小窗）或 'full'（盖住整个应用，没画到的地方透明，只适合自己画满整个窗口的界面，比如游戏画面）。玩家点 × 收起过这个窗口时，要玩家刚在这个插件的任一框架里点过才打开，并且从此不再算收起；没点过就不弹，只让屏幕边上的标签亮一下，返回 { ok: false, reason: 'dismissed' }，可以提示玩家「点一下打开」。没收起过的照开。脚本还什么都没画时，5 秒内画出来就按 size 打开（返回时 mode 还是 'away'）。面板和设置页调用时，插件有几段页面脚本就打开第一段的窗口 |
-| `scriptWindow.close` | `CicaTavern.scriptWindow.close() → Promise<{ ok, mode }>` | 插件 |  | 4.0.0 |  | 不会失败 | 插件自己收起脚本窗：不算玩家收起，输入框上方的按钮和 scriptWindow.open 照常能打开。收起后脚本的界面不变时窗口不会自己回来；清空再画才会 |
-| `scriptWindow.mode` | `CicaTavern.scriptWindow.mode() → 'away'、'docked'、'big' 或 'full'` | 插件 |  | 4.0.0 |  |  | 脚本窗现在怎么显示：away 收着，docked 右下角小窗，big 大窗口，full 盖住整个应用。面板和设置页刚载入的一瞬间可能还是 'away'，以 onChange 为准 |
-| `scriptWindow.onChange` | `CicaTavern.scriptWindow.onChange(fn) → stop()` | 插件 |  | 4.0.0 |  |  | 脚本窗的显示变了就调用 fn({ mode, by })：by 是 'player'（玩家点收起、按 Esc、缩小、放大、点边上的标签、按输入框上方的按钮）、'plugin'（这个插件自己 open、close）或 'app'（脚本画了或清空了界面、换了对话、别的窗口顶替了它）。收到 away 时把自己的界面状态清掉，下次再画应用一定看得到；返回的函数用来停止 |
+| `scriptWindow.open` | `CicaTavern.scriptWindow.open({ size }?) → Promise<{ ok, mode, reason? }>` | 都可以 |  | 4.0.0 | 玩家收起过才要 | 不抛错：玩家收起过又没点过 reason 是 'dismissed'；没有打开的对话 'no-chat'；没有在页面上跑的脚本，或者 4.0.x 上由卡、预设、全局脚本调用 'no-script' | 打开自己的脚本窗。size 是 'big'（默认）、'docked'（右下角小窗）、'split'（4.1.0 起，和正文并排：宽的在左边，窄的在上面，正文照样能读能打字；视觉小说里先用小窗，退出后回到并排）或 'full'（盖住整个应用，没画到的地方透明，只适合自己画满整个窗口的界面，比如游戏画面）。玩家收起过这个窗口时，要玩家刚点过（按脚本的按钮、点脚本画的东西、点这个插件的任一框架）才打开，并且从此不再算收起；没点过就不弹，只让屏幕边上的标签亮一下，返回 { ok: false, reason: 'dismissed' }，可以提示玩家「点一下打开」。没收起过的照开。脚本还什么都没画时，5 秒内画出来就按 size 打开（返回时 mode 还是 'away'），所以先画一句「正在加载」再调。插件的脚本、面板、设置页里都能调，插件有几段页面脚本时，面板和设置页打开的是第一段的窗口。卡、预设和全局脚本 4.1.0 起能用，要在脚本的窗口里调；消息里的界面没有自己的脚本窗，返回 'no-script'，要打开就发脚本的按钮事件：eventEmit(getButtonEvent('按钮名')) |
+| `scriptWindow.close` | `CicaTavern.scriptWindow.close() → Promise<{ ok, mode }>` | 都可以 |  | 4.0.0 |  | 不会失败 | 自己收起脚本窗：不算玩家收起，输入框上方的按钮和 scriptWindow.open 照常能打开。收起后脚本的界面不变时窗口不会自己回来；清空再画才会。卡、预设和全局脚本 4.1.0 起能用 |
+| `scriptWindow.mode` | `CicaTavern.scriptWindow.mode() → 'away'、'docked'、'big'、'split' 或 'full'` | 都可以 |  | 4.0.0 |  |  | 脚本窗现在怎么显示：away 收着，docked 右下角小窗，big 大窗口，split 和正文并排（4.1.0 起），full 盖住整个应用。插件的面板和设置页刚载入的一瞬间可能还是 'away'，以 onChange 为准。卡、预设和全局脚本 4.1.0 起在自己的脚本窗里有，消息里的界面一直是 'away' |
+| `scriptWindow.onChange` | `CicaTavern.scriptWindow.onChange(fn) → stop()` | 都可以 |  | 4.0.0 |  |  | 脚本窗的显示变了就调用 fn({ mode, by })：by 是 'player'（玩家点收起、按 Esc、缩小、放大、点边上的标签、按输入框上方的按钮）、'plugin'（这个插件自己 open、close）、'script'（卡、预设、全局脚本自己 open、close，4.1.0 起）或 'app'（脚本画了或清空了界面、换了对话、别的窗口顶替了它或盖住了整个应用）。收到 away 时停掉动画和声音，再显示时接着画；只在显示方式变了时通知，大小变了听网页自己的 resize。返回的函数用来停止 |
 
 <a id="page"></a>
 ### CicaTavern.page
@@ -321,6 +331,7 @@
 | `message.added` | 对话末尾多了一楼，已经存好。玩家的话和回复各发一次 | `nodeId`、`messageId`、`role`（`user` 或 `assistant`） |
 | `message.edited` | 一楼的正文改了，不管是玩家、脚本还是别的设备改的 | `nodeId`、`messageId`、`role` |
 | `message.removed` | 一楼不在当前分支上了：删除或回滚。`messageId` 是它原来的楼层 | `nodeId`、`messageId`、`role` |
+| `injection.removed` | 玩家在输入框上方点掉了你用 `injectPrompts` 放的、还没发的动作，只发给放它的那张卡或插件的框架。重新读一次 `chat.injections()`，把画面还原 | `ids` |
 | `panel.change` | 这个插件自己的右栏面板展开或收起了，只发给它自己的框架。`by` 是 `player` 或 `plugin` | `open`、`by` |
 | `page.change` | 这个插件自己的整页打开或关上了，只发给它自己的框架（同 `page.onChange`）。`by` 是 `player`、`plugin` 或 `app`（插件被关掉） | `open`、`by` |
 | `app.hidden` | 应用切到后台、锁屏或换了标签页。手机上可能来不及收到，或回来以后才收到 |  |
@@ -337,6 +348,10 @@ const stop = CicaTavern.events?.on(['message.added', 'message.edited', 'message.
 换到别的对话时，卡和插件的框架都会重新载入，所以没有「换了对话」这种事件：脚本从头跑一遍就是。
 
 `seq` 是每个框架各自的编号，不要拿去和别的框架比。只订阅几种时，收到的 `seq` 中间有空是正常的，漏没漏看 `missed`。
+
+### 本地模型额度与排队（4.1.0 起）
+
+先用 `CicaTavern.has?.("model.quota")` 检测方法，再查 `(await CicaTavern.model.quota()).queueSupported`。普通页面显式用 `model.generate({prompt, queue:true, signal})` 等待本页、本调用方的本地空位，等待时没有发送提示词。不会自动重试失败的调用。默认不等，旧 generateRaw 不变。独立悬浮页只能查；后台任务不支持查询或排队。见[分批调用与迁移](../tutorial/05-插件.md#model-queue)。
 
 ### 使用记忆簿单独选择的整理模型（开发版 3.2.2 起）
 
@@ -404,7 +419,7 @@ id 必填：英文字母开头，字母、数字、_、-，最多 40 个字符�
 | `chat.info`、`context.usage`、`context.archive`、`memory.list`、`memory.recalled` | `system` |
 | `chat.addVersion` | `messages` |
 | `memory.add`、`memory.update`、`memory.remove` | `memoryWrite` |
-| `model.list`、`model.generate`（没有 onText） | `model`，而且玩家选了允许；没允许抛 `not-allowed` |
+| `model.list`、`model.generate`（没有 onText、quota；queue:true 抛 unavailable） | `model`，而且玩家选了允许；没允许抛 `not-allowed` |
 | `fetch(url, { method, headers, body })` | `net`；只连代码里写了完整地址的公网主机 |
 | `setTimeout`、`clearTimeout`、`URL`、`TextEncoder`、`atob` | 无 |
 

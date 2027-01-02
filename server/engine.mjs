@@ -48,12 +48,14 @@ import { createTurnCommitter } from './turn-commit.mjs'
 import { accumulatedDynamic, compactThreshold, dynamicMemory, planDynamic, stripDynamicText } from './dynamic.mjs'
 import { backNote, castNames, leftNote, presentState, returnedState } from './present.mjs'
 import { forAnyWork, forStoriesOnly, isStoryOnly, sessionAt } from './story-session.mjs'
-import { chatReasoning, memoryReasoning, complete, CONTEXT_FULL, isProviderRef, nativeTools, picturesRefused, providerError, refLabel, resolveRef, seesPictures, streams, unreadReply, wantsCap, webSearchKind } from './providers.mjs'
+import { boundHelperOutput, chatReasoning, memoryReasoning, complete, CONTEXT_FULL, isProviderRef, nativeTools, picturesRefused, providerError, refLabel, resolveRef, seesPictures, streams, unreadReply, wantsCap, webSearchKind } from './providers.mjs'
 import { canonicalModel } from './models.mjs'
 import { currentOrigin, runWithOrigin } from './origin.mjs'
 import { completeWhole, goesRound, joinContinued, joinedStream } from './whole.mjs'
 import { createReplacer, replaceAll } from './stream-replace.mjs'
 import { checkedTidy, isMemoryRequest } from './plugin-memory-model.mjs'
+import { createHash } from 'node:crypto'
+import { pluginPermissionOf } from './global-scripts.mjs'
 import { MODEL_MAX_TOKENS, MODEL_USES, modelPlaces, pluginModels, refusal } from './plugin-api.mjs'
 import { lineageOf } from './plugin-reads.mjs'
 import { pickRecall, turnHooks } from './transport-turn.mjs'
@@ -79,7 +81,7 @@ import { retainEditedBook } from './memory-snapshot.mjs'
 import { bookFor, cleanNotes, condensePlan, condenseRequest, mergeEntries, mergesWithin, recallKey, memoryOf, memoryOnlyInstruction, memoryRequest, memoryText, parseEntries, placeEntries, recallEntries, recalledSince, TIDY_FIRST_MAX, tidyInContext, tidyRequest, turnTexts } from './memory.mjs'
 import { span } from './perf.mjs'
 import { cardScriptsFor } from './card-scripts.mjs'
-import { onceOf, turnInjections } from './injections.mjs'
+import { bringBack, onceOf, turnInjections } from './injections.mjs'
 
 // The preset's per-turn block in a turn's message (buildTurnPrompt).
 const PRESET_BLOCK = /\n*<预设指令>\n[\s\S]*?\n<\/预设指令>/
@@ -804,7 +806,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     }
 
     // What the card's scripts injected for this chat (injections.mjs): sent with the turn, and scanned when they say so.
-    const injections = turnInjections(chat)
+    const injections = turnInjections(chat, parent.id)
     // A book may look further back or less far than the setting (世界书 → 扫描深度).
     const windows = new Map()
     // Who is at the venue this turn (模拟经营) is named by its block, not by the story yet: their entries come as if they were.
@@ -1165,9 +1167,9 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
   }
 
   /** Where a model reference goes: an API provider, or the subscription backend. */
-  async function targetFor(ref, settings) {
+  async function targetFor(ref, settings, providers = null) {
     if (isProviderRef(ref)) {
-      const { provider, modelId } = resolveRef(ref, await store.getProviders())
+      const { provider, modelId } = resolveRef(ref, providers ?? await store.getProviders())
       return { api: true, provider, modelId, model: ref }
     }
     if (!subscription) throw httpError(400, msg`还没有选模型：在顶栏或设置里选一个供应商的模型`)
@@ -1382,7 +1384,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     // `whole`: a made answer (a plot) is asked on till it is whole when it runs into the output limit.
     // A plugin's beforeRequest (transport-turn.mjs): `hookOptions` { stream?, thinkingOff?, effort? } for this request
     // (the provider's own tests of what it takes still apply), `replace` its rules for the reply (stream-replace.mjs).
-    const { chatThinking, memoryThinking, presetEffort, whole, singleAttempt = false, hookOptions = {}, replace = null, ownPictures = false, ...asked } = request
+    const { chatThinking, memoryThinking, presetEffort, whole, singleAttempt = false, noRetry = false, hookOptions = {}, replace = null, ownPictures = false, ...asked } = request
     const ownThinking = hookOptions.thinkingOff === true ? 'off' : hookOptions.effort ?? chatThinking
     const reasoned = memoryThinking
       ? memoryReasoning(target.provider, target.modelId, { thinking, effort }, ownThinking, memoryThinking)
@@ -1428,9 +1430,9 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       asked.onRestart?.()
     } : asked.onRestart
     try {
-      const send = messages => (whole ? completeWhole : complete)(provider, target.modelId, { ...blockRequest({ ...asked, messages }, words), onRestart, reasoning: asks, signal, onDelta, onReasoning }, { proxy: isolation.proxy, singleAttempt })
+      const send = messages => (whole ? completeWhole : complete)(provider, target.modelId, { ...blockRequest({ ...asked, messages }, words), ...(noRetry ? { softCap:false } : {}), onRestart, reasoning: asks, signal, onDelta, onReasoning }, { proxy: isolation.proxy, singleAttempt: singleAttempt || noRetry })
       result = await send(loaded.messages).catch(async error => {
-        if (!loaded.sent || begun || signal.aborted || !picturesRefused(error)) throw error
+        if (noRetry || !loaded.sent || begun || signal.aborted || !picturesRefused(error)) throw error
         await store.learnModelTraits({ [`${target.provider.id}/${target.modelId}`]: { refused: new Date().toISOString() } }).catch(() => {})
         if (ownPictures) throw Object.assign(blindModel(target), { detail: withoutData(error.body || error.message) })
         loaded = await loadPictures(store, asked.messages, { sees: false })
@@ -1545,8 +1547,9 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
   /**
    * @param files - 直连对话: what came with the message, as read for the page (forge/references.mjs).
    * @param pictures - 聊天发图: the pictures with it, [{ data } | { file }] (chat-pictures.mjs).
+   * @param resends - 编辑重发: the message this one is a new version of; `without`, what of its acts the player took off.
    */
-  async function runTurn(chatId, { parentId, input, userNodeId, continueId = null, marks = false, game = null, sim: simPayload = null, files: attached = [], pictures: attachedPictures = [], by = null }, emit, { keepCut = false, onRead = null, askPage = null, compactor = null } = {}) {
+  async function runTurn(chatId, { parentId, preparation = null, input, userNodeId, continueId = null, resends = null, without = [], marks = false, game = null, sim: simPayload = null, files: attached = [], pictures: attachedPictures = [], by = null }, emit, { keepCut = false, onRead = null, askPage = null, compactor = null } = {}) {
     if (running.has(chatId)) throw httpError(409, msg`这个对话正在生成`)
     const abortController = new AbortController()
     running.set(chatId, abortController)
@@ -1560,6 +1563,21 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       let chat = await store.getChat(chatId)
       // Reserved first. HTTP may reject a read-only chat before opening the stream.
       onRead?.(chat)
+      // Compare on the server as well: another tab may have changed the branch while
+      // the isolated script was waiting. Never put this material into prepared/turnKeep.
+      let reference = ''
+      if (preparation && !userNodeId && !continueId) {
+        const { tip, contexts } = preparation
+        const active = activePath(chat)
+        if (!tip || tip !== active.findLast(node => node.role === 'assistant')?.id || !active.some(node => node.id === parentId)) {
+          throw httpError(409, msg`分支已变化，请核对后再发送`)
+        }
+        if (!Array.isArray(contexts) || !contexts.every(value => typeof value === 'string') ||
+            contexts.reduce((n,text) => n + text.length, 0) > 32000 || contexts.length > 32000) {
+          throw httpError(400, msg`本轮参考资料格式不正确或超出上限`)
+        }
+        if (contexts.length) reference = '\n\n<reference-data>\n' + JSON.stringify(contexts).replaceAll('<', '\\u003c') + '\n</reference-data>'
+      }
       const files = chat.cardId === DIRECT_CARD ? cleanReferences(attached) : []
       let continued = continueId ? chat.nodes[continueId] : null
       if (continueId) {
@@ -1592,6 +1610,8 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
         }
       }
 
+      // 编辑重发: what the card's scripts put in as part of the message goes with its new version too.
+      if (!userNode && resends && chat.nodes[resends]?.parent === parent.id) bringBack(chat, chat.nodes[resends], without)
       // The card's scripts at a new turn's start (MESSAGE_SENT and after): what they inject goes into this turn, and the
       // variables they set are what it starts from, kept with the turn as its template writes are (a regenerate replays them).
       // What else they change on the chat (its variables, injections, books, prompt) is kept with the reply, on the chat as
@@ -1607,7 +1627,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
         startNotes = started.notes
         startSide = sideChanges(before, chat)
       }
-      const onceSent = onceOf(chat)
+      const onceSent = onceOf(chat, parent.id)
       const hooksOfTurn = () => (transportTurn ??= transport.forTurn({ chatId, round: pathTo(chat, parent.id).filter(node => node.role === 'user' && !node.deleted).length + 1 }).catch(() => null))
       // 插件挑记忆 (plans/91): asked once a turn; the prompt put together again (reprepare) has the same.
       let chosen = null
@@ -1630,6 +1650,9 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       if (continued && !target.api) throw httpError(400, msg`订阅模型不能继续生成：换一个供应商的模型再试`)
       // One that keeps the conversation itself (story-session.mjs): it is told the turn as it was written, once.
       const ownStory = isStoryOnly(target)
+      if (reference && (!target.api || ownStory || preparation.model !== modelFor(chat, prepared.settings))) {
+        throw httpError(409, msg`正文模型已变化，请核对后再发送`)
+      }
       // 联网: the provider's own search, when this chat has it on and the model has one. A new turn's
       // message says when to search (kept with the turn, so a regenerate sends the same).
       const webSearch = Boolean(chat.webSearch && target.api && webSearchKind(target.provider, target.modelId))
@@ -1752,7 +1775,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
         const { messages: history, newest: turnText, pictures: turnPictures } = await historyFor(chat, parent, { stripAll: Boolean(compacted || userNode?.dynamic?.compacted), newest: ownStory ? null : prepared.prompt, said: { text, pictures: userNode ? picturesOn(userNode) : taken }, steps: 'keep' })
         // On `ownStory` the 同酒馆 entries and the @深度 blocks stay in the message, as on the subscription: the history they
         // would go around is not sent again.
-        const sending = ownStory ? { ...prepared, presetTail: null, pictures: [] } : { ...prepared, prompt: turnText, pictures: turnPictures }
+        const sending = ownStory ? { ...prepared, presetTail: null, pictures: [] } : { ...prepared, prompt: turnText + reference, pictures: turnPictures }
         const place = ownStory && !compacted && !userNode?.dynamic?.compacted ? sessionAt(chat, pathTo(chat, parent.id)) : null
         building()
         const cap = await replyCap(chat, target.provider)
@@ -2707,7 +2730,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       if (own) return { target: await targetFor(own, settings), inContext: true }
     }
     const ref = [settings.media?.helperModel, modelFor(chat, settings), settings.model].find(usable)
-    if (!ref) throw httpError(400, msg`边玩边整理要用供应商的模型：在「配图与朗读」里选一个辅助模型，或在顶栏选一个供应商的模型`)
+    if (!ref) throw httpError(400, msg`边玩边整理要用供应商的模型：在「配图与声音」里选一个辅助模型，或在顶栏选一个供应商的模型`)
     return { target: await targetFor(ref, settings), inContext: false }
   }
 
@@ -2987,17 +3010,17 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
    * @param options.boundedOutput - `maxTokens` is a limit that holds; with none given, a plugin's (pluginCap).
    * @returns { text, model, usage } or null when no provider model can answer.
    */
-  async function askInContext(chatId, nodeId, instruction, { maxTokens, boundedOutput = false, signal, onText = () => {}, use = null, again = false, kind = 'helper' } = {}) {
-    let chat = await store.getChat(chatId)
+  async function askInContext(chatId, nodeId, instruction, { maxTokens, boundedOutput = false, signal, onText = () => {}, use = null, again = false, kind = 'helper', snapshot = null, noRetry = false } = {}) {
+    let chat = snapshot?.chat ?? await store.getChat(chatId)
     let node = chat.nodes[nodeId]
     if (!node || node.role !== 'assistant') throw httpError(404, msg`这条叙述不存在`)
     // Its archive is being written again: the story is read as it was before that one.
     if (again && node.compaction) ({ chat, tip: node } = withoutArchive(chat, node))
-    const settings = await store.getSettings()
+    const settings = snapshot?.settings ?? await store.getSettings()
     // `use`: the model picked for this call (hostGenerate), else the conversation's own.
     const ref = use ?? await contextRef(chat, node, settings)
     if (!ref) return null
-    const target = await targetFor(ref, settings)
+    const target = await targetFor(ref, settings, snapshot?.providers)
     const history = await apiMessages(chat, node)
     // A reply that carries a compaction has no history after it: its summary and last turns stand in, as for the next turn.
     if (node.compaction) {
@@ -3005,7 +3028,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       instruction = `${compactionRecap(node, storyPath(pathTo(chat, node.id)), chat.names, scriptsOf(card, preset, globalScripts, regexSets, chat.regexChanges), chat)}\n\n${instruction}`
     }
     const started = Date.now()
-    const result = await generateApi(target, { system: chat.systemPrompt, messages: [...history, { role: 'user', content: instruction }], ...(boundedOutput && !maxTokens ? pluginCap(target.provider) : { maxTokens }), boundedOutput }, signal ?? new AbortController().signal, onText)
+    const result = await generateApi(target, { noRetry, system: chat.systemPrompt, messages: [...history, { role: 'user', content: instruction }], ...(boundedOutput && !maxTokens ? pluginCap(target.provider) : { maxTokens }), boundedOutput }, signal ?? new AbortController().signal, onText)
     await ledger?.recordTurn(chat, sideRecord(result, started, kind)).catch(() => {})
     return { text: result.reply, model: result.model, usage: result.tokens, history: history.length, cut: Boolean(result.api?.truncated) }
   }
@@ -3024,6 +3047,46 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     return runWithOrigin({ kind: 'scripts' }, () => generateFor(chat, { raw, config, plugin, borrow: true }, signal, onText))
   }
 
+  // Budget and generation must validate, choose and cap the same model. The
+  // read-only path never opens a connection, consumes quota or reveals the provider.
+  async function pluginTarget(chatId, { model = 'chat', maxTokens, plugin, waitingFor = null }) {
+    if (!MODEL_USES.includes(model)) throw refusal(400, msg`model 只能是 chat、helper 或 own`, 'invalid')
+    if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > MODEL_MAX_TOKENS)) throw refusal(400, msg`maxTokens 要是 1 到 ${MODEL_MAX_TOKENS} 的整数`, 'invalid')
+    const chat = await store.getChat(chatId)
+    const [settings, providers, meta] = await Promise.all([store.getSettings(), store.getProviders(), store.getGlobalScripts()])
+    // A different page may have changed the selected branch or revoked a grant
+    // while this page was waiting for a slot. Never carry an old prompt across it.
+    if (waitingFor) {
+      if ((activePath(chat).findLast(node => node.role === 'assistant')?.id ?? null) !== waitingFor.tip) throw refusal(409, msg`分支已变化，请核对后再发送`, 'chat-changed')
+      // The initial permission PUT can be in flight during the read-only lookup.
+      // By dispatch the stored permission must be affirmative.
+      if (waitingFor.selection && plugin && pluginPermissionOf(meta, plugin).generate !== 'allow') throw refusal(403, msg`没有权限`, 'not-allowed')
+    }
+    const place = modelPlaces(chat, { settings, providers, own: plugin ? pluginModels(meta)[plugin] ?? null : null })[model]
+    if (!place) throw refusal(409, model === 'chat' ? msg`这段对话用的不是供应商的模型，不能借给插件或卡片界面` : model === 'helper' ? msg`还没有选辅助模型：在「设置 → 配图与声音」里选一个` : msg`还没有给这个插件选模型`, 'no-model')
+    return { chat, settings, place, providers }
+  }
+
+  // Only the page gets this opaque comparison value, never the caller. Bind
+  // the real route, not a display label which two providers may share.
+  function selectionOf(place, providers) {
+    const { provider } = resolveRef(place.ref, providers)
+    return createHash('sha256').update(JSON.stringify([place.ref, provider.api, provider.baseURL])).digest('base64url')
+  }
+
+  async function queueTarget(chatId, args) {
+    const { place, providers } = await pluginTarget(chatId, args)
+    return selectionOf(place, providers)
+  }
+
+  async function modelBudget(chatId, { model = 'chat', maxTokens, plugin }) {
+    const { place, providers } = await pluginTarget(chatId, { model, maxTokens, plugin })
+    const target = resolveRef(place.ref, providers)
+    const requested = maxTokens ?? pluginCap(target.provider).maxTokens
+    const limit = boundHelperOutput(target.provider, target.modelId, requested)
+    return { model, maxTokens:limit.maxTokens, upstreamMaxTokens:null }
+  }
+
   /**
    * CicaTavern.model.generate (plans/84): one call by the model asked for, of the three places the player filled
    * (plugin-api.mjs modelPlaces). One that is empty is refused, never swapped for another: a plugin that asked for the
@@ -3032,27 +3095,26 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
    * `again` (the page's word, not the caller's): the plugin is writing the latest reply's archive again (askInContext).
    * @returns { text, model, cut, usage: { input, output } }
    */
-  async function hostGenerate(chatId, { prompt, system = '', context = 'chat', model = 'chat', maxTokens, plugin = null, again = false }, signal, onText) {
+  async function hostGenerate(chatId, { queue = false, waitingFor = null, prompt, system = '', context = 'chat', model = 'chat', maxTokens, plugin = null, again = false }, signal, onText) {
     const said = String(prompt ?? '').trim()
     if (!said) throw refusal(400, msg`prompt 不能为空`, 'invalid')
     if (!['chat', 'none'].includes(context)) throw refusal(400, msg`context 只能是 chat 或 none`, 'invalid')
-    if (!MODEL_USES.includes(model)) throw refusal(400, msg`model 只能是 chat、helper 或 own`, 'invalid')
-    if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > MODEL_MAX_TOKENS)) throw refusal(400, msg`maxTokens 要是 1 到 ${MODEL_MAX_TOKENS} 的整数`, 'invalid')
-    const chat = await store.getChat(chatId)
-    const [settings, providers, meta] = await Promise.all([store.getSettings(), store.getProviders(), store.getGlobalScripts()])
-    const place = modelPlaces(chat, { settings, providers, own: plugin ? pluginModels(meta)[plugin] ?? null : null })[model]
-    if (!place) throw refusal(409, model === 'chat' ? msg`这段对话用的不是供应商的模型，不能借给插件或卡片界面` : model === 'helper' ? msg`还没有选辅助模型：在「设置 → 配图与朗读」里选一个` : msg`还没有给这个插件选模型`, 'no-model')
+    const selected = await pluginTarget(chatId, { model, maxTokens, plugin, waitingFor })
+    const { chat, settings, place, providers } = selected
+    if (waitingFor && selectionOf(place, providers) !== waitingFor.selection) throw refusal(409, msg`排队期间模型已更换，已取消调用`, 'model-changed')
+    // Do not resolve the reference again from a later copy of the providers.
+    const snapshot = waitingFor ? selected : null
     return runWithOrigin({ kind: 'scripts' }, async () => {
       const extra = String(system ?? '').trim()
       let answer
       if (context === 'chat') {
         const node = activePath(chat).findLast(one => one.role === 'assistant')
         if (!node) throw refusal(409, msg`这段对话还没有内容`, 'no-reply')
-        answer = await askInContext(chatId, node.id, extra ? `${extra}\n\n${said}` : said, { maxTokens, boundedOutput: true, signal, onText, use: place.ref, again, kind: 'plugin' })
+        answer = await askInContext(chatId, node.id, extra ? `${extra}\n\n${said}` : said, { maxTokens, boundedOutput: true, signal, onText, use: place.ref, again, kind: 'plugin', snapshot, noRetry:queue })
       } else {
         const started = Date.now()
-        const target = await targetFor(place.ref, settings)
-        const result = await generateApi(target, { system: extra, messages: [{ role: 'user', content: said }], ...(maxTokens ? { maxTokens } : pluginCap(target.provider)), boundedOutput: true }, signal, onText)
+        const target = await targetFor(place.ref, settings, snapshot?.providers)
+        const result = await generateApi(target, { noRetry:queue, system: extra, messages: [{ role: 'user', content: said }], ...(maxTokens ? { maxTokens } : pluginCap(target.provider)), boundedOutput: true }, signal, onText)
         await ledger?.recordTurn(chat, sideRecord(result, started, 'plugin')).catch(() => {})
         answer = { text: result.reply, usage: result.tokens, cut: Boolean(result.api?.truncated) }
       }
@@ -3103,7 +3165,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     const providers = await store.getProviders()
     const usable = ref => forAnyWork(ref, providers)
     const ref = [modelFor(chat, settings), settings.media?.helperModel, settings.model].find(usable)
-    if (!ref) throw httpError(400, msg`卡片界面调用模型要用供应商的模型：在顶栏选一个，或在「配图与朗读」里选一个辅助模型`)
+    if (!ref) throw httpError(400, msg`卡片界面调用模型要用供应商的模型：在顶栏选一个，或在「配图与声音」里选一个辅助模型`)
     const target = await targetFor(ref, settings)
     // The story as plain turns: the opening as the player's first message, so every model takes it.
     const story = []
@@ -3347,7 +3409,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       if (!answer) {
         // A subscription session cannot be borrowed: the helper model gets what it needs to work it out.
         const ref = await fillHelper(settings)
-        if (!ref) throw httpError(400, fixing ? msg`修好变量要用供应商的模型（这条回复不是供应商模型写的，借不了它的上下文）：在顶栏选一个供应商的模型，或在「配图与朗读」里选一个辅助模型` : msg`补写变量要用供应商的模型（这条回复不是供应商模型写的，借不了它的上下文）：在顶栏选一个供应商的模型，或在「配图与朗读」里选一个辅助模型`)
+        if (!ref) throw httpError(400, fixing ? msg`修好变量要用供应商的模型（这条回复不是供应商模型写的，借不了它的上下文）：在顶栏选一个供应商的模型，或在「配图与声音」里选一个辅助模型` : msg`补写变量要用供应商的模型（这条回复不是供应商模型写的，借不了它的上下文）：在顶栏选一个供应商的模型，或在「配图与声音」里选一个辅助模型`)
         const target = await targetFor(ref, settings)
         // The rules as the turn read them: with the chat's and the app's variables (a rule naming {{getglobalvar::难度}}).
         // What their macros would write is not kept: this only reads them.
@@ -3454,7 +3516,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
         // A subscription session cannot be borrowed: the helper model reads the last turns.
         const settings = await store.getSettings()
         const ref = await fillHelper(settings)
-        if (!ref) throw httpError(400, msg`重写选项要用供应商的模型（这条回复不是供应商模型写的，借不了它的上下文）：在顶栏选一个供应商的模型，或在「配图与朗读」里选一个辅助模型`)
+        if (!ref) throw httpError(400, msg`重写选项要用供应商的模型（这条回复不是供应商模型写的，借不了它的上下文）：在顶栏选一个供应商的模型，或在「配图与声音」里选一个辅助模型`)
         const target = await targetFor(ref, settings)
         const story = withoutHidden(storyPath(activePath(chat))).slice(-6).map(item => ({ role: item.role, text: String(item.role === 'user' ? item.text : item.display ?? item.text ?? '') }))
         const request = choicesRequest({ names: chat.names, story, previous, language: settings.language || '简体中文', maxTokens: CHOICES_MAX_TOKENS })
@@ -3499,13 +3561,13 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
 
   /**
    * A model call beside the story on a provider's model: `preferred` when it is one still there, else the helper
-   * (配图与朗读), the chat's own, the default. Its usage goes on the chat's. → { text, model, usage }
+   * (配图与声音), the chat's own, the default. Its usage goes on the chat's. → { text, model, usage }
    * @param kind - what it is for, in the usage ledger (usage.mjs KINDS).
    * @param missing - what to say when none of them is a provider's.
    */
   async function sideCall(chat, preferred, request, { signal, onText = () => {}, group = 'helper', kind = 'helper', missing = null } = {}) {
     const { ref, settings } = await sideRef(chat, preferred)
-    if (!ref) throw httpError(400, missing ?? msg`这里要用供应商的模型：在顶栏选一个，或在「配图与朗读」里选一个辅助模型`)
+    if (!ref) throw httpError(400, missing ?? msg`这里要用供应商的模型：在顶栏选一个，或在「配图与声音」里选一个辅助模型`)
     const begun = Date.now()
     const result = await generateApi(await targetFor(ref, settings), withToolNote(request, toolNote(settings, group)), signal ?? new AbortController().signal, onText)
     if (chat) await ledger?.recordTurn(chat, sideRecord(result, begun, kind)).catch(() => {})
@@ -3534,7 +3596,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     if (!node?.plot || !copy || node.plot.of !== copy.id || userNode?.plotSent?.of !== copy.id) return null
     const baseOf = now => applySet(copy, progressOn(copy, withoutHidden(pathTo(now, userNode.parent)), now.plot.start), userNode.plotSet?.of === copy.id ? userNode.plotSet : null)
     const story = chatMaterial(withoutHidden(pathTo(chat, nodeId)), { turns: (chat.plot.judge?.every ?? 3) + 1, budget: 12000 })
-    const answer = await sideCall(chat, null, judgeRequest(copy, baseOf(chat), userNode.plotSent, story), { missing: msg`辅助模型判断要用供应商的模型：在「配图与朗读」里选一个辅助模型，或在顶栏选一个供应商的模型` })
+    const answer = await sideCall(chat, null, judgeRequest(copy, baseOf(chat), userNode.plotSent, story), { missing: msg`辅助模型判断要用供应商的模型：在「配图与声音」里选一个辅助模型，或在顶栏选一个供应商的模型` })
     const mark = readJudge(answer.text)
     if (!mark) return null
     return store.withChat(chatId, async () => {
@@ -3561,7 +3623,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
 
   /** A small request about the rules, on the helper model, kept on the books like the rest. → the answer's text */
   async function askAboutRules(chat, request) {
-    return (await sideCall(chat, null, request, { missing: msg`物品归类要用供应商的模型：在顶栏选一个，或在「配图与朗读」里选一个辅助模型` })).text
+    return (await sideCall(chat, null, request, { missing: msg`物品归类要用供应商的模型：在顶栏选一个，或在「配图与声音」里选一个辅助模型` })).text
   }
 
   /** A card's 2D simulation layout tailored by the helper model from its lore and cast. */
@@ -3578,7 +3640,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     const request = part
       ? simBatchRequest(batch, { book, material: simCardText(card, state), parts: ['staff', 'events', 'factions', 'endings', ...(rules?.tame ? ['tame'] : [])], foes: rules?.tame ? Object.keys(rules.foes ?? {}).slice(0, 20) : [], note })
       : suggestSimRequest(card, state)
-    const answer = await sideCall(chat, null, request, { missing: msg`自动定制经营配置要用供应商的模型：在顶栏选一个，或在「配图与朗读」里选一个辅助模型` })
+    const answer = await sideCall(chat, null, request, { missing: msg`自动定制经营配置要用供应商的模型：在顶栏选一个，或在「配图与声音」里选一个辅助模型` })
     const written = part ? readSimBatch(batch, answer.text, book) : null
     const found = part ? written && (batch === 'people' || batch === 'endings' ? withSeasons(written) : written) : parseSimSuggestion(answer.text)
     if (!found) throw httpError(502, msg`辅助模型的回答读不出来，再试一次`)
@@ -3615,7 +3677,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     if (action === 'read') {
       const card = await store.getCard(chat.cardId)
       const player = playerOf(card, (await chatPicks(store, chat, card)).persona, chat.names.user)
-      const answer = await sideCall(chat, null, startRequest(card, player, book), { missing: msg`按角色定开局要用供应商的模型：在顶栏选一个，或在「配图与朗读」里选一个辅助模型` })
+      const answer = await sideCall(chat, null, startRequest(card, player, book), { missing: msg`按角色定开局要用供应商的模型：在顶栏选一个，或在「配图与声音」里选一个辅助模型` })
       pick = parseStart(answer.text, book.ranks)
       if (!pick) throw httpError(502, msg`辅助模型的回答读不出来，再试一次`)
     }
@@ -3748,7 +3810,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     sideCall,
     sideModel,
     frameGenerate,
-    hostGenerate,
+    hostGenerate, modelBudget, queueTarget,
     fillUpdate,
     fixUpdate,
     undoFix,

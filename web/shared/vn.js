@@ -822,7 +822,8 @@ function castName(name, names) {
  * @returns {{ kind: 'narration'|'dialogue'|'option'|'scene', text: string, plain: string, speaker: string|null, expression?: string, where?: object }[]}
  */
 export function splitLines(text, { names = [], max = 90, partial = false } = {}) {
-  const source = withOptionsOnly(withoutFolds(text).replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ''))
+  // An HTML comment is never shown, as in the transcript (app.js storyHtml); one still being written, not meanwhile either.
+  const source = withOptionsOnly(withoutFolds(text).replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '').replace(partial ? /<!--[\s\S]*?(?:-->|$)/g : /<!--[\s\S]*?-->/g, ''))
   const rows = []
   for (const paragraph of source.split(/\n{2,}/)) {
     // A line holding only formatting tags joins the next (as renderStory does).

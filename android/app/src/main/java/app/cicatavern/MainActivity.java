@@ -57,6 +57,7 @@ import java.nio.charset.StandardCharsets;
 public class MainActivity extends Activity {
     private static final int PICK_FILES = 1;
     private static final int ASK_MICROPHONE = 2;
+    private static final int ASK_REPLIES = 3;
     private static final long START_TIMEOUT_MS = 60_000;
     // The longest a reply keeps the CPU on, should the page never say it ended.
     private static final long AWAKE_MS = 15 * 60_000;
@@ -82,6 +83,8 @@ public class MainActivity extends Activity {
     private final Runnable screenOff = () -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     private final Runnable networksAgain = this::saveNetworks;
     private ReadingStore reading;
+    private ReplyNotifications replies;
+    private final java.util.concurrent.atomic.AtomicReference<String> pendingReply = new java.util.concurrent.atomic.AtomicReference<>("");
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -93,6 +96,8 @@ public class MainActivity extends Activity {
         update = ApkUpdate.attach(this, state -> main.post(() ->
             web.evaluateJavascript("window.dispatchEvent(new CustomEvent('cicatavern-apk', { detail: " + state + " }))", null)));
         reading = new ReadingStore(getApplicationContext());
+        replies = ReplyNotifications.get(this);
+        if (savedInstanceState == null) pendingReply.set(replies.target(getIntent()));
         newWebView();
         recordCrashes();
         contentSignals = ContentSignals.forPackage(getApplicationContext());
@@ -391,8 +396,23 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        String chat = replies.target(intent);
+        if (chat.isEmpty()) return;
+        pendingReply.set(chat);
+        refreshReplies();
+    }
+
+    private void refreshReplies() {
+        if (web != null && !isDestroyed()) web.evaluateJavascript("window.dispatchEvent(new Event('cicatavern-replies'))", null);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        replies.foreground(true);
+        refreshReplies();
         if (contentSignals != null) contentSignals.resume();
         if (update == null) return;
         update.foreground(true);
@@ -401,6 +421,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        replies.foreground(false);
         if (update != null) update.foreground(false);
         if (contentSignals != null) contentSignals.pause();
         super.onPause();
@@ -547,6 +568,11 @@ public class MainActivity extends Activity {
     /** Android's answer about the microphone: the page's request waiting on it is granted or refused (getUserMedia fails). */
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        if (requestCode == ASK_REPLIES) {
+            replies.permissionResult();
+            refreshReplies();
+            return;
+        }
         if (requestCode != ASK_MICROPHONE) {
             super.onRequestPermissionsResult(requestCode, permissions, results);
             return;
@@ -589,6 +615,47 @@ public class MainActivity extends Activity {
     private final class Bridge {
         private boolean allowed(String key) {
             return bridgeKey.equals(key);
+        }
+
+        @JavascriptInterface
+        public String replyState(String key) {
+            return allowed(key) ? replies.state(MainActivity.this) : "";
+        }
+
+        @JavascriptInterface
+        public void replyMode(String key, String mode, boolean request) {
+            if (!allowed(key)) return;
+            main.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                replies.setMode(mode);
+                if (request) replies.request(MainActivity.this, ASK_REPLIES);
+                refreshReplies();
+            });
+        }
+
+        @JavascriptInterface
+        public void replySettings(String key, String channel) {
+            if (allowed(key)) main.post(() -> replies.settings(MainActivity.this, channel));
+        }
+
+        @JavascriptInterface
+        public boolean testReply(String key) {
+            return allowed(key) && replies.test();
+        }
+
+        @JavascriptInterface
+        public void replyViewing(String key, String chat, String language) {
+            if (allowed(key)) main.post(() -> replies.viewing(chat, language));
+        }
+
+        @JavascriptInterface
+        public void replyForget(String key, String chat) {
+            if (allowed(key) && chat != null) main.post(() -> replies.read(chat));
+        }
+
+        @JavascriptInterface
+        public String takeReply(String key) {
+            return allowed(key) ? pendingReply.getAndSet("") : "";
         }
 
         @JavascriptInterface

@@ -4,6 +4,7 @@
 import { wordsOrPictures } from '/chat-pictures.js'
 import { historyList } from '/history-list.js'
 import { t } from '/i18n.js'
+import { inputQuery } from '/finger.js'
 import { pageZoom } from '/theme.js'
 
 const $ = id => document.getElementById(id)
@@ -34,7 +35,7 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
   const results = historyList(list)
   const pages = $('history-pages')
   const count = $('history-count')
-  const finePointer = matchMedia('(hover: hover) and (pointer: fine)')
+  const finePointer = inputQuery('(hover: hover) and (pointer: fine)')
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
   const state = {

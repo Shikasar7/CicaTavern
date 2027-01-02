@@ -168,6 +168,7 @@ test('a card frame opens its own card\'s 立绘, 场景 and CG with its key, wit
     const res = await fetch(url)
     assert.equal(res.status, 200, url)
     assert.match(res.headers.get('content-type'), /^image\//)
+    assert.equal(res.headers.get('access-control-allow-origin'), '*', `a texture of its own frame: ${url}`)
     assert.equal((await fetch(url.replace(/\?fk=.*/, ''))).status, 401, `no key, no cookie: ${url}`)
     assert.equal((await fetch(url.replace(/fk=\w+/, `fk=${otherInfo.avatarKey}`))).status, 401, `another card's key: ${url}`)
     assert.equal((await fetch(url, { method: 'HEAD' })).status, 401, 'only to read')
@@ -175,6 +176,11 @@ test('a card frame opens its own card\'s 立绘, 场景 and CG with its key, wit
   // This card's key on the other card's pictures.
   const theirs = frameAssets(otherInfo.assets, { origin: base, cardId: other.id, key: info.avatarKey, avatar: '' }, { normalize: normalizePlace, match: matchScene, faces: FACE_NAMES })
   for (const url of [theirs.assetUrl({ sprite: '青禾' }), theirs.assetUrl({ scene: '茶馆' }), theirs.assetUrl({ cg: '初遇' })]) assert.equal((await fetch(url)).status, 401, url)
+  // To the page itself nothing changes, nor does a key open the card's whole file to be read.
+  const signed = { headers: { 'x-agent-tavern-key': await app.store.ensureAccessToken() } }
+  for (const url of [urls[0].replace(/\?fk=.*/, ''), urls[0].replace(/fk=\w+/, `fk=${otherInfo.avatarKey}`), `${base}/api/cards/${card.id}/avatar?whole&fk=${info.avatarKey}`]) {
+    assert.equal((await fetch(url, signed)).headers.get('access-control-allow-origin'), null, url)
+  }
   // Nothing but the pictures: not the lists, not the card.
   for (const url of [`/api/cards/${card.id}/sprites`, `/api/cards/${card.id}/scenes`, `/api/cards/${card.id}/cgs`, `/api/cards/${card.id}`, `/api/chats/${chat.id}/frame-info`]) {
     assert.equal((await fetch(`${base}${url}?fk=${info.avatarKey}`)).status, 401, url)

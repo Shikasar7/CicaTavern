@@ -5,6 +5,7 @@
 // player reaches it, or the end of the reply (好感 +5, 获得：铜钥匙).
 // Only reads the chat's state (web/shared/hud.js); the model is asked for nothing.
 import { t } from '/i18n.js'
+import { inputQuery } from '/finger.js'
 import { HUD_GROUND, HUD_LINES, HUD_SHARE, HUD_SIZE, hasIcon, hudFit, hudPages, hudPicks, hudRows, hudView, iconFor, letterFor, noteIcon, pageOwner } from '/shared/hud.js'
 
 // Per card: { paths, looks, breaks, page } — what the player chose to keep (in their order) and how, which of them
@@ -80,7 +81,7 @@ export function initVnHud({ el, prefs, savePrefs, open, slider, narrow = () => f
   const foot = el('div', { class: 'vn-hud-foot', hidden: true }, [whose, el('span', { class: 'vn-hud-turns' }, [back, dots, next])])
   // Under a finger the whole foot turns the page: a dot is too small to aim at.
   foot.addEventListener('click', event => {
-    if (!swiped && matchMedia('(hover: none)').matches) {
+    if (!swiped && inputQuery('(hover: none)').matches) {
       event.stopPropagation()
       goTo(page + 1 < pages.length ? page + 1 : 0)
     }

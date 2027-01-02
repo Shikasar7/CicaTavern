@@ -73,6 +73,21 @@ for (const [where, size] of [['on a computer', {}], ['on a phone', { width: 390,
   })
 }
 
+test('a stage that comes up while the player is typing leaves them their box', { skip, timeout: 60000 }, async t => {
+  const { page, mode } = await open(t, `setTimeout(() => {${STAGE()}}, 1500)`)
+  await page.until("document.querySelector('iframe.script-frame[data-loaded]')")
+  await page.evaluate("document.getElementById('input').focus()")
+  const words = '今晚外面下着雨你在等谁呢我给你带了伞'
+  for (const letter of words) {
+    await page.cdp('Input.insertText', { text: letter })
+    await new Promise(resolve => setTimeout(resolve, 130))
+  }
+  await page.until(`${mode} === 'full,open,stage'`)
+  for (const letter of '还有点心') await page.cdp('Input.insertText', { text: letter })
+  assert.equal(await page.evaluate("document.getElementById('input').value"), words + '还有点心')
+  assert.equal(await page.evaluate('document.activeElement.id'), 'input')
+})
+
 test('the same layer of a script that does not look for them stays in the small window, as ever', { skip, timeout: 60000 }, async t => {
   const { page, mode } = await open(t, `const stage = document.createElement('div'); stage.textContent = '面板'; stage.style.cssText = '${LAYER}top:42px;bottom:68px'; document.body.append(stage); parent.postMessage({ told: { bars: [Boolean(parent.document.getElementById('top-bar')), document.querySelectorAll('#form_sheld, #send_form').length] } }, '*')`.replaceAll('#form_sheld, #send_form', '#form' + '_\' + \'sheld').replaceAll("'top-bar'", "'top' + '-bar'"))
   await page.until(`${mode} === 'docked,open'`)

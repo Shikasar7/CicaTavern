@@ -42,7 +42,7 @@ function fixture() {
     body('  async createMessages({ messages },', '\n  },') + '\n  },',
     '})',
   ].join('\n'), {
-    viewOrder, ui, api, stillOpen:id=>id===ui.chat.id, writersBody:nothing,
+    viewOrder, ui, api, stillOpen:id=>id===ui.chat.id, writersBody:nothing, frameApi:{recheck:nothing},
     TAVERN_EVENTS:{MESSAGE_EDITED:'edited'},
     displayChat:chat=>{ui.chat=chat;calls.push(['display', chat.state.n])},
     broadcastEvent:(type,at)=>calls.push([type,at,ui.chat.state.n]),

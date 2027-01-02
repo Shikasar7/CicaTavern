@@ -8,9 +8,6 @@ import { guardOn, pinnedOf, pinsOf } from '/shared/game/sheet.js'
 import { INSIGHT_NEEDS, MAX_PINNED, cleanInsight, pinShown } from '/shared/game/guard.js'
 
 const TABS = () => [['self', t`角色`], ['party', t`队伍`], ['growth', t`成长`], ['bag', t`背包`], ['quests', t`任务`], ['map', t`地图`], ['deeds', t`成就`], ['sound', t`声音`]]
-const LAYER_WORDS = () => [['effects', t`音效`], ['ambience', t`环境音`], ['music', t`音乐`]]
-const MODE_WORDS = () => [['all', t`列表循环`], ['shuffle', t`随机播放`], ['one', t`单曲循环`]]
-const MAX_TRACK = 28 * 1024 * 1024
 const EFFECT_WORDS = (energy = '') => ({ heal: t`回血`, energy: energy ? t`回${energy}` : t`回气力`, calm: t`回复理智`, damage: t`攻击`, cure: t`解除异常`, boost: t`增益`, tame: t`收服道具`, gear: t`装备`, teach: t`学会技能（秘籍）`, talent: t`提升资质`, none: t`只有剧情用途` })
 const SIZE_WORDS = () => ({ small: t`小`, medium: t`中等`, large: t`大` })
 const LURE_WORDS = () => ({ small: '+3', medium: '+6', large: t`必定成功` })
@@ -19,10 +16,10 @@ const asked = new Set()
 
 /**
  * @param deps - { el, api, toast, chat, tab (the page to open on), book, play (web/game-play.js), sound (web/game-sound.js), queue () → the turn's
- *   operations, addOp (op), fill (text), onBook (book), onMusic () (the tracks changed), onClose (), itemPicture (an
+ *   operations, addOp (op), fill (text), onBook (book), openSound () (the 音乐与音效 window, web/sound-window.js), onClose (), itemPicture (an
  *   item's name → the card's 界面图 of that very name, or '') }
  */
-export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self', book: firstBook, play, sound, queue, addOp, fill, onBook, onMusic, onClose, onChat = null, faceFor = null, slab = null, itemPicture = /** @type {(name: string) => string} */ (() => ''), partyBar = () => null, venue = '', localScenes = null, present = null }) {
+export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self', book: firstBook, play, sound, queue, addOp, fill, onBook, openSound = null, onClose, onChat = null, faceFor = null, slab = null, itemPicture = /** @type {(name: string) => string} */ (() => ''), partyBar = () => null, venue = '', localScenes = null, present = null }) {
   let book = firstBook
   let chat = firstChat
   let tab = firstTab
@@ -526,93 +523,10 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
     ]
   }
 
-  // The player's tracks: read when the page is first opened.
-  let tracks = null
-
-  function useChoices(value) {
-    const places = play.visitedPlaces(chat.path, []).places.map(place => place.name)
-    const list = [['story', t`故事`], ['battle', t`战斗`], ...places.map(name => [name, name])]
-    if (value && !list.some(([key]) => key === value)) list.push([value, value])
-    return list.map(([key, text]) => el('option', { value: key, text, selected: key === value }))
-  }
-
-  function trackRow(track) {
-    const use = el('select', { 'aria-label': t`${track.name}用在哪里` }, useChoices(track.use))
-    use.addEventListener('change', () => api(`/api/cards/${chat.cardId}/music/${track.id}`, { method: 'PUT', body: { use: use.value } }).then(next => {
-      Object.assign(track, next)
-      onMusic()
-    }, error => toast(error.message)))
-    const remove = () => api(`/api/cards/${chat.cardId}/music/${track.id}`, { method: 'DELETE' }).then(() => {
-      tracks = tracks.filter(item => item !== track)
-      onMusic()
-      render()
-    }, error => toast(error.message))
-    return el('div', { class: 'bag-thing' }, [
-      el('div', { class: 'bag-main' }, [el('span', { class: 'bag-name', text: track.name }), use]),
-      el('button', { type: 'button', class: 'btn small', text: t`删除`, onclick: remove }),
-    ])
-  }
-
-  function pickTrack(input) {
-    const file = input.files[0]
-    input.value = ''
-    if (!file) return
-    if (file.size > MAX_TRACK) return toast(t`文件太大，音乐不能超过 28 MB`)
-    const reader = new FileReader()
-    reader.onload = () => api(`/api/cards/${chat.cardId}/music`, { method: 'POST', body: { name: file.name.replace(/\.[^.]+$/, ''), use: 'story', data: reader.result } }).then(track => {
-      tracks = [...tracks, track]
-      // Music is off until there is some: the player has just asked for it.
-      if (!sound.prefs().music) sound.setPrefs({ music: 0.6 })
-      onMusic()
-      render()
-    }, error => toast(error.message))
-    reader.readAsDataURL(file)
-  }
-
-  function soundPage() {
-    if (!sound) return [el('p', { class: 'hint', text: t`这个页面放不了声音。` })]
-    if (!tracks) {
-      api(`/api/cards/${chat.cardId}/music`).then(view => view.tracks, () => []).then(list => {
-        tracks = list
-        if (dialog.open && tab === 'sound') render()
-      })
-      return []
-    }
-    const prefs = sound.prefs()
-    const master = el('input', { type: 'checkbox', checked: prefs.on, 'aria-label': t`声音` })
-    master.addEventListener('change', () => {
-      sound.setPrefs({ on: master.checked })
-      render()
-    })
-    const slider = ([layer, label]) => {
-      const input = el('input', { type: 'range', min: 0, max: 100, value: Math.round(prefs[layer] * 100), 'aria-label': label, disabled: !prefs.on })
-      input.addEventListener('input', () => sound.setPrefs({ [layer]: Number(input.value) / 100 }))
-      if (layer === 'effects') input.addEventListener('change', () => sound.play('hit'))
-      return el('div', { class: 'bag-row' }, [el('span', { class: 'bag-name', text: label }), input])
-    }
-    const file = el('input', { type: 'file', accept: 'audio/*', hidden: true })
-    file.addEventListener('change', () => pickTrack(file))
-    const mode = el('select', { 'aria-label': t`播放方式` }, MODE_WORDS().map(([key, text]) => el('option', { value: key, text, selected: key === prefs.musicMode })))
-    mode.addEventListener('change', () => sound.setPrefs({ musicMode: mode.value }))
-    const skip = el('button', { type: 'button', class: 'btn small', text: t`下一首`, onclick: () => sound.skip() })
-    return [
-      el('label', { class: 'bag-row' }, [master, el('span', { class: 'bag-name', text: t`打开声音` })]),
-      ...LAYER_WORDS().map(slider),
-      el('p', { class: 'hint', text: t`环境音和音乐只在视觉小说里响，朗读时自动压低。` }),
-      el('h3', { text: t`背景音乐` }),
-      el('p', { class: 'hint', text: t`用你自己的音乐文件，只存在这张卡下面，不随卡导出。` }),
-      ...tracks.map(trackRow),
-      tracks.length > 1 && el('div', { class: 'bag-row' }, [el('span', { class: 'bag-name', text: t`播放方式` }), mode, skip]),
-      tracks.length > 1 && el('p', { class: 'hint', text: t`用在同一处的几首排成一个歌单，按这里选的方式接着放。` }),
-      file,
-      el('button', { type: 'button', class: 'btn small', text: t`上传音乐`, onclick: () => file.click() }),
-    ]
-  }
-
   function render() {
     // 成长 has a page of its own only where the card counts it.
     if (tab === 'growth' && !grows()) tab = 'self'
-    const pages = TABS().filter(([key]) => !localScenes || key !== 'sound').filter(([key]) => key !== 'growth' || grows())
+    const pages = TABS().filter(([key]) => key !== 'sound' || openSound).filter(([key]) => key !== 'growth' || grows())
     // The embedded menu can give the player's existing equipment controls their own page.
     const now = present ? sheet() : null
     const equipment = present ? growth.gearSection({ el, who: now, sheet: now, book, act }) : []
@@ -621,10 +535,15 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
     tabs.replaceChildren(...pages.map(([key, label]) => el('button', {
       type: 'button', role: 'tab', 'aria-selected': String(key === tab), class: key === tab ? 'on' : '',
       text: key === 'party' ? said('party', label) : key === 'bag' ? said('bag', label) : label,
-      onclick: () => { tab = key; render() },
+      onclick: () => {
+        // 声音 is a window of its own, over this one.
+        if (key === 'sound') return openSound()
+        tab = key
+        render()
+      },
     })))
     const growthPage = () => growth.growthPage({ el, sheet: sheet(), book, path: chat.path, go: next => { tab = next; render() } })
-    const page = { self: selfPage, gear: () => equipment, party: partyPage, growth: growthPage, bag: bagPage, quests: questsPage, map: mapPage, deeds: deedsPage, sound: soundPage }[tab]
+    const page = { self: selfPage, gear: () => equipment, party: partyPage, growth: growthPage, bag: bagPage, quests: questsPage, map: mapPage, deeds: deedsPage }[tab]
     body.replaceChildren(...page().filter(Boolean))
     present?.({ dialog, body, tabs, tab, keys: pages.map(([key]) => key), now })
     if (!localScenes && tab === 'bag') sortThings()

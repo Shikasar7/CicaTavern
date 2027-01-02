@@ -156,7 +156,7 @@ export function createListen({ providers, proxy = () => null }) {
     const prompt = transcribePrompt(language, names)
     if (media.sttSource === 'browser') throw httpError(400, msg`浏览器识别在页面里进行，不经过服务端`)
     if (media.sttSource === 'local') {
-      if (!media.sttUrl) throw httpError(400, msg`还没填本地转写服务的地址：在「配图与朗读 → 语音输入」里填`)
+      if (!media.sttUrl) throw httpError(400, msg`还没填本地转写服务的地址：在「配图与声音 → 语音输入」里填`)
       const url = localEndpoint(media.sttUrl)
       const local = { name: msg`本地转写服务`, baseURL: url, api: 'openai-completions', apiKey: '', headers: {}, proxy: 'direct' }
       let result
@@ -170,9 +170,9 @@ export function createListen({ providers, proxy = () => null }) {
       }
       return { text: transcriptText(result), by: new URL(url).host }
     }
-    if (media.sttSource !== 'provider') throw httpError(400, msg`还没选语音输入用什么转写：在「配图与朗读 → 语音输入」里选`)
+    if (media.sttSource !== 'provider') throw httpError(400, msg`还没选语音输入用什么转写：在「配图与声音 → 语音输入」里选`)
     const provider = (await providers()).find(p => p.id === media.sttProvider)
-    if (!provider) throw httpError(400, media.sttProvider ? msg`语音输入选的供应商已经删除：在「配图与朗读 → 语音输入」里重新选` : msg`语音输入还没选供应商：在「配图与朗读 → 语音输入」里选`)
+    if (!provider) throw httpError(400, media.sttProvider ? msg`语音输入选的供应商已经删除：在「配图与声音 → 语音输入」里重新选` : msg`语音输入还没选供应商：在「配图与声音 → 语音输入」里选`)
     if (!transcribes(provider)) throw httpError(400, msg`${provider.name} 是 Anthropic 接口，没有语音转写接口`)
     const model = media.sttModel || suggestedModel(provider.baseURL)
     let result

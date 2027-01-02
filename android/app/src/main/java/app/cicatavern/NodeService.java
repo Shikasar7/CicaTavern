@@ -22,6 +22,7 @@ public class NodeService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        ReplyNotifications.get(this).service(true);
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "后台服务", NotificationManager.IMPORTANCE_MIN));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
@@ -40,6 +41,12 @@ public class NodeService extends Service {
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         stopSelf();
+    }
+
+    @Override
+    public void onDestroy() {
+        ReplyNotifications.get(this).service(false);
+        super.onDestroy();
     }
 
     @Override

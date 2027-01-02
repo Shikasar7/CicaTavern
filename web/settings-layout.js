@@ -16,8 +16,8 @@ export function createSettingsLayout({
   guard, api, el, toast, ui, selectCard, openChat, saveFile, downloadPath, android, globalScriptsChanged, settingsMenu,
   cardPermissions, GLOBAL_OWNER, showBlockWords, renderChat, renderChats, $, openSettings, pickLabel, personas, presetsUi, mediaUi,
   openGallery, openCardRules, openUsage, providersUi, openPersonas, regexUi, openToolPrompts, openQuickReplies, openBookManager,
-  updateUi, onPhone, OTHER_LANGUAGE_NAME, workshopUi, openManual, loadPlugins, pluginsList, loadExtensionsWindow, openChanges,
-  openSync, syncWaiting, openErrorLog, saveSettings, setChat, presence, fmt, requestScripts, tokensText, contextUsed,
+  updateUi, onPhone, replyAlerts, OTHER_LANGUAGE_NAME, workshopUi, openManual, loadPlugins, pluginsList, loadExtensionsWindow, loadAddonsWindow, openChanges,
+  openSync, openSound, syncWaiting, openErrorLog, saveSettings, setChat, presence, fmt, requestScripts, tokensText, contextUsed,
 }) {
   /** 设置 → 更多 → 使用空间 (web/storage.js, loaded when first opened): what each card and chat takes on disk. */
   const openStorage = guard(async () => {
@@ -118,10 +118,15 @@ export function createSettingsLayout({
     persona: t`玩家 人设 名字`,
     blockwords: t`敏感词 替换`,
     errors: t`日志 诊断`,
+    reminders: t`通知 提醒 后台 灵动岛 进度 锁屏 弹窗`,
     network: t`proxy 翻墙`,
     access: t`局域网 Tailscale 手机`,
     memory: t`记忆簿`,
     manual: t`帮助 教程 说明书`,
+    // The category's name before 4.1.0, as older guides write it.
+    'media-image': t`配图与朗读`,
+    'media-voice': t`配图与朗读 TTS 配音`,
+    'media-sound': t`配图与朗读 声音 BGM 歌单 雨声 静音`,
   })
 
   /** What sits in the windows the settings open, which are not drawn until then. */
@@ -137,14 +142,14 @@ export function createSettingsLayout({
         markWords(field.label)
       },
     }))
-    const media = (title, section, text) => ({ title, group: t`配图与朗读`, place: '', text, go: () => mediaUi.openSettings(section) })
+    const media = (title, section, text) => ({ title, group: t`配图与声音`, place: '', text, go: () => mediaUi.openSettings(section) })
     return [
       ...preset(basic, '', t`基础预设`),
       ...preset(fieldsOf(VN_ID), VN_ID, t`视觉小说预设`),
       media(t`画图方式`, 'image', t`NovelAI ComfyUI SD WebUI Gemini 出图 生图 中转 接口地址`),
       media(t`配图提示词`, 'prompt', t`辅助模型 提示词`),
       media(t`我的画风`, 'style-library', t`画师串 画风 默认画风 所有卡`),
-      { title: t`图库`, group: t`配图与朗读`, place: '', text: t`所有图片 CG 立绘 背景 配图 批量导出 打包下载`, go: () => openGallery() },
+      { title: t`图库`, group: t`配图与声音`, place: '', text: t`所有图片 CG 立绘 背景 配图 批量导出 打包下载`, go: () => openGallery() },
       media(t`朗读来源`, 'voice', t`TTS 音色 Fish MiniMax 配音`),
       ...(card ? [media(t`这张卡的画风`, 'card-style', t`画风 LoRA`), media(t`角色名册`, 'roster', t`立绘 人设图`), media(t`这张卡的音色`, 'card-voice', t`对白音色 旁白音色`)] : []),
       ...(card ? [{ title: t`游戏规则`, group: card.name, place: '', text: t`检定 骰子 战斗 难度 频率 属性 技能 敌人 图鉴`, go: () => openCardRules(card) }] : []),
@@ -322,6 +327,10 @@ export function createSettingsLayout({
         summary: () => t`朗读来源和默认对白音色，每张卡的音色`,
       },
       {
+        id: 'media-sound', title: t`音乐与音效`, action: () => openSound(),
+        summary: () => t`背景音乐的上传、切歌和循环，音乐、环境音和战斗音效的音量`,
+      },
+      {
         id: 'dictation', title: t`语音输入`, action: () => mediaUi.openSettings('stt'),
         summary: () => t`点输入框旁的麦克风说话，转成文字填进输入框：录音交给谁转写`,
       },
@@ -333,6 +342,10 @@ export function createSettingsLayout({
       {
         id: 'reading', title: t`阅读`, look: 'shared', pane: settingsPages.reading,
         summary: () => (form.replyToTop.checked ? t`回复写完后回到它的开头` : t`回复写完后停在末尾`),
+      },
+      {
+        id: 'reminders', title: t`写完提醒`, look: 'shared', pane: settingsPages.reminders,
+        hidden: () => !replyAlerts.available(), summary: () => replyAlerts.summary(),
       },
       {
         id: 'background', title: t`后台运行`, look: 'shared', pane: settingsPages.background, hidden: () => !onPhone(),
@@ -371,6 +384,10 @@ export function createSettingsLayout({
         // 扩展 (web/extensions-window.js): code that runs in the app's own page; not in every edition (server/edition.mjs).
         id: 'extensions', title: t`扩展`, look: 'shared', hidden: () => !ui.features?.extensions, action: guard(async () => (await loadExtensionsWindow()).open()),
         summary: () => t`直接在应用页面里运行，能换界面、接管发送，从工坊或本地文件安装`,
+      }, {
+        // 官方附加包 (web/addons-window.js): model backends given out on their own; on a computer only (server/edition.mjs).
+        id: 'addons', title: t`官方附加包`, look: 'shared', hidden: () => !ui.features?.addons, action: guard(async () => (await loadAddonsWindow()).open()),
+        summary: () => t`官方另外发布的功能，不是每个人都用得上，从文件安装`,
       }, {
         id: 'changes', title: t`改动和回收站`, look: 'shared', action: () => openChanges(),
         summary: () => t`插件和脚本改过什么，能撤销；删掉的角色卡、预设、世界书和人设留 30 天，能还原`,
@@ -427,14 +444,14 @@ export function createSettingsLayout({
     const panels = [
       { id: 'model', title: t`模型`, icon: MENU_ICONS.model, rows: ['model', 'providers', 'compaction', 'memory'] },
       { id: 'write', title: t`写作`, icon: MENU_ICONS.write, rows: ['persona', 'styles', 'style', 'presets', 'regex', 'helper-scripts', 'blockwords', 'quick-replies', 'tool-prompts', cardPicksRow, 'picks'] },
-      { id: 'media', title: t`配图与朗读`, icon: MENU_ICONS.picture, rows: ['media-image', 'media-voice', 'dictation'] },
+      { id: 'media', title: t`配图与声音`, icon: MENU_ICONS.picture, rows: ['media-image', 'media-voice', 'media-sound', 'dictation'] },
       { id: 'books', title: t`世界书与状态`, icon: MENU_ICONS.book, rows: ['scan', 'manage-books', cardRow, 'books'] },
       { id: 'link', title: t`连接`, icon: MENU_ICONS.link, rows: ['network', 'access'] },
       { id: 'workshop', title: t`创意工坊`, icon: MENU_ICONS.workshop, rows: ['workshop-open', 'workshop'] },
-      { id: 'more', title: t`更多`, icon: MENU_ICONS.tools, rows: ['manual', 'plugins', 'extensions', 'changes', 'sync', 'backup', 'storage', 'reading', 'background', 'interface', 'update', 'privacy', 'errors', 'perf', 'shortcut', 'start-menu', 'show-prompt', 'rebuild-prompt', 'stop-server'] },
+      { id: 'more', title: t`更多`, icon: MENU_ICONS.tools, rows: ['manual', 'plugins', 'extensions', 'addons', 'changes', 'sync', 'backup', 'storage', 'reading', 'reminders', 'background', 'interface', 'update', 'privacy', 'errors', 'perf', 'shortcut', 'start-menu', 'show-prompt', 'rebuild-prompt', 'stop-server'] },
     ]
     // The ? on a page of its own; the rows that open another window have it there.
-    const chapters = { model: 'model', network: 'model', style: 'writing', picks: 'writing', compaction: 'memory', memory: 'memory', scan: 'books', books: 'books', access: 'devices', background: 'devices', reading: 'looks', interface: 'looks', update: 'data', privacy: 'data' }
+    const chapters = { model: 'model', network: 'model', style: 'writing', picks: 'writing', compaction: 'memory', memory: 'memory', scan: 'books', books: 'books', access: 'devices', reminders: 'devices', background: 'devices', reading: 'looks', interface: 'looks', update: 'data', privacy: 'data' }
     for (const section of sections) section.guide = chapters[section.id]
     settingsRows = panels.flatMap(panel => panel.rows.flatMap(id => sections.filter(section => section.id === id).map(section => ({ panel: panel.title, title: section.title, section }))))
     settingsMenu().mount({

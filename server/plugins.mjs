@@ -14,7 +14,7 @@ import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import { keptScripts } from './preset-scripts.mjs'
 import { cleanEntry, switchEntry } from '../web/shared/frame-permissions.js'
 import { asTheyRun, globalPermissions, listOf, pluginPermissionOf, pluginPermissions, withGonePlugin, withPluginAnswers } from './global-scripts.mjs'
-import { ABILITIES, reachesFurther, scanPieces, usesCommands } from './workshop/scan.mjs'
+import { ABILITIES, reachesFurther, scanPieces, usesCommands, modelFeatures } from './workshop/scan.mjs'
 import { contentPrint, MAX_FILE } from './workshop/format.mjs'
 import { msg } from './i18n.mjs'
 import { unpackedFileRefs, unpackedFileWords } from './file-refs.mjs'
@@ -152,7 +152,10 @@ export function pluginNeedsApp(plugin, uses = scanPlugin(plugin)?.uses ?? []) {
   const further = reachesFurther(piecesOf(plugin))
   const reached = further.length && (!named || compareVersions(named.version, REACH_SINCE) < 0) ? { version: REACH_SINCE, codes: further } : named
   // CicaTavern.commands needs no ability, only the app that has it.
-  const abilities = usesCommands(piecesOf(plugin)) && (!reached || compareVersions(reached.version, EXTEND_SINCE) < 0) ? { version: EXTEND_SINCE, codes: ['commands'] } : reached
+  const withCommands = usesCommands(piecesOf(plugin)) && (!reached || compareVersions(reached.version, EXTEND_SINCE) < 0) ? { version: EXTEND_SINCE, codes: ['commands'] } : reached
+  const extra = modelFeatures(piecesOf(plugin))
+  const abilities = extra.length && (!withCommands || compareVersions(withCommands.version, '4.1.0') < 0)
+    ? { version:'4.1.0', codes:extra } : withCommands
   const file = plugin?.requires?.app ?? ''
   return { app: newestVersion([file, abilities?.version ?? '']), file, abilities }
 }

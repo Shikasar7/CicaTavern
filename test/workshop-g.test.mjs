@@ -42,5 +42,5 @@ test('针对性复核 G1–G3: the page keeps the chat\'s untold writes apart, a
   assert.match(app, /if \(ui\.chat && CONTINUE_COMMAND\.test\(text\) && by\.length\) writersNeed\(\{ card: ui\.chat\.cardId, writers: by \}, 'send'\)/)
   const say = app.slice(app.indexOf('function sayDraftHeld'), app.indexOf('/** The writers in the box the player has not trusted'))
   assert.match(say, /const trustable = one && !one\.unknownWriter && !one\.gone/)
-  assert.match(app, /function globalScriptsChanged\(view\) \{\s*ui\.globalScripts = view[\s\S]{0,140}renderDraftWriters\(\)/)
+  assert.match(app, /function globalScriptsChanged\(view\) \{\s*ui\.globalScripts = view\b[^}]{0,300}renderDraftWriters\(\)/)
 })

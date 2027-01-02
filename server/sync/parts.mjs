@@ -7,6 +7,8 @@
 // holds: markers never conflict, the order is the primary side's with what only the other side has after it.
 // A file of the item (a picture, a script) is a part too: its key ['f:<rel>'], its value the file's hash.
 import { createHash } from 'node:crypto'
+import { cleanFileIndex } from '../../web/shared/card-files.js'
+import { cleanImageIndex } from '../../web/shared/card-images.js'
 import { picturesOn } from '../chat-pictures.mjs'
 import { MAX_ENTRIES, memoryOf, trimLog, memoryRecord, stampMemory, supersedes, keepRestrictions } from '../memory-snapshot.mjs'
 
@@ -442,6 +444,11 @@ function settleOrder({ before, after, now }, has) {
   const kept = putIn(only(now, has), before.filter(id => has.has(id)), before)
   const back = putIn(only(before, has), now.filter(id => has.has(id)), now)
   return { order: moved ? back : kept, kept, back, conflict: moved && movedSince }
+}
+
+/** The names on disk that a card's merged list still needs after a rename on one side and a deletion on the other. */
+export function cardFilesIn(kind, list) {
+  return kind === 'files' ? Object.values(cleanFileIndex(list.files)).map(one => one.file) : Object.values(cleanImageIndex(list.images))
 }
 
 /**

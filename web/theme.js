@@ -13,6 +13,7 @@
 //   written into a <style> of their own (paletteCss); 细调颜色 changes them one by
 //   one, 对话修改 (talk-dialog.js) has them written from a few words, previewed first.
 import { t } from '/i18n.js'
+import { namedPhone } from '/finger.js'
 import { currentLook, currentVnTheme, followStyle, lookNames, namePlaces, setLook, setVnTheme } from '/game-look.js'
 import { themeCss, themeSwatch, uiMarks } from '/shared/theme-pack.js'
 import { createReveal } from '/stream-reveal.js'
@@ -295,7 +296,8 @@ export function applyReading(value) {
   return reading
 }
 
-const touchScreen = matchMedia('(hover: none)')
+// A phone that says it has a mouse (finger.js) is sized as the others are; index.html reads it the same way.
+const touchScreen = namedPhone ? { matches: true } : matchMedia('(hover: none)')
 const DEVICE_VIEWPORT = 'width=device-width, initial-scale=1, viewport-fit=cover'
 // The Mac app zooms its own view (launcher/mac/main.swift).
 const nativeZoom = () => (window.cicatavernNative?.pageZoom ? window.webkit?.messageHandlers?.pageZoom : null)

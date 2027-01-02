@@ -8,7 +8,7 @@ import { removeUnusedPictures } from './chat-pictures.mjs'
 import { blockSent } from './blockwords.mjs'
 import { isStoryOnly, keepSession } from './story-session.mjs'
 import { newId } from './store.mjs'
-import { afterTurn } from './injections.mjs'
+import { afterTurn, withMessage } from './injections.mjs'
 import { applyStateUpdates, applyWrites, displayText, keepReadOnly, writeLabels } from './state.mjs'
 import { applyTurnGlobals } from './turn-globals.mjs'
 import { applySide } from './turn-side.mjs'
@@ -83,7 +83,8 @@ import { settledSim } from './sim.mjs'
 const GAP_KEPT_MS = 3000
 
 /** @param {TurnInput} input @param {string} now @returns {UserNode} */
-function makeUserNode({ parent, prepared, text, files, pictures, play, by }, now) {
+function makeUserNode({ parent, prepared, text, files, pictures, play, by, onceSent = [] }, now) {
+  const sentWith = withMessage(onceSent)
   return {
     id: newId(),
     parent: parent.id,
@@ -95,6 +96,8 @@ function makeUserNode({ parent, prepared, text, files, pictures, play, by }, now
     ...(prepared.prefill ? { prefill: prepared.prefill } : {}),
     injected: prepared.injected,
     injectedTitles: prepared.injectedTitles,
+    // 编辑重发 sends them again with it, and the card knows by them what was done on this branch (injections.mjs).
+    ...(sentWith.length ? { sentWith } : {}),
     ...(prepared.recalledTitles?.length ? { recalled: prepared.recalled, recalledTitles: prepared.recalledTitles, ...(prepared.recalledBy ? { recalledBy: prepared.recalledBy } : {}) } : {}),
     // 应用帮助: the help sections this message carried (later ones leave them out).
     ...(prepared.helpIds?.length ? { helpIds: prepared.helpIds } : {}),
@@ -335,7 +338,7 @@ export function createTurnCommitter({
       // 撤销修复 is for the latest reply: the one this turn follows keeps that it was put right, not what it was before.
       if (fresh.nodes[parent.id]?.varFix?.before) delete /** @type {{ before?: any }} */ (fresh.nodes[parent.id].varFix).before
       // The injections for one turn only that this one sent go; one made while the reply was written is the next turn's.
-      if (!replaying) afterTurn(fresh, onceSent)
+      if (!replaying) afterTurn(fresh, onceSent, { parent: parent.id, reply: node.id })
       // Also lifts a rollback on the parent: the new turn is now the visible branch.
       selectNode(fresh, node.id)
       if (!target.api) subscription.afterTurn(fresh, outcome)

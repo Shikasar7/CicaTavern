@@ -4,8 +4,8 @@ summary: 卡、预设、全局的酒馆助手脚本放在哪、怎么被分到�
 since: 2.4.3
 checked: 4.0.1
 help: [chat-show-reasoning, card-helper-scripts, card-script-hooks, card-script-buttons, card-script-fullscreen, preset-helper-scripts, global-helper-scripts, card-scripts-switch, card-ui-permissions, card-ui-generate, card-ui-chat-page, workshop-publish, preset-thinking, plugins-transport, card-ui-face-takeover, plugin-overlay, context-memory-book]
-sources: [server/card-scripts.mjs, server/helper-scripts.mjs, web/shared/th-api.js, web/card-scripts.js, web/compat.js, server/schema.mjs, server/preset-scripts.mjs, server/global-scripts.mjs, server/workshop/scan.mjs, web/card-check.js, server/transport.mjs, server/transport-turn.mjs, server/turn-commit.mjs, server/plugin-reads.mjs]
-fingerprint: 56f1f795afbf
+sources: [web/model-queue.js, web/send-pipeline.js, web/frame-api.js, server/engine.mjs, server/card-scripts.mjs, server/helper-scripts.mjs, web/shared/th-api.js, web/card-scripts.js, web/compat.js, server/schema.mjs, server/preset-scripts.mjs, server/global-scripts.mjs, server/workshop/scan.mjs, web/card-check.js, server/transport.mjs, server/transport-turn.mjs, server/turn-commit.mjs, server/plugin-reads.mjs]
+fingerprint: a12cf5d4f6f5
 ---
 
 # 卡里的酒馆助手脚本在 CicaTavern 里怎么跑
@@ -294,6 +294,7 @@ ensureReasoning()
 
 - 第一次「自己发送输入框里的内容」「自己调用模型」「经 CicaTavern 连接的地址」时各问玩家一次，之后照玩家的选择（`#card-ui-permissions`）。4.0.0 起，要改请求的（听「页面上的脚本」里那三个事件的）在下一次发送前也问一次。在界面里点它的按钮发送算玩家自己发的，不用问。
 - 调用模型：用这个对话的模型，一次只跑一个，每分钟最多 10 次（整个应用合计，不是每张卡各 10 次），对话正在生成时不能调用（`#card-ui-generate`）。这是 `generate`、`generateRaw` 的；4.0.0 起的 `CicaTavern.model.generate` 回复正在写时也能调，每张卡、每个插件各算各的：同时 2 次、每分钟 10 次。
+- 4.1.0 起普通页面可用 `CicaTavern.model.quota()` 查本地额度（不发请求，不是供应商余额）。先确认 `queueSupported`，再用 `CicaTavern.model.generate({prompt, context:'none', queue:true, signal})` 等空位；准备阶段必须传本轮 signal，超时含等待。后台任务、独立悬浮页不支持排队。不要自己定时重发；先看[分批调用示例](../tutorial/05-插件.md#model-queue)。
 - 卡的页面脚本和卡片界面用的是同一份「卡片界面权限」；预设的脚本按预设另外问，全局脚本按脚本另外问。
 - 界面里自己再开 `<iframe>` 的，里外怎么互通、哪些平台还不行，见 [./st-compat.md](./st-compat.md) 的「界面里再开页面」。页面脚本画的界面里开的页面也一样。
 - 卡片界面发出的卡自己的事件（`eventEmit('打开背包')`），后台脚本和页面脚本听了的都会收到。
@@ -337,6 +338,14 @@ ensureReasoning()
 - 上表没有列全：插件另有读存档和记忆 `system`、读整段对话 `history`、写记忆簿 `memoryWrite`、决定每轮想起哪些记忆 `recall`、后台任务 `background`、替应用写剧情存档 `compact`（这三项 4.0.1 起，见「插件读剧情存档和记忆簿、收通知、朗读」）、操作游戏和经营 `game`、和别的插件互通 `plugins`，以及各种页面的能力。每项能力只限谁（`preset` 只算卡的，`request` 只算卡和预设的，`presets` 等四项、`transport` 和这一条里列的只算插件的）、第一次用时问不问玩家、从哪版起，见 [../api/tavern-helper.md](../api/tavern-helper.md) 的「需要声明的能力」。插件用到比 3.0.0 新的能力（比如 3.2.0 起的 `transport`），插件文件里要写 `requires.app`，`check` 不写会提醒。
 - 3.2.1 起，插件写 `pages.overlay` 可以提供跨对话保留的悬浮窗，`requires.app` 至少写 `3.2.1`。导航摘要、切换对话、调用应用界面和整理资料是四项分开的能力。4.0.0 起，插件的脚本、面板、设置页和整页也能用它们（`requires.app` 写 `4.0.0`），以前只有悬浮页能用。悬浮页里没有消息正文，也没有酒馆助手的函数；4.0.0 起能用一部分普通框架接口，也能用 `CicaTavern.plugin.post` 和自己的脚本通信。见 [悬浮页示例](../tutorial/05-插件.md#overlay)。
 - 审核的人会读代码，和写的理由对照（`scripts-present`）。
+
+## 发送前等资料模型（4.1.0 起）
+
+需要在玩家点击发送后等待资料、又不改聊天记录，选 [plugin-prepare](../templates/plugin-prepare)。把 `CicaTavern.sendPipeline.register` 放在插件常驻页面脚本里。先用 `CicaTavern.has?.('sendPipeline.register')` 检测。原生扩展用 `ctx.sendPipeline.register`，不是改掉玩家文字的 `ctx.beforeSend`。
+
+- 普通发送只准备一次。按登记项询问权限，historyLimit 默认 12，0–50 条可见历史，0 只给输入。用 reportProgress(1, 3) 报数字进度。
+- 额外问模型先说明费用、发送内容和模型选择。用 model.list 看 ready，model.budget 看本地上限；模型提供方的实际限制未知。用 model.generate 时传本轮 signal 和 context: 'none'，历史和输入各传一次。跳过或取消会中止关联请求；截断、空结果返回 null。返回 { context: 临时资料 } 只作用于本轮。
+- 要改最终请求才用 transport，它的短时沙盒不能等待模型；要在页面关掉后定时整理才用 background。三者写在不同脚本里。[完整示例](../tutorial/05-插件.md#prepare)。
 
 ## 插件的请求钩子
 

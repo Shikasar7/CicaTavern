@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createBackup } from '../server/backup.mjs'
+import { zipEntries } from '../server/update/zip.mjs'
 import { openZipFile } from '../server/backup-zip.mjs'
 import { rawOfPicture, writeCardPng } from '../server/cards.mjs'
 import { createFrameStorage } from '../server/frame-storage.mjs'
@@ -226,4 +227,24 @@ test('what a plugin keeps in batches: across chats too, the later chats\' with t
   const all = await kept.plugin('butler', '', { op: 'export' }, { admin: true })
   assert.deepEqual([...all.rows].sort(), [['*', 'names', '从前'], ['t1', 'mood', '从前'], ['t3', 'mood', '后来的']])
   assert.equal(all.expanded, true)
+})
+
+test('a text snapshot leaves card files and pictures with their lists, even when an older snapshot holds them', async t => {
+  const { at, backup, put } = await setup(t)
+  const names = ['files.json', 'files/table.json', 'files/note.txt', 'images.json', 'images/sign.png']
+  for (const name of names) await put('cards/c1/' + name, '{}')
+  await backup.exportText(at('snap/new.zip'))
+  const zip = await openZipFile(at('snap/new.zip'))
+  const saved = zip.entries.map(one => one.name)
+  await zip.close()
+  for (const name of names) assert.ok(!saved.includes('data/cards/c1/' + name), name)
+  const old = [
+    ['cicatavern-backup.json', json({ format: 'cicatavern-backup', version: 1, text: true })],
+    ['data/cards/c1/card.json', json(CARD('c1'))],
+    ...names.map(name => ['data/cards/c1/' + name, '{"old":true}']),
+  ]
+  await put('snap/old.zip', zipEntries(old.map(([name, data]) => ({ name, data: Buffer.from(data) }))))
+  const report = await backup.restoreText(at('snap/old.zip'))
+  assert.deepEqual(report.failed, [])
+  for (const name of names) assert.equal(await readFile(at('cards/c1/' + name), 'utf8'), '{}', name)
 })

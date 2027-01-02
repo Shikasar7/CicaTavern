@@ -61,7 +61,7 @@ const minimaxBase = (region, urls) => urls.minimax?.[region] ?? MINIMAX_URLS[reg
  *   services' addresses (tests point them at a fake server).
  */
 export function requestSpec({ service, key, model, voice, region = 'cn', urls = {} }, text) {
-  if (!key) throw httpError(400, msg`${CLOUD[service]?.label ?? service} 还没填密钥：在「配图与朗读 → 朗读」里填`)
+  if (!key) throw httpError(400, msg`${CLOUD[service]?.label ?? service} 还没填密钥：在「配图与声音 → 朗读」里填`)
   if (!voice || !model) throw httpError(400, msg`还没选模型或音色`)
   if (service === 'fish') {
     if (!isSpeechModel('fish', model)) throw httpError(400, msg`Fish 不认模型 ${model}：例如 ${FISH_MODELS.slice(0, 3).join(' / ')}`)
@@ -183,7 +183,7 @@ async function bounded(ms, signal, run) {
 export async function listAccountVoices({ service, key, region = 'cn', urls = {} }, { proxy = null, signal, timeoutMs = TIMEOUTS.list, proxyMenu = true } = {}) {
   const label = CLOUD[service]?.label
   if (!label) throw httpError(400, msg`不认识的语音服务：${service}`)
-  if (!key) throw httpError(400, msg`${label} 还没填密钥：在「配图与朗读 → 朗读」里填`)
+  if (!key) throw httpError(400, msg`${label} 还没填密钥：在「配图与声音 → 朗读」里填`)
   const found = []
   const list = async bound => {
     const options = { headers: { authorization: `Bearer ${key}` }, proxy, signal: bound }
@@ -238,7 +238,7 @@ export async function listAccountVoices({ service, key, region = 'cn', urls = {}
  */
 export async function listSpeechModels({ service, key, urls = {} }, { signal, timeoutMs = TIMEOUTS.list, proxyMenu = true } = {}) {
   const { label } = CLOUD[service]
-  if (!key) throw httpError(400, msg`${label} 还没填密钥：在「配图与朗读 → 朗读」里填`)
+  if (!key) throw httpError(400, msg`${label} 还没填密钥：在「配图与声音 → 朗读」里填`)
   try {
     const { buffer } = await bounded(timeoutMs, signal, bound => fetchBytes(`${urls.moss ?? MOSS_URL}/v1/models`, { headers: { authorization: `Bearer ${key}` }, proxy: null, signal: bound }))
     const json = parseReply(buffer, label)
@@ -350,7 +350,7 @@ export function audioOf(buffer, { contentType = '', pcmRate = 0, fallback = '' }
 
 /**
  * A cloud service as a voice source (voice/index.mjs). Voices are the IDs
- * listed in 配图与朗读 (fishVoices / minimaxVoices); MiniMax offers its system
+ * listed in 配图与声音 (fishVoices / minimaxVoices); MiniMax offers its system
  * voices while none are listed.
  * @param urls - test addresses: { fish, minimax: { cn, intl } }.
  * @param proxyMenu - this app has 设置 → 网络代理 to point to when a service cannot be reached.
@@ -390,7 +390,7 @@ export function createCloudSource(service, { urls = {}, proxyMenu = true, timeou
       } catch (error) {
         if (signal?.aborted) throw error
         if (service === 'fish' && error?.providerStatus === 402 && !/-free$/.test(model)) {
-          throw httpError(502, msg`Fish Audio 余额不足（HTTP 402）：${model} 按用量计费。去 fish.audio 充值，或在「配图与朗读 → 朗读来源 → Fish Audio」把模型换成 ${FISH_FREE_MODEL}（免费）。`)
+          throw httpError(502, msg`Fish Audio 余额不足（HTTP 402）：${model} 按用量计费。去 fish.audio 充值，或在「配图与声音 → 朗读来源 → Fish Audio」把模型换成 ${FISH_FREE_MODEL}（免费）。`)
         }
         throw cloudFailure(label, error, key, { route: routeOf(service, region, through), proxyMenu })
       }

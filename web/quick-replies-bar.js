@@ -3,7 +3,7 @@
 // settingsMenu: read through a function each time: they change, or are made after this.
 import { t } from '/i18n.js'
 
-export function createQuickRepliesBar({ guard, api, el, toast, ui, settingsMenu, $, atBottom, openHideFloors, runPlayerSlash, draftWriters, setDraft, send }) {
+export function createQuickRepliesBar({ guard, api, el, toast, ui, submitting, settingsMenu, $, atBottom, openHideFloors, runPlayerSlash, draftWriters, setDraft, send }) {
   /** 设置 → 写作 → 快捷回复, and the ⚙ at the end of their row (web/quick-replies.js, loaded when first opened). */
   const openQuickReplies = guard(async () => {
     const { openQuickReplies: open } = await import('/quick-replies.js').catch(() => {
@@ -88,6 +88,7 @@ export function createQuickRepliesBar({ guard, api, el, toast, ui, settingsMenu,
 
   const quickReply = guard(async item => {
     if (!ui.chat || ui.generating) return
+    if (submitting.has(ui.chat.id)) return toast(t`正在生成，稍后再试`)
     if (ASKS_HIDEOLD.test(item.text.trim())) return openHideFloors()
     if (item.text.startsWith('/')) return runPlayerSlash(item.text)
     // The whole box becomes the player's own 快捷回复: who wrote there before goes with what they wrote (第十四次复核 F4).

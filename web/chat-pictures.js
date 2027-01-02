@@ -89,6 +89,7 @@ export function initChatPictures({ el, toast, guard, getChat, canWrite, isBusy, 
     const room = MAX_PICTURES - listOf(chatId).length
     const items = files.slice(0, Math.max(0, room)).map(file => ({ name: file.name, src: '', from: file }))
     if (files.length > items.length) toast(t`一条消息最多带 ${MAX_PICTURES} 张图片，多出来的 ${files.length - items.length} 张没有加上`, 6000)
+    if (!items.length) return
     keep(chatId, [...listOf(chatId), ...items])
     render()
     // One after another: four photos of a phone's camera decoded at once take a lot of memory.
@@ -252,6 +253,8 @@ export function initChatPictures({ el, toast, guard, getChat, canWrite, isBusy, 
     render,
     row,
     mark,
+    // Adding or removing a picture replaces the list, even before decoding finishes.
+    draft: () => drafts.get(here()),
     count: () => listOf(here()).length,
     /** Whether one is still being made ready: the message waits for it. */
     making: () => listOf(here()).some(item => !item.src),
