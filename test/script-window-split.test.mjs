@@ -260,6 +260,8 @@ test('on a phone it is above the story, and in its room again as that changes', 
 
 test('the line between the two is dragged, each way by itself, kept on this device, and put back by a double click', { skip, timeout: 60000 }, async t => {
   const { app, page } = await start(t, [script('舞台', STAGE, ['见面'])])
+  // Exactly as wide as it is made again below: a whole Chrome's window has a frame, and its page is 16 px narrower.
+  await page.resize(1440, 900)
   await press(page, '见面')
   await page.until("last('mode') === 'split' && apart() === 'left'", 10000)
   const box = () => page.evaluate("(({ width, height }) => [width, height].map(Math.round))(document.querySelector('.script-layer').getBoundingClientRect())")
